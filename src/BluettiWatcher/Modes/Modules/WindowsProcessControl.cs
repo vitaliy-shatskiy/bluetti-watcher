@@ -70,8 +70,10 @@ internal sealed partial class WindowsProcessControl : IProcessControl
                     p.Kill();
                     ended++;
                 }
-                // Already gone, or protected: the read-back after the kill reports what still runs.
-                catch (Exception e) when (e is Win32Exception or InvalidOperationException or NotSupportedException) { }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException or NotSupportedException)
+                {
+                    // Already gone, or protected: the read-back after the kill reports what still runs.
+                }
             }
         }
         return ended;

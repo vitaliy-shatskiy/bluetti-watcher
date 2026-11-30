@@ -41,6 +41,16 @@ public sealed class CommandPairRestartTests : IDisposable
     }
 
     [Fact]
+    public async Task Reconcile_NoCommandsSetUp_ReportsUnsupportedWithTheNoCommandsCode()
+    {
+        var r = new ModeReconciler(new ModuleRegistry([new CommandPairModule(new Dictionary<string, CommandSpec>(), _runner, _ => { })]), new ModeJournal(JournalPath), _clock);
+
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+
+        Assert.Equal((ActionStatus.Unsupported, PageCodes.ModeNoCommands), (r.Snapshot.Actions[0].Status, r.Snapshot.Actions[0].Code));
+    }
+
+    [Fact]
     public async Task Leave_AfterARestartInTheMode_RunsTheLeaveCommand()
     {
         await Start().ReconcileAsync(Eco(), TestContext.Current.CancellationToken);

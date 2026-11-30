@@ -6,10 +6,10 @@ namespace BluettiWatcher.Modes.Broker;
 /// Tells a broker older than the service: the event <see cref="BrokerVersion.StaleEvent"/> (a tray notice) and a log line.
 /// An upgrade starts the new service seconds before the elevated install step refreshes the broker, so the state is
 /// checked again after <see cref="Grace"/> and told only when it still holds; once per service version (the marker file
-/// keeps the version told), as /api/health names the state all along.
+/// keeps the version told; a dry run writes none, so the real run tells it), as /api/health names the state all along.
 /// </summary>
 internal sealed class BrokerStaleNotice(Func<BrokerStatus> state, string version, string markerPath,
-    Func<TimeSpan, CancellationToken, Task> wait, Action<string, string> addEvent, Action<string> log)
+    Func<TimeSpan, CancellationToken, Task> wait, Action<string, string> addEvent, Action<string> log, bool dryRun = false)
 {
     public static readonly TimeSpan Grace = TimeSpan.FromMinutes(10);
 
@@ -24,8 +24,9 @@ internal sealed class BrokerStaleNotice(Func<BrokerStatus> state, string version
             return;
         }
         log($"WARNING - {problem}");
-        if (await ToldAsync(ct) == version) return;
+        if (string.Equals(await ToldAsync(ct), version, StringComparison.Ordinal)) return;
         addEvent(BrokerVersion.StaleEvent, problem);
+        if (dryRun) return;
         // The event is out: the marker is written even when the service stops now, or the notice repeats at the next start.
         try { await File.WriteAllTextAsync(markerPath, version, CancellationToken.None); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)

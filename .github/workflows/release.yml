@@ -56,55 +56,18 @@ jobs:
           [IO.File]::WriteAllText((Join-Path $PWD $file), $text + "`n")
           "file=$file" >> $env:GITHUB_OUTPUT
 
-      # The zip: bin (no .pdb, .xml or logs) + power-mode + install.ps1 and the tools it loads + THIRD-PARTY-NOTICES.md +
-      # everything the READMEs link to (docs, CONTRIBUTING, SECURITY, CHANGELOG, LICENSE, integrations).
+      # The zip: what a user needs to run and set up the service (tools/package.ps1 lists it); the other documents and
+      # the images stay on GitHub, their links rewritten to this tag.
       - name: Package
         id: package
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
           $version = $env:REF_NAME.TrimStart('v')
-          $pkg = 'dist/pkg'
-          Get-ChildItem "$pkg/bin" -File -Recurse | Where-Object { $_.Extension -in '.log', '.pdb', '.xml' } | Remove-Item
-          if (-not (Test-Path "$pkg/bin/BluettiWatcher.exe")) { Write-Output 'no BluettiWatcher.exe in the publish output'; exit 1 }
-          New-Item -ItemType Directory -Force -Path "$pkg/power-mode", "$pkg/tools", "$pkg/docs" | Out-Null
-          Copy-Item power-mode/*.ps1 "$pkg/power-mode/"
-          if (Test-Path power-mode/README.md) { Copy-Item power-mode/README.md "$pkg/power-mode/" }
-          Copy-Item tools/swap.ps1, tools/wake-task.ps1, tools/broker-task.ps1, tools/shortcut.ps1 "$pkg/tools/"
-          Copy-Item docs/*.md, docs/*.png "$pkg/docs/"
-          if (Test-Path integrations/claude-code) {
-            New-Item -ItemType Directory -Force -Path "$pkg/integrations" | Out-Null
-            Copy-Item integrations/claude-code "$pkg/integrations/" -Recurse
-          }
-          # The exe carries code ported from bluetti-bt-lib (MIT): no release without its notice.
-          if (-not (Test-Path -LiteralPath THIRD-PARTY-NOTICES.md)) { Write-Output 'no THIRD-PARTY-NOTICES.md: the release needs it'; exit 1 }
-          Copy-Item install.ps1, README.md, LICENSE, THIRD-PARTY-NOTICES.md $pkg
-          foreach ($f in 'README.uk.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md') { if (Test-Path $f) { Copy-Item $f $pkg } }
-          # The README images and videos stay out of the zip: the packaged READMEs point at them on GitHub, at this tag.
-          $raw = "https://raw.githubusercontent.com/${{ github.repository }}/$env:REF_NAME/docs/"
-          foreach ($readme in Get-ChildItem $pkg -Filter 'README*.md' -File) {
-            $text = Get-Content -Raw -LiteralPath $readme.FullName
-            $text = [regex]::Replace($text, '((?:src|srcset|href)="|\]\()docs/(media|demos)/', { param($m) $m.Groups[1].Value + $raw + $m.Groups[2].Value + '/' })
-            [IO.File]::WriteAllText($readme.FullName, $text)
-          }
-          # Every relative link and image in the READMEs must resolve inside the package.
-          $missing = @()
-          foreach ($readme in Get-ChildItem $pkg -Filter 'README*.md' -File) {
-            $text = Get-Content -Raw -LiteralPath $readme.FullName
-            $targets = [regex]::Matches($text, '\]\(([^)\s]+)\)|<img[^>]*\ssrc="([^"]+)"') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } }
-            foreach ($t in $targets) {
-              if ($t -match '^(https?:|mailto:|#)') { continue }
-              $path = ($t -split '#')[0]
-              if ($path -and -not (Test-Path (Join-Path $pkg $path))) { $missing += "$($readme.Name): $t" }
-            }
-          }
-          if ($missing) { Write-Output "links that do not resolve in the package:"; $missing | Write-Output; exit 1 }
-          $bad = Get-ChildItem "$pkg/bin" -File -Recurse | Where-Object { $_.Extension -in '.pdb', '.xml' }
-          if ($bad) { Write-Output "debug or doc files left in bin: $($bad.Name -join ', ')"; exit 1 }
-          $zip = "dist/bluetti-watcher-$version-win-x64.zip"
-          Compress-Archive -Path "$pkg/*" -DestinationPath $zip
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path "$zip.sha256" -Value "$hash  $(Split-Path $zip -Leaf)" -NoNewline
+          $out = pwsh -NoProfile -NonInteractive -File tools/package.ps1 -Pkg dist/pkg -Version $version -Ref $env:REF_NAME -Repository '${{ github.repository }}'
+          $out | Write-Output
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $zip = 'dist/' + (Split-Path ($out | Select-Object -Last 1) -Leaf)
           "zip=$zip" >> $env:GITHUB_OUTPUT
 
       - name: Create the GitHub release

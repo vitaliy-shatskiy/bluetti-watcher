@@ -23,6 +23,8 @@ internal sealed class NvidiaProfileModule(INvidiaProfileFiles files, IAdminBroke
     public const string ApplyOperation = "nvidia.applyProfile";
     /// <summary>Broker operation: export every customised profile into the policy folder; answers <c>{ file, sha256 }</c>.</summary>
     public const string ExportOperation = "nvidia.exportProfiles";
+    private const string AppliedField = "applied";
+    private const string Sha256Field = "sha256";
 
     // The file each fingerprint came from, for writes this instance made: lets a read name what is applied. Lost on a
     // restart, which only costs one idempotent re-import.
@@ -58,11 +60,9 @@ internal sealed class NvidiaProfileModule(INvidiaProfileFiles files, IAdminBroke
         ArgumentNullException.ThrowIfNull(settings);
         string file = FileOf(settings);
         if (file.Length == 0) return [];
-        return Path.GetFileName(file) != file || file.Contains("..", StringComparison.Ordinal)
-            ? [$"\"{file}\" must be a file name in the policy folder, not a path"]
-            : !file.EndsWith(".nip", StringComparison.OrdinalIgnoreCase)
-                ? [$"\"{file}\" is not a .nip file"]
-                : [];
+        if (!string.Equals(Path.GetFileName(file), file, StringComparison.Ordinal) || file.Contains("..", StringComparison.Ordinal))
+            return [$"\"{file}\" must be a file name in the policy folder, not a path"];
+        return file.EndsWith(".nip", StringComparison.OrdinalIgnoreCase) ? [] : [$"\"{file}\" is not a .nip file"];
     }
 
     /// <summary>The broker imports only a .nip file its policy lists.</summary>
@@ -77,7 +77,7 @@ internal sealed class NvidiaProfileModule(INvidiaProfileFiles files, IAdminBroke
     {
         ArgumentNullException.ThrowIfNull(settings);
         string file = FileOf(settings);
-        return file.Length == 0 ? [] : [new ResourceIntent(ResourceKey, new JsonObject { ["applied"] = file })];
+        return file.Length == 0 ? [] : [new ResourceIntent(ResourceKey, new JsonObject { [AppliedField] = file })];
     }
 
     public async Task<ResourceRead> ReadAsync(string resourceKey, CancellationToken ct)
@@ -85,21 +85,21 @@ internal sealed class NvidiaProfileModule(INvidiaProfileFiles files, IAdminBroke
         if (!string.Equals(resourceKey, ResourceKey, StringComparison.Ordinal)) return ResourceRead.Failed($"not an NVIDIA profile key: {resourceKey}");
         var r = await broker.RunAsync(ExportOperation, [], ct);
         if (!r.Ok) return ResourceRead.Failed("the profile export failed: " + (r.Error ?? "no reason given"));
-        if (Text(r.Value, "sha256") is not { Length: > 0 } sha || Text(r.Value, "file") is not { Length: > 0 } export)
+        if (Text(r.Value, Sha256Field) is not { Length: > 0 } sha || Text(r.Value, "file") is not { Length: > 0 } export)
             return ResourceRead.Failed("the profile export answered without a file or fingerprint");
         return ResourceRead.Of(new JsonObject
         {
-            ["sha256"] = sha,
+            [Sha256Field] = sha,
             ["export"] = export,
-            ["applied"] = _appliedBySha.TryGetValue(sha, out var file) ? file : null,
+            [AppliedField] = _appliedBySha.TryGetValue(sha, out var file) ? file : null,
         });
     }
 
     /// <summary>Two reads compare by fingerprint; a target (a file name only) compares by the file a read names.</summary>
     public bool Equivalent(string resourceKey, JsonNode? a, JsonNode? b)
     {
-        if (Text(a, "sha256") is { } x && Text(b, "sha256") is { } y) return string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
-        return Text(a, "applied") is { } fa && Text(b, "applied") is { } fb && string.Equals(fa, fb, StringComparison.OrdinalIgnoreCase);
+        if (Text(a, Sha256Field) is { } x && Text(b, Sha256Field) is { } y) return string.Equals(x, y, StringComparison.OrdinalIgnoreCase);
+        return Text(a, AppliedField) is { } fa && Text(b, AppliedField) is { } fb && string.Equals(fa, fb, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>A target names the file to apply; a journaled baseline names the export to import back.</summary>
@@ -107,17 +107,17 @@ internal sealed class NvidiaProfileModule(INvidiaProfileFiles files, IAdminBroke
     {
         ArgumentNullException.ThrowIfNull(intent);
         if (!string.Equals(intent.Key, ResourceKey, StringComparison.Ordinal)) return ApplyResult.Failed($"not an NVIDIA profile key: {intent.Key}");
-        string? applied = Text(intent.Target, "applied");
+        string? applied = Text(intent.Target, AppliedField);
         string? file = applied ?? Text(intent.Target, "export");
         if (string.IsNullOrEmpty(file)) return ApplyResult.Failed("the target names no file to import");
         var r = await broker.RunAsync(ApplyOperation, new JsonObject { ["file"] = file }, ct);
         if (!r.Ok) return ApplyResult.Failed($"importing {file} failed: {r.Error ?? "no reason given"}");
         var back = await ReadAsync(ResourceKey, ct);
         if (!back.Ok) return ApplyResult.Failed("imported, but the read-back failed: " + back.Error);
-        if (applied is not null && Text(back.Value, "sha256") is { } sha)
+        if (applied is not null && Text(back.Value, Sha256Field) is { } sha)
         {
             _appliedBySha[sha] = applied;
-            back.Value!["applied"] = applied;   // Ok read: Value is the object built in ReadAsync
+            back.Value![AppliedField] = applied;   // Ok read: Value is the object built in ReadAsync
         }
         return ApplyResult.Written(back.Value);
     }

@@ -2,21 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace BluettiWatcher.Io.Ble;
 
-/// <summary>Decodes one answer's body read from register <paramref name="start"/>.</summary>
-internal delegate Dictionary<string, FieldValue> BodyDecoder(int start, ReadOnlySpan<byte> body);
-
-/// <summary>
-/// One station model as the native reader polls it: the batched reads for a <see cref="Decision.Reading"/>, the reading's
-/// fields (first register and size, for the one-by-one fallback) and the decoder for the whole model's map.
-/// </summary>
-/// <remarks>
-/// <paramref name="HasAcInput"/>: the map has an AC input power field. Without it (EP600, EP760, EP800, EP2000: battery % only) the
-/// reading cannot tell mains from battery, so the reader gives none and the cloud fallback answers.
-/// <paramref name="HasOutputMode"/>: the map has the station's own output mode; without it the reader derives the mode (<see cref="V1Models.ToReading"/>).
-/// </remarks>
-internal sealed record BleModel(string Type, int IotVersion, IReadOnlyList<RegisterRange> Plan, IReadOnlyList<RegisterRange> ReadingFields, BodyDecoder Decode,
-    bool HasAcInput, bool HasOutputMode);
-
 /// <summary>The models the native reader reads: the library's IoT V1 table, then its V2 table (unencrypted only).</summary>
 internal static class BleModels
 {
@@ -31,6 +16,25 @@ internal static class BleModels
         return type is not null && ByType.TryGetValue(type, out model);
     }
 
+    /// <summary>The bytes "BLUETTI" a station's manufacturer data holds (live probe 27.11.2026: id 19522).</summary>
+    private static ReadOnlySpan<byte> Maker => "BLUETTI"u8;
+
+    /// <summary>
+    /// An advertisement is a station's (design.md §4 First-run setup): a local name that is a known model name followed by
+    /// digits (<c>AC200PL2438…</c>), or manufacturer data holding <c>BLUETTI</c>.
+    /// </summary>
+    public static bool IsStation(string? localName, IEnumerable<byte[]> manufacturerData)
+    {
+        ArgumentNullException.ThrowIfNull(manufacturerData);
+        string model = ModelOf(localName);
+        if (model.Length > 0 && localName!.Length > model.Length && !localName.AsSpan(model.Length).ContainsAnyExceptInRange('0', '9')) return true;
+        return manufacturerData.Any(d => d.AsSpan().IndexOf(Maker) >= 0);
+    }
+
+    /// <summary>The longest known model name <paramref name="localName"/> starts with; "" when none (the user picks the model).</summary>
+    public static string ModelOf(string? localName) =>
+        localName is null ? "" : Names.Where(n => localName.StartsWith(n, StringComparison.Ordinal)).OrderByDescending(n => n.Length).FirstOrDefault() ?? "";
+
     private static Dictionary<string, BleModel> Build()
     {
         var all = new Dictionary<string, BleModel>(StringComparer.Ordinal);
@@ -38,13 +42,13 @@ internal static class BleModels
         {
             var fields = V1Models.ReadingFields(map);
             all.Add(type, new(type, 1, V1Models.Plan(fields), [.. fields.Select(f => new RegisterRange(f.Address, f.Size))], (s, b) => V1Models.Decode(map, s, b),
-                fields.Any(f => f.Name == "AC_INPUT_POWER"), fields.Any(f => f.Name == "AC_OUTPUT_MODE")));
+                fields.Any(f => string.Equals(f.Name, "AC_INPUT_POWER", StringComparison.Ordinal)), fields.Any(f => string.Equals(f.Name, "AC_OUTPUT_MODE", StringComparison.Ordinal))));
         }
         foreach (var (type, map) in V2Models.All)
         {
             var fields = V2Models.ReadingFields(map);
             all.Add(type, new(type, 2, V2Models.Plan(fields), [.. fields.Select(f => new RegisterRange(f.Address, f.Size))], (s, b) => V2Models.Decode(map, s, b),
-                fields.Any(f => f.Name == "AC_INPUT_POWER"), fields.Any(f => f.Name == "AC_OUTPUT_MODE")));
+                fields.Any(f => string.Equals(f.Name, "AC_INPUT_POWER", StringComparison.Ordinal)), fields.Any(f => string.Equals(f.Name, "AC_OUTPUT_MODE", StringComparison.Ordinal))));
         }
         return all;
     }

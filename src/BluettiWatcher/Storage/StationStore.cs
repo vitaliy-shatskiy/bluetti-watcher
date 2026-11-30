@@ -1,16 +1,10 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using BluettiWatcher.Decision;
 using BluettiWatcher.Io;
 using Microsoft.Data.Sqlite;
 
 namespace BluettiWatcher.Storage;
-
-internal enum ReadingStatus { Accepted = 0, Missed = 1, Rejected = 2 }
-
-/// <summary>A history row as the page reads it (raw, or an average over a bucket).</summary>
-internal sealed record HistoryRow(long At, double? Soc, double? InAc, double? InDc, double? OutAc, double? OutDc, double? Volt, double? Hz, double Mains, string? Mode);
-
-internal sealed record EventRow(long At, string Kind, string Detail);
 
 /// <summary>
 /// station.db: one row per reading (accepted, missed or rejected with its reason), raw rows kept RawRetentionDays, then
@@ -20,6 +14,9 @@ internal sealed record EventRow(long At, string Kind, string Detail);
 /// pages flushes twice), and the WAL file is cut back to <see cref="WalLimitBytes"/> after each checkpoint. An EXISTING
 /// file is opened as it is, whatever its page size: its page size and journal mode are never changed (a rebuild in place
 /// is unsafe while another process holds the -wal file open).
+/// Dry run: what the run decided and did not do (the decision state, the wake, every event but an observed one) is kept
+/// in memory and shown from there, so no later real run acts on it; what it observed (readings, the cloud's history, what
+/// is learned of them, the outage schedule) and what a person picked on its page is written.
 /// </summary>
 internal sealed class StationStore : IDisposable
 {
@@ -34,8 +31,34 @@ internal sealed class StationStore : IDisposable
     private SqliteCommand? _insertReading;
     private SqliteCommand? _setMeta;
 
-    public StationStore(string path)
+    /// <summary>Meta row of the decision state.</summary>
+    private const string StateKey = "state";
+    /// <summary>Meta row of the wake (<see cref="WakeKeeper"/>).</summary>
+    internal const string WakeKey = "wake";
+    private const string DtekEventPrefix = "dtek-watcher-";
+
+    /// <summary>Meta rows of what a run did: a dry run did none of it.</summary>
+    private static readonly FrozenSet<string> DoneKeys = FrozenSet.Create(StringComparer.Ordinal, StateKey, WakeKey);
+
+    /// <summary>Event kinds that say what the station said, not what the run did; the schedule's (<see cref="DtekEventPrefix"/>) are observed too.</summary>
+    private static readonly FrozenSet<string> ObservedKinds =
+        FrozenSet.Create(StringComparer.Ordinal, StateActions.GridHigh, StationAlarms.Warning, StationAlarms.Fault, StationAlarms.Cleared, StationAlarms.Hot);
+
+    private readonly bool _dryRun;
+    /// <summary>Dry run: the meta rows and the events kept off the file.</summary>
+    private readonly Dictionary<string, string> _dryMeta = new(StringComparer.Ordinal);
+    private readonly List<EventRow> _dryEvents = [];
+
+    /// <summary>The store of <paramref name="config"/>'s data directory, as its run may use it.</summary>
+    public static StationStore For(StationConfig config)
     {
+        ArgumentNullException.ThrowIfNull(config);
+        return new StationStore(Path.Combine(config.DataDir, "station.db"), config.DryRun);
+    }
+
+    public StationStore(string path, bool dryRun = false)
+    {
+        _dryRun = dryRun;
         // A missing or empty file is new; anything else keeps the layout it has.
         bool isNew = !File.Exists(path) || new FileInfo(path).Length == 0;
         SqliteSetup.Init();
@@ -182,14 +205,22 @@ internal sealed class StationStore : IDisposable
     {
         lock (_gate)
         {
-            using var cmd = _db.CreateCommand();
-            cmd.CommandText = "INSERT INTO event(at,kind,detail) VALUES($at,$k,$d)";
-            cmd.Parameters.AddWithValue("$at", at.ToUnixTimeSeconds());
-            cmd.Parameters.AddWithValue("$k", kind);
-            cmd.Parameters.AddWithValue("$d", detail);
-            cmd.ExecuteNonQuery();
+            if (_dryRun && !Observed(kind)) _dryEvents.Add(new EventRow(at.ToUnixTimeSeconds(), kind, detail));
+            else InsertEvent(at, kind, detail);
         }
         EventAdded?.Invoke(kind, detail);
+    }
+
+    private static bool Observed(string kind) => ObservedKinds.Contains(kind) || kind.StartsWith(DtekEventPrefix, StringComparison.Ordinal);
+
+    private void InsertEvent(DateTimeOffset at, string kind, string detail)
+    {
+        using var cmd = _db.CreateCommand();
+        cmd.CommandText = "INSERT INTO event(at,kind,detail) VALUES($at,$k,$d)";
+        cmd.Parameters.AddWithValue("$at", at.ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("$k", kind);
+        cmd.Parameters.AddWithValue("$d", detail);
+        cmd.ExecuteNonQuery();
     }
 
     /// <summary>Called with each event's kind and detail once it is stored (the tray's notifications); it must not block or throw.</summary>
@@ -199,6 +230,7 @@ internal sealed class StationStore : IDisposable
     {
         lock (_gate)
         {
+            if (_dryMeta.TryGetValue(key, out var dry)) return dry;
             using var cmd = _db.CreateCommand();
             cmd.CommandText = "SELECT value FROM meta WHERE key=$k";
             cmd.Parameters.AddWithValue("$k", key);
@@ -210,6 +242,11 @@ internal sealed class StationStore : IDisposable
     {
         lock (_gate)
         {
+            if (_dryRun && DoneKeys.Contains(key))
+            {
+                _dryMeta[key] = value;
+                return;
+            }
             if (_setMeta is null)
             {
                 _setMeta = _db.CreateCommand();
@@ -225,13 +262,13 @@ internal sealed class StationStore : IDisposable
 
     public StationState LoadState()
     {
-        string? json = GetMeta("state");
+        string? json = GetMeta(StateKey);
         if (json is null) return new StationState();
         try { return StationState.Normalize(JsonSerializer.Deserialize(json, StationJson.Default.StationState)); }
         catch (JsonException) { return new StationState(); }   // a damaged state starts fresh
     }
 
-    public void SaveState(StationState s) => SetMeta("state", JsonSerializer.Serialize(s, StationJson.Default.StationState));
+    public void SaveState(StationState s) => SetMeta(StateKey, JsonSerializer.Serialize(s, StationJson.Default.StationState));
 
     /// <summary>Raw rows older than the retention folded into 5-minute aggregates, then deleted. Returns the raw rows folded.</summary>
     public int Compact(DateTimeOffset now, int retentionDays)
@@ -347,7 +384,7 @@ internal sealed class StationStore : IDisposable
             using var r = cmd.ExecuteReader();
             while (r.Read()) rows.Add(new EventRow(r.GetInt64(0), r.GetString(1), r.GetString(2)));
             rows.Reverse();
-            return rows;
+            return _dryEvents.Count == 0 ? rows : [.. rows.Concat(_dryEvents.Where(e => e.At >= from && e.At < to)).OrderBy(e => e.At).TakeLast(limit)];
         }
     }
 
@@ -409,7 +446,7 @@ internal sealed class StationStore : IDisposable
     /// <summary>Rows <see cref="Readings"/> reads past its limit so that seconds holding two rows still fill it (one per hibernate).</summary>
     internal const int ExtraSameSecondRows = 1000;
 
-    /// <summary>The times of the service's events of one kind in [from, to), oldest first (no limit: a kind is rare).</summary>
+    /// <summary>The times of the stored events of one kind in [from, to), oldest first (no limit: a kind is rare); a dry run's own are never among them, what is learned of these is kept.</summary>
     public List<long> EventTimes(string kind, long from, long to)
     {
         lock (_gate)

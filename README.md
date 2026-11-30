@@ -20,8 +20,15 @@
 
 </div>
 
+- For a Windows desktop that runs on a BLUETTI power station through power cuts.
+- Without it the PC dies mid-work when the battery runs out; with it the PC hibernates first, open programs kept.
+- When mains is lost the PC switches to a power-saving mode; when mains is back every change is undone.
+- It shows the charge, the load and how long the battery lasts, learned from your own past cuts.
+- It reads your planned outage schedule and says whether the battery lasts until mains returns.
+- At first run you pick your station on the page, found over Bluetooth or in your BLUETTI account; it is only read.
+
 ```powershell
-pwsh -NoProfile -File install.ps1 -Mac AA:BB:CC:DD:EE:FF -CapacityWh 2048 -Apply
+pwsh -NoProfile -File install.ps1 -Apply
 ```
 
 <p align="center">
@@ -32,16 +39,11 @@ pwsh -NoProfile -File install.ps1 -Mac AA:BB:CC:DD:EE:FF -CapacityWh 2048 -Apply
 > An independent project, not affiliated with or endorsed by BLUETTI. Download it only from
 > [this repository's releases](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest).
 
-A desktop on a power station dies quietly when the battery runs out. Bluetti Watcher reads the station over Bluetooth LE
-once a minute. When mains is lost it switches the PC to a power-saving mode, warns at low battery and hibernates the PC
-before the station is empty; when mains is back it undoes every change. A dashboard on `127.0.0.1` and a tray icon show
-the battery, the load, the time left and the history.
-
 ```mermaid
 flowchart LR
   S["BLUETTI station"] -- "Bluetooth LE, read only" --> W["Bluetti Watcher"]
   C["BLUETTI cloud (optional)"] -.-> W
-  K["DTEK schedule (optional)"] -.-> W
+  K["Outage schedule (optional)"] -.-> W
   W --> P["Power modes"]
   W --> H["Hibernate before empty"]
   W --> F["Flag file for other programs"]
@@ -57,7 +59,8 @@ flowchart LR
 - **Dashboard** in English and Ukrainian: battery, load, time left, cut history, charts from 1 hour to 30 days; fits a phone.
 - **Tray icon and Windows notifications**: mains lost and back, a mode the program switched, low battery, failures,
   station alarms; all off with one switch.
-- **Optional**: BLUETTI cloud fallback, DTEK outage schedule (Kyiv region), wake during a cut, Claude Code integration.
+- **Outage schedule**: planned outages on the battery chart, the charge expected when mains returns.
+- **Optional**: the BLUETTI cloud as a second reading source, wake during a cut, Claude Code integration.
 - **One NativeAOT exe**, a per-user scheduled task, no window, no elevation for the service.
 
 ## What happens in a cut
@@ -83,9 +86,9 @@ drain the levels are raised so the PC still hibernates in time. The rules in ful
 
 ## Install
 
-Needs Windows 10 or 11 x64 with a Bluetooth LE adapter, PowerShell 7 (`pwsh`), and Chrome or Edge for the dashboard
-shortcut. The service uses the SQLite built into Windows (`winsqlite3.dll`) and needs 3.24.0 or later; with an older one
-it does not start and `service.log` names the version found.
+Needs Windows 10 or 11 x64, PowerShell 7 (`pwsh`), Chrome or Edge for the dashboard shortcut, and a Bluetooth LE adapter
+(not needed when the BLUETTI cloud reads the station). The service uses the SQLite built into Windows (`winsqlite3.dll`)
+and needs 3.24.0 or later; with an older one it does not start and `service.log` names the version found.
 
 1. Download `bluetti-watcher-<version>-win-x64.zip` and its `.sha256` from
    [the latest release](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest), compare the hash, extract:
@@ -94,14 +97,23 @@ it does not start and `service.log` names the version found.
    (Get-FileHash .\bluetti-watcher-*-win-x64.zip).Hash   # must equal the hash in the .sha256 file
    ```
 
-2. Find the station's Bluetooth address (the BLUETTI app or Windows Settings > Bluetooth) and its capacity in Wh (the
-   spec sheet; the time left is computed from it).
-3. In PowerShell 7, in the extracted folder:
+2. In PowerShell 7, in the extracted folder:
 
    ```powershell
-   pwsh -NoProfile -File install.ps1 -Mac AA:BB:CC:DD:EE:FF -CapacityWh <Wh>          # dry run: every step and what blocks it
-   pwsh -NoProfile -File install.ps1 -Mac AA:BB:CC:DD:EE:FF -CapacityWh <Wh> -Apply   # install
+   pwsh -NoProfile -File install.ps1          # dry run: every step and what blocks it
+   pwsh -NoProfile -File install.ps1 -Apply   # install
    ```
+
+3. Open the `Bluetti Watcher` shortcut. The setup card on the page finds the station: **Find by Bluetooth** searches nearby
+   and saves the one you pick, or **Pick from my BLUETTI account** signs in to the BLUETTI cloud and lists the stations of
+   your account: pick yours, no Bluetooth needed.
+
+<p align="center">
+  <img src="docs/media/setup.png" alt="The setup card: a station found by Bluetooth and the stations of a BLUETTI account, each with its Use this station button" width="820">
+</p>
+
+`-Mac AA:BB:CC:DD:EE:FF` skips the search; `-CapacityWh <Wh>` sets the battery capacity (the time left assumes 2304 Wh
+without it).
 
 The installer writes `%LOCALAPPDATA%\bluetti-watcher` (`bin\`, `config.json`, `station.db`, `service.log`), registers the
 logon task `BluettiWatcher` (current user, not elevated), starts it and waits for `/api/health`, registers the wake task
@@ -121,7 +133,8 @@ Without the broker the service runs fine; only the actions that need it report s
 
 - **Dashboard**: the `Bluetti Watcher` shortcut, or `http://127.0.0.1:18940/`. The switch in the header picks Auto or a
   mode. The Power modes panel says what each mode does in plain words and edits modes, their actions and the Auto
-  rules. The Settings card turns hibernation and notifications on or off and sends a test notification.
+  rules. The Settings card turns hibernation and notifications on or off, sends a test notification and holds the outage
+  schedule's address.
 - **Tray icon**: the charge as digits over a bar, green on mains, amber on battery, grey with no fresh reading. The
   tooltip gives the watts, the mode and the time left; a click opens Auto, every mode, "Open panel" and "Exit tray"
   (hides the icon until the service restarts; the service keeps running).
@@ -148,8 +161,8 @@ Without the broker the service runs fine; only the actions that need it report s
 
 A power mode is a named list of actions applied to this PC. Normal, Eco and Max are built in; add your own on the page
 or through the [API](docs/api.md#power-modes-modesengine--v2). **Auto** picks a mode by rules checked in order: mains
-off or on for some time, battery under a level, a planned outage within some minutes (DTEK module), a time window. A
-mode you pick by hand holds until you choose Auto again.
+off or on for some time, battery under a level, a planned outage within some minutes, a time window. A mode you pick by
+hand holds until you choose Auto again.
 
 The actions a mode can hold:
 
@@ -165,9 +178,10 @@ The GPU limit and profile, services, scheduled tasks that refuse the user and el
 which acts only on what its allow list names (`BluettiWatcher.exe --broker-allow`, elevated).
 
 Every change is journaled and undone when the mode is left, unless you changed that setting by hand in the meantime:
-then it stays as you set it. The built-in Normal sets the Balanced plan, Eco the Power saver plan with the other
-actions listed and switched off, Max the High performance plan. A saved mode is never rewritten by an update.
-`"modes": { "engine": "legacy" }` keeps the older fixed eco ([configuration.md](docs/configuration.md#power-mode-and-actions)).
+then it stays as you set it. Closed apps stay closed. The built-in Normal sets the Balanced plan, Eco the Power saver
+plan with the other actions listed and switched off, Max the High performance plan. A saved mode is never rewritten by
+an update. `"modes": { "engine": "legacy" }` keeps the older fixed eco
+([configuration.md](docs/configuration.md#power-mode-and-actions)).
 
 ## Supported stations
 
@@ -177,21 +191,27 @@ actions listed and switched off, Max the High performance plan. A saved mode is 
 | IoT V2 | AC2A, AC2P, AC50B, AC60, AC60P, AC70, AC70P, AC180, AC180T, AC180P, AP300, EL10, EL30V2, EL100V2, Handsfree 1, PR30V2, PR100V2 | yes |
 | IoT V2, battery level only | EP600, EP760, EP800, EP2000 | no: Bluetooth cannot tell mains from battery there, the cloud fallback reads them |
 
-Set `type` in `config.json` to your model. Only the AC200PL is tested on hardware. A station that encrypts its
+The setup card picks the model from the station's name and asks when the name does not tell it; `type` in `config.json`
+sets it by hand. Only the AC200PL is tested on hardware. A station that encrypts its
 Bluetooth link is detected (`/api/health` shows `bluetoothEncrypted: true`), not connected to again until the service
 restarts, and read through the cloud fallback if it is on. Register maps: [docs/bluetti-protocol.md](docs/bluetti-protocol.md).
 A report helps: [station support](https://github.com/vitaliy-shatskiy/bluetti-watcher/issues/new?template=station_support.yml).
 
 ## Optional modules
 
-- **Cloud fallback** (unofficial, read only): when Bluetooth does not answer, the reading comes from the BLUETTI cloud's
-  live state, and gaps in the history are filled from its 5-minute history. Sign in on the dashboard ("Sign in to
-  BLUETTI cloud") or once with `BluettiWatcher.exe --cloud-login`. The Reading source buttons pick Auto (Bluetooth, then
-  the cloud), Bluetooth only or Cloud only. It may stop working if BLUETTI changes its API.
+- **Reading sources**: the Reading source card has one switch per source, Bluetooth and the BLUETTI cloud (unofficial,
+  read only). With both on, the cloud answers when Bluetooth does not, and gaps in the history are filled from the
+  cloud's 5-minute history. Sign in on the page or once with `BluettiWatcher.exe --cloud-login`. With every source off
+  the service runs without a station: no polling, no battery alarms, no automatic eco or hibernation; the outage
+  schedule and a mode picked by hand still work. The cloud may stop working if BLUETTI changes its API.
   [Details](docs/design.md#4-cloud-fallback).
-- **DTEK module** (Kyiv region, off by default): the next planned outage for your queue, an hour grid for today and
-  tomorrow checked against the station's own mains reading, and whether the battery lasts. Enable with
-  `"dtekWatcher": { "enabled": true, "queues": ["GPV1.1"] }`. [Details](docs/design.md#11-dtek-module-planned-outages-kyiv-region).
+- **Outage schedule** (off by default): the next planned outage and today's and tomorrow's outage windows for your
+  queue, a 24-hour grid under Details, the last 30 days of planned outages as striped bands on the battery chart. During
+  a cut the card says until when the battery lasts and how much charge is left when mains returns. Turn it on with
+  `"dtekWatcher": { "enabled": true, "queues": ["GPV1.1"] }`, or save a schedule address on the Settings card, under
+  More settings (a schedule with several queues needs `queues` too). Two formats are read: the DTEK dataset (Kyiv
+  region, the default) and a list of days per queue (for example Prykarpattiaoblenergo).
+  [Details](docs/design.md#11-dtek-module-planned-outages-kyiv-region).
 - **Wake during a cut** (off by default): a PC hibernated in a cut wakes every `wakeEveryMinutes` to check whether mains
   is back; never near an empty battery. Run the check below once before turning it on.
   [Details](docs/design.md#8-wake-during-a-cut).
@@ -221,13 +241,16 @@ does: set `"wakeEveryMinutes": 45` in `config.json` and restart the task.
 - **Local only.** The HTTP API listens on `127.0.0.1` and refuses any `Host` other than `127.0.0.1:<port>` or
   `localhost:<port>`. Every write route needs the header `X-Station: 1` and no foreign `Origin`, which other web
   pages cannot send ([api.md](docs/api.md#request-rules)).
-- **Off switches.** "Hibernate on low battery" on the Settings card stops hibernation. `--dry-run` or `"dryRun": true` logs
-  every power-mode command and hibernation instead of running it.
+- **Off switches.** "Hibernate at 5%" (the row names your level) on the Settings card stops hibernation. `--dry-run` or
+  `"dryRun": true` is the test mode: every command, mode action and hibernation is logged instead of run, and nothing the
+  program decided is kept for a later real run. Readings, cloud history, learned values, the outage schedule and the
+  settings you change on the page outside Power modes and the hibernate row are still saved.
 - **Nothing leaves the PC** unless you turn on a module:
   - Cloud fallback: `sso.bluettipower.com` (sign-in, token refresh) and `gw.bluettipower.com` (device list, live state,
     at most 40 history reads a day). The token stays in the data directory and is never logged.
-  - DTEK module: the public dataset on `raw.githubusercontent.com`; with `"site": true` also the distributor's website,
-    subject to its terms, which gets your address only if you set `city`, `street` and `house`.
+  - Outage schedule: the public dataset on `raw.githubusercontent.com`, or the schedule address you set; with
+    `"site": true` also the distributor's website, subject to its terms, which gets your address only if you set `city`,
+    `street` and `house`.
 
 Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 
@@ -260,8 +283,8 @@ fallback covers the gaps.
 <details>
 <summary><b>How do I stop a hibernation right now?</b></summary>
 
-Switch off "Hibernate on low battery" on the Settings card; it applies at once. With the legacy engine, create an empty file
-`no-hibernate` in `%LOCALAPPDATA%\bluetti-watcher` instead.
+Switch off "Hibernate at 5%" (the row names your level) on the Settings card; it applies at once. With the legacy
+engine, create an empty file `no-hibernate` in `%LOCALAPPDATA%\bluetti-watcher` instead.
 
 </details>
 
@@ -283,8 +306,9 @@ No. The reader speaks the BLUETTI protocol only.
 
 ## Configuration
 
-`%LOCALAPPDATA%\bluetti-watcher\config.json`; only `mac` is required. Every key and its default:
-[docs/configuration.md](docs/configuration.md). The HTTP API: [docs/api.md](docs/api.md). Restart the task after an edit:
+`%LOCALAPPDATA%\bluetti-watcher\config.json`; no key is required, the station is picked on the page. Every key and its
+default: [docs/configuration.md](docs/configuration.md). The HTTP API: [docs/api.md](docs/api.md). Restart the task
+after an edit:
 
 ```powershell
 Stop-ScheduledTask BluettiWatcher; Start-ScheduledTask BluettiWatcher
@@ -292,7 +316,7 @@ Stop-ScheduledTask BluettiWatcher; Start-ScheduledTask BluettiWatcher
 
 ## Update and uninstall
 
-To update, run `install.ps1 -Apply` from the new release's folder. `config.json`, the history and the cloud token stay;
+To update, run `install.ps1 -Apply` from the new release's folder. Your settings, the history and the cloud token stay;
 the new exe is swapped in within seconds, and a failed health check puts the previous one back. With the admin broker,
 also run `install.ps1 -Broker -Apply` from an elevated PowerShell: the broker runs its own copy of the exe, and
 `/api/health` and the tray say when that step is due. What changed: [CHANGELOG.md](CHANGELOG.md).
@@ -337,7 +361,7 @@ Remove-Item -Recurse "$env:ProgramFiles\BluettiWatcher", "$env:ProgramData\Bluet
 ```powershell
 git clone https://github.com/vitaliy-shatskiy/bluetti-watcher.git
 cd bluetti-watcher
-pwsh -NoProfile -File install.ps1 -Mac AA:BB:CC:DD:EE:FF -CapacityWh <Wh> -Apply   # publishes NativeAOT, then installs
+pwsh -NoProfile -File install.ps1 -Apply   # publishes NativeAOT, then installs
 ```
 
 Needs the .NET SDK named in `global.json` and, for NativeAOT, the MSVC linker (Visual Studio Build Tools, "Desktop

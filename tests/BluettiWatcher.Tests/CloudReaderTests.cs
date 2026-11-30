@@ -781,6 +781,18 @@ public sealed class CloudReaderTests : IDisposable
         File.WriteAllText(Path.Combine(_dir, "config.json"), """{ "cloudTokenPath": "C:\\x\\t.json" }""");
         Assert.Equal(@"C:\x\t.json", StationConfig.Load(["--data-dir", _dir]).CloudTokenFile);
     }
+
+    // An account holding AC60P and AC60 with the station AC60: the exact model, wherever it stands in the list.
+    [Theory]
+    [InlineData("AC60P", "AC60")]
+    [InlineData("AC60P-AC60P", "AC60-AC60")]
+    public void The_exact_model_is_taken_before_a_longer_one(string longer, string exact)
+    {
+        using var doc = JsonDocument.Parse($$"""{"msgCode":0,"data":[{"sn":"SN-LONGER","model":"{{longer}}"},{"sn":"SN-EXACT","model":"{{exact}}"}]}""");
+        Assert.Equal("SN-EXACT", BluettiCloudReader.Serial(doc.RootElement, "AC60"));
+        Assert.Equal("SN-LONGER", BluettiCloudReader.Serial(doc.RootElement, "AC60P"));
+        Assert.Equal("SN-LONGER", BluettiCloudReader.Serial(doc.RootElement, "AC6"));   // no exact one: the first that starts with it, as before
+    }
 }
 
 /// <summary>design.md §4 AC6: the source of an accepted reading reaches the log and /api/health.</summary>

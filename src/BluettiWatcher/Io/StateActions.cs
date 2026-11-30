@@ -34,7 +34,7 @@ internal sealed class StateActions(StationConfig config, ICommandLineRunner runn
     {
         lock (_lock)
         {
-            if (_entered == state) return;
+            if (string.Equals(_entered, state, StringComparison.Ordinal)) return;
             _entered = state;
         }
         Fire(state);

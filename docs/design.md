@@ -70,11 +70,11 @@ workflow in [CONTRIBUTING.md](../CONTRIBUTING.md).
    child and `actions` command as `POWER_MODE_FILE`, `POWER_MODE_MUTEX`, `POWER_MODE_TASK_PREFIX`,
    `POWER_MODE_EXTRA_READERS`; the service reads the flag under the same mutex. A flag path set with the default
    mutex is reported at start (event `config-warning`).
-7. Without `mac` (and a source that needs Bluetooth) the service serves the page and `/api/health` with the problem
-   and polls nothing. There is no default address.
+7. Without a station (no `mac`, no `station.json`) and with a source that needs Bluetooth, the service serves the page
+   with its setup card (section 4) and `/api/health` with the problem, and polls nothing. There is no default address.
 
-Exit codes: 0 stopped · 2 did not run (bad arguments, port taken, session 0, another instance holding the port's
-lock past `lockWaitSec`) · 3 `winsqlite3.dll` missing or older than 3.24.0.
+Exit codes of the service: 0 stopped; 2 did not run (bad arguments, port taken, session 0, another instance holding the
+port's lock past `lockWaitSec`); 3 `winsqlite3.dll` missing or older than 3.24.0.
 
 ## 3. Readings
 
@@ -109,18 +109,66 @@ BLUETTI's official Home Assistant integration (token in `cloud-token.json`). Eve
 | power history | `POST https://gw.bluettipower.com/api/bluiotdata/dashboard/v2/getDevicePowerStatistics` | 5-minute curve: back-fill (4a), stand-in reading (AC2b) |
 | energy history | `POST https://gw.bluettipower.com/api/bluiotdata/dashboard/v2/getDeviceEnergyStatistics` | on the history reader's allow-list; no code path calls it |
 
-### Reading source
+### Reading sources
 
-In force, in order: the page's choice (`reading-source.json`; "Use config" deletes it), `readingSource`, `bluetooth`
-when `cloudEnabled` is false, else `auto`. Read every poll; no restart needed.
+Each source is a module (`Io/SourceModule.cs`): an id (`bluetooth`, `cloud`), its place in the polling order, its
+switch and its problem (why it could not poll if it were on; codes in api.md; null when it can). The list is built in
+one place (`SourceModule.List`, called from Program.cs); the fallback walks the modules switched on and without a
+problem, in order: the first reading the decision's check accepts is used, else the first reading any source gave.
+Adding a source: CONTRIBUTING.md.
 
-| Source | Bluetooth | Cloud |
+The switches in force, in order: the page's switches (`reading-source.json` `{"enabled": [...]}`, set by `PUT
+/api/reading-sources/{id}`), the page's old single choice (`{"readingSource": ...}`, set by `POST /api/reading-source`;
+"Back to the default source" deletes the file), `readingSource`, `bluetooth` when `cloudEnabled` is false, else `auto`.
+Read every poll; no restart needed. A switch saved, or the station changed, raises the choice generation: a reading of a
+poll started before it is dropped, never stored nor counted as a miss.
+
+| Old single choice | Bluetooth | Cloud |
 |---|---|---|
-| `auto` | first | on a miss, when `cloudEnabled` is true, or unset and the token file exists |
+| `auto` (both switches on) | first | on a miss, when `cloudEnabled` is true, or unset and the token file exists |
 | `bluetooth` | only | never (no token, no back-fill) |
 | `cloud` | never (no `mac` needed) | only |
 
-A model Bluetooth does not read is polled through the cloud alone when the cloud is on.
+A model Bluetooth does not read, or (signed in) no station address, is polled through the cloud alone when the cloud
+is on. A source switched on that cannot poll is saved, shown with its problem and skipped.
+
+### No station (every source switched off)
+
+The service runs without a station: no poll, no Bluetooth connection, no cloud call, no miss, silent row or event. When
+the last source goes off the decision state is reset (a cut and a silence cleared, the page's mode kept), an armed wake
+task is disarmed, the cloud history back-fill and the token keep-alive stop. No eco, max, hibernate, wake re-hibernation
+or Auto-rule step runs (all of them follow a poll); manual modes, the outage schedule and the tray work, the tray saying
+"sources off". `/api/health`: `sources: off`, `ok` true, `problem` null, `silent` false, `readingSource: off`.
+
+### Station identity and first-run setup
+
+The station = (address, model): `station.json` in the data directory (`{"address", "model"}`, saved by the page) when
+present, else config.json's `mac` and `type`. Bluetooth, the cloud's device match, the saved cloud serial key, `/api/now`
+`type` and health read it from one place (`StationConfig.Station`), at every poll. A station change resets what belonged
+to the old one: the cloud serial (in memory and saved), the encrypted flag, the block lists, the learned efficiency.
+The change's instant is kept in `station.db` (meta `stationChangedAt`, Unix seconds): the measured drain's window and the
+page's battery-time estimate start no earlier than it, after a restart too (`StationService.DrainFrom`).
+
+A station picked from the cloud account has an empty address: `station.json` holds `{"address": "", "model"}` (a file
+with no `model` or no `address` key is absent), the cloud reads it and Bluetooth has the `no-address` problem. A later
+scan that saves an address for the same model is the same station: nothing learned is reset
+(`StationIdentity.SameStation`: the model exactly, the address in any case or empty before). A cloud pick that drops a
+saved address may be another station of the model: its state is reset. The card's list comes from
+`POST /api/setup/cloud-devices`: the device list the cloud reader reads for the serial, taken under the reader's lock
+and keeping only each model once (never the serial or a name), at most one call per 15 s after one that answered
+(`SpacedAsk`); a save with no address must name a model of the last answer. Signed out, nothing is called.
+
+The page's scan (`POST /api/setup/scan`) listens 10 s to advertisements and scan responses (active scanning; it never
+connects) and lists only stations, one per address over all its packets (the last local name heard, the strongest
+signal): a packet with a local name that is a known model name followed by digits, or manufacturer data holding
+`BLUETTI`; the model is the longest known name the local name starts with, else empty (the user picks it). One scan at a
+time, serialised with the Bluetooth reader, never with the service gate: asked while a read runs it answers `busy` at
+once; a poll meeting a running scan is a Bluetooth miss and the cloud answers. Asks while one runs join it; asks within
+15 s of a scan that ran with the radio on get its answer. Only an address the last scan returned can be saved. With
+nothing polled and nothing switched off (no `mac`, not signed in) `/api/health` says `sources: setup` and the page shows
+its setup card. The same holds on a cloud-only first run (no station named, `StationConfig.StationUnset`) whose account
+holds no station of the model looked for: the cloud's problem is `no-device`, nothing is read, and no miss or silence is
+counted.
 
 ### Cloud sign-in
 
@@ -132,7 +180,7 @@ file. No answer or log line carries a token.
 
 ### Cloud state
 
-`off` (source never calls the cloud) · `signed-out` (no token file) · `ok` · `sign-in-needed` (refresh token refused) ·
+`off` (source never calls the cloud), `signed-out` (no token file), `ok`, `sign-in-needed` (refresh token refused),
 `error` (last read failed).
 
 - AC1: a Bluetooth reading means no cloud call.
@@ -233,7 +281,12 @@ Levels apply always, manual Max included.
   all its preconditions.
 - **Kill switch:** under `v2` the `autoHibernate` setting (section 12); a `no-hibernate` file found at start is
   migrated into it and renamed `no-hibernate.migrated`. Under `legacy` a `no-hibernate` file in the data directory,
-  checked every poll. `--dry-run` logs commands and hibernations instead of running them.
+  checked every poll. `--dry-run` logs commands and hibernations instead of running them, and
+  every write or restore of a power mode's action (the reconciler's one write call) instead of making it. It reads
+  `modes.json` and `modes-journal.jsonl` and writes neither (section 12, 6 and 7): its mode, rules and records end with it.
+  In `station.db` it writes what it observed (readings, cloud history, what is learned of them, the outage schedule,
+  the station's alarms and grid alerts); its decision state, wake and other events stay in memory and end with it. What
+  a person saves on the page elsewhere (station, sources, notifications, schedule address, cloud sign-in) is written.
 
 ## 7. Battery time
 
@@ -283,7 +336,7 @@ A PC hibernated in a cut stays asleep after mains returns. The service can wake 
 ## 9. Actions
 
 Config `actions` maps a state to a command line: `eco`, `emergency`, `stop`, `hibernate-warn`, `normal`, and the
-alert `grid-voltage-high`.
+alerts below.
 
 - An executable and its arguments, started directly and windowless (no shell: use `cmd /c` for pipes), with the
   `POWER_MODE_*` environment and `actionTimeoutSec`. Exit code and the first 300 characters of output are stored as an
@@ -300,10 +353,13 @@ alert `grid-voltage-high`.
 
 - One HTML file embedded in the exe, no external libraries; charts from 1 hour to 30 days; fits a phone, Full HD and
   2K.
-- The DTEK banner checks the plan against the last reading (at most 10 minutes old): back before the planned end =
-  green, an unplanned outage = amber. Past hours show what happened, hatched over the plan.
+- The outage schedule's banner checks the plan against the last reading (at most 10 minutes old): back before the
+  planned end = green, an unplanned outage = amber. Past hours show what happened, hatched over the plan. The battery
+  chart draws `planned` (section 11, rule 12) as striped bands.
 - English and Ukrainian (the browser's language, `uk*` = Ukrainian; the header switch is remembered). Prose comes with
-  a stable code the page translates by (`{code, text, args}`); an unknown code shows the English text.
+  a stable code the page translates by (`{code, text, args}`); an unknown code is named as one the page
+  does not know; the English text is behind a copy icon, never on the page. A refused write likewise: the 400 text only
+  names the field, what the field takes comes from the action's schema (`mpTakes`) or the page's own limits.
 - People-facing times use the PC's time zone; API times are ISO 8601 with the local offset; DTEK math runs in
   Europe/Kyiv, as the source publishes Kyiv wall time.
 
@@ -325,7 +381,8 @@ shows the next outage, the expected return and whether the battery lasts. The ho
    `format`; neither is read as "no outages".
 7. During a cut the site's outage kind and return are shown only when it answered during this cut.
 8. **Config** (`dtekWatcher`): off by default (no client, no request). `site` false = the dataset only. An invalid
-   dataset URL or host turns the module off with the reason.
+   config dataset URL or host turns the module off with the reason. A URL saved on the page (rule 30) turns it on even
+   with `enabled: false`; while off the loop waits for that change, with no source and no request.
 9. **Matching:** both ends of a cut within 20 minutes of a window's borders. Only a cut matching exactly one queue
    counts; not one without a saved schedule, or with an end in a reading gap over 5 minutes. "Possible" cells never
    count.
@@ -333,13 +390,22 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     one `dtek-watcher-ok` on recovery.
 11. **Battery lasts:** hours left at the current load against the expected return; `unknown` when either is unknown.
 12. **Stored** (meta `dtekWatcher`): the schedule in use, validator, last address answer, match counters, fixed queue,
-    the hint (rule 21), the running cut, per-source read state. No history.
+    the hint (rule 21), the running cut, per-source read state, the effective URL it was read from (`sourceUrl`). The
+    history is its own meta key `dtekWatcherHistory`: the latest accepted day per Kyiv date, 30 days back, at most 38,
+    loaded entry by entry (a bad entry is dropped alone, the rest of the state kept). `/api/now` gives `planned`: the
+    shown queues' off intervals from it and the schedule in use, ending after now minus 30 days, merged.
 13. It never talks to the station.
 14. **Data:** today and tomorrow (Kyiv) of queues `GPV1.1` .. `GPV6.2`, 24 cells each (hour N = (N-1):00-N:00):
     `yes`, `no`, `first` / `second` (half hours), `maybe` / `mfirst` / `msecond` (possible), else unknown. Touching
     windows merge, across midnight too; clock-change days are 23 or 25 hours. Fields in api.md; site texts escaped.
-15. **Dataset:** `https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json` (MIT),
-    the site's `DisconSchedule.fact` unchanged plus `lastUpdated`. Read with `If-None-Match`; 304 keeps all.
+    **Format B** (a dataset URL answering a root array of days, source `endpoint`): `eventDate` DD.MM.YYYY, queues
+    `N.M` read as `GPVN.M`, windows `from`-`to` on the half hour (`to` `00:00` = the day's end; a window across
+    midnight is refused), `status` 1 or none = off, another status = not an outage; update time the latest
+    `scheduleApprovedSince`, else `createdAt`; collected when read. Any bound broken (rule 19, a repeated date, two
+    names for one queue) = `format`, nothing taken in.
+15. **Dataset:** the effective URL (rule 30); by default
+    `https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json` (MIT), the site's
+    `DisconSchedule.fact` unchanged plus `lastUpdated`, or format B (rule 14). Read with `If-None-Match`; 304 keeps all.
 16. **Freshness:** both times shown (distributor update, collection) with the source; the newest update wins, ties by
     collection; `stale` past `staleAfterMin`; `dtek-watcher-changed` when a shown queue's windows change.
 17. **Site:** one attempt an hour, every 15 minutes in a cut; challenges set `siteState` only; after 24 in a row, once
@@ -371,6 +437,22 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     `nextQueues`, `intervals`.
 29. **Short cuts:** a cut shorter than `minCutMin` (0-1440; 0 = all count) adds no lateness and does not count for the
     queue search or the hint; it applies when the cut ends.
+30. **Page source:** `outage-source.json` in the data directory (`PUT /api/settings/outage-schedule`) holds a URL that
+    wins over `datasetUrl` and turns the module on; empty or absent = config.json applies; the app never writes
+    config.json. The file write and the switch in memory are one critical section; a failed write changes nothing. Each
+    change wakes the loop and rebuilds the HTTP source for the new host. A changed effective URL (also config.json's
+    between runs, found at start against `sourceUrl`) drops the schedule in use, the history, the validator and the
+    dataset's read state; queues, group, site, address and the queue search stay. A read started before the change is
+    dropped whole and records no attempt.
+31. **Page refusals and refresh:** the URL follows rule 4's https rules, a DNS host that is not `localhost` or under
+    `.localhost`, at most 2048 characters; refusals carry codes `outage-url-https`, `outage-url-host`,
+    `outage-url-long` (400) and `outage-url-save` (500). A refresh asks for a dataset read on the next pass, at least
+    30 s after the last read; asks in between are one.
+32. **Charge at return:** `socAtReturn` during a cut = the last reading's charge falling linearly to empty over
+    `hoursLeft` (the estimate behind rule 11), at the return, whole percent rounded down; at least 1 when the battery
+    lasts, 0 when it does not, null when an input is unknown.
+33. **One queue:** with no configured queues and no site answer, a schedule in use holding exactly one queue names the
+    house's queue (`queuesSource` `schedule`); with several none is inferred.
 
 ## 12. Power modes (`modes.engine` = `v2`)
 
@@ -439,7 +521,7 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
     from the catalogue; an action type with an editor of its own (the GPU limit: the card's lowest limit or watts of
     one's own) is registered outside the panel, which names no module. A block paints only once the catalogue is in,
     and the page asks for it at load beside the first view. The Settings card holds the hibernate setting, the
-    notification switches and the test notification.
+    notification switches, the test notification and the outage schedule's address.
 11. **Catalogue:** built once at start; an ask gets the last build at once and one rebuild runs behind it.
 
 ## 13. Admin broker (power modes)
@@ -466,7 +548,8 @@ started on demand (`schtasks /run`), and wait up to 10 s for the answer.
   policy.
 - **Version:** after an upgrade the broker's exe copy is stale until the elevated step runs again. `/api/health`
   `broker` says `missing`, `stale` or `current`. A stale broker at start is re-checked 10 minutes later and only then
-  told (event `broker-stale`, a tray notice), once per service version (marker `broker-stale-noticed`).
+  told (event `broker-stale`, a tray notice), once per service version (marker `broker-stale-noticed`; a dry run
+  writes none, so the next real run tells it).
 
 ## 14. Tray and notifications
 
@@ -506,21 +589,20 @@ started on demand (`schtasks /run`), and wait up to 10 s for the answer.
 - `service.log` rolls to `service.log.1` past 1 MB. Identical lines fold into `repeated N times since HH:mm:ss:
   <line>`, written before the next different line, at most 15 minutes late, and at a clean stop.
 - Data directory (default `%LOCALAPPDATA%\bluetti-watcher`): `config.json` (the user's), `station.db`, `service.log`,
-  `cloud-token.json`, `reading-source.json`, `modes.json`, `modes-journal.jsonl`, `notifications.json`,
-  `no-hibernate`, `broker-stale-noticed`, `power-mode\` (switch scripts), `bin\` (section 17). The flag defaults to
-  `%ProgramData%\BluettiWatcher\power-mode.json`.
-- The token, reading-source, modes and notification files are written to a temp file and moved over the old one.
+  `cloud-token.json`, `reading-source.json`, `station.json`, `outage-source.json`, `modes.json`, `modes-journal.jsonl`,
+  `notifications.json`, `no-hibernate`, `broker-stale-noticed`, `power-mode\` (switch scripts), `bin\` (section 17). The
+  flag defaults to `%ProgramData%\BluettiWatcher\power-mode.json`.
+- Every JSON file the service writes goes to a temp file that is moved over the old one.
 
 ## 16. HTTP and its security model
 
 - A minimal HTTP/1.1 server on a `TcpListener` bound to `127.0.0.1` (`port`): no URL ACL, no admin rights, no TLS.
   One request per connection; headers up to 16 KB (431), bodies up to 4 KB, 64 KB on the power-modes routes (413);
-  the head within 5 s, 10 s per connection, at most 32 connections.
+  the head within 5 s, 10 s per connection (14 s for `POST /api/setup/scan`), at most 32 connections.
 - **Every request:** `Host` must be exactly `127.0.0.1:<port>` or `localhost:<port>` (403 otherwise; stops DNS
   rebinding).
-- **Every write route** (mode, modes, return plan, reading source, cloud sign-in and sign-out, notification settings
-  and test): header `X-Station: 1` (a foreign page cannot send it without a CORS preflight, never allowed) and an
-  `Origin` absent or the service's own; else 403.
+- **Every write route** ("write" in [api.md](api.md#routes)): header `X-Station: 1` (a foreign page cannot send it
+  without a CORS preflight, never allowed) and an `Origin` absent or the service's own; else 403.
 - Fixed headers: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a CSP of `default-src 'self'`
   with `frame-ancestors 'none'`. The page is served with an ETag.
 - There is no authentication: the guards protect against browsers, not against other software on the PC.
@@ -540,6 +622,6 @@ started on demand (`schtasks /run`), and wait up to 10 s for the answer.
   the installer disabled carries the marker `installer-disabled-task`, so a run after a power loss enables it first.
 - Only after the new exe answered are the `power-mode\*.ps1` scripts copied. Then the wake task and, elevated, the
   broker; not elevated, the broker step is named.
-- `config.json` is written only when there is none (`-Mac` and `-CapacityWh` required then).
+- `config.json` is written only when there is none (`-Mac` and `-CapacityWh` optional).
 
-Installer exit codes: 0 done · 1 a step failed or the dry run found a blocker · 2 could not run.
+Installer exit codes: 0 done; 1 a step failed or the dry run found a blocker; 2 could not run.

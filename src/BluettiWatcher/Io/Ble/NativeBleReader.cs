@@ -46,6 +46,14 @@ internal interface IBleConnector
 {
     /// <summary><paramref name="stage"/> is told each step as it starts, so an open cut at its cap names the step it hung in.</summary>
     Task<BleOpen> OpenAsync(ulong address, Action<string> stage, CancellationToken ct);
+
+    /// <summary>
+    /// Listens to advertisements for <paramref name="duration"/> (the first-run scan, <see cref="StationScan"/>): every device
+    /// heard (address, local name, manufacturer data, signal) and the radio's state: on · off (the radio is off) · none (no
+    /// adapter) · failed (Windows stopped the watcher or it threw). Nothing is connected to or written.
+    /// </summary>
+    Task<(IReadOnlyList<(ulong Address, string Name, IReadOnlyList<byte[]> Data, short Rssi)> Heard, string Radio)> ScanAllAsync(TimeSpan duration, CancellationToken ct) =>
+        Task.FromResult<(IReadOnlyList<(ulong, string, IReadOnlyList<byte[]>, short)>, string)>(([], "none"));
 }
 
 /// <summary>
@@ -98,8 +106,40 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
     [System.Text.RegularExpressions.GeneratedRegex(@"\(\d+ of \d+ bytes\)|(?<=bytes )\(\d+\)")]
     private static partial System.Text.RegularExpressions.Regex ByteCountsPattern();
 
-    /// <summary>True once the station opened the encrypted handshake: it is read through the cloud only until the service restarts.</summary>
+    /// <summary>True once the station opened the encrypted handshake: it is read through the cloud only until the service restarts or the station changes.</summary>
     public bool StationEncrypted => _encrypted;
+
+    /// <summary>A scan holds the radio: no read starts while it runs (one Bluetooth user at a time).</summary>
+    private bool _scanning;
+
+    /// <summary>The radio for a scan: false (busy) while a read runs or another scan holds it. Pair with <see cref="EndScan"/>.</summary>
+    public bool TryStartScan()
+    {
+        lock (_flightLock)
+        {
+            if (_running != 0 || _scanning) return false;
+            _scanning = true;
+            return true;
+        }
+    }
+
+    public void EndScan()
+    {
+        lock (_flightLock) _scanning = false;
+    }
+
+    /// <summary>
+    /// The station changed (design.md §4 Station identity): what belonged to the old one goes, the encrypted flag, the
+    /// answers' block lists and the requests it left unanswered.
+    /// </summary>
+    public void ForgetStation()
+    {
+        _encrypted = false;
+        _blocks.Clear();
+        _blockMisses.Clear();
+        lock (_flightLock) _unanswered = [];
+        lock (_noteLock) (_lastMiss, _lastKey) = (null, null);
+    }
 
     /// <summary>True while a read abandoned at the hard bound is still alive and waited for: no Bluetooth read starts until it ends or the cap gives it up.</summary>
     public bool BluetoothStalled
@@ -118,8 +158,10 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
         var limit = TimeSpan.FromSeconds(Math.Max(1, config.ReaderTimeoutSec)) + _hardMargin;
         long generation = 0;
         string? gaveUp = null;
+        bool scanning;
         lock (_flightLock)
         {
+            scanning = _scanning;
             var now = _time.GetUtcNow();
             var cap = TimeSpan.FromTicks(Math.Max(4 * limit.Ticks, MinStallCap.Ticks));
             if (_running != 0 && now - _runningSince >= cap)
@@ -130,7 +172,7 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
                 _abandoned = 0;
                 _unanswered = [];   // the given-up read keeps its own list
             }
-            if (_running == 0)
+            if (_running == 0 && !scanning)
             {
                 generation = ++_generation;
                 _running = generation;
@@ -138,7 +180,9 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
             }
         }
         if (generation == 0)
-            return Miss("the previous Bluetooth read is still running (a Bluetooth call ignored its timeout); no new one starts until it ends");
+            return Miss(scanning
+                ? "a station scan of the page is running: no Bluetooth read until it ends"
+                : "the previous Bluetooth read is still running (a Bluetooth call ignored its timeout); no new one starts until it ends");
         if (gaveUp is not null) Note(gaveUp);
         var read = SingleFlightAsync(generation, ct);
         try
@@ -175,8 +219,9 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
 
     private async Task<Reading?> ReadOnceAsync(CancellationToken ct)
     {
-        if (!BleModels.TryGet(config.Type, out var model)) return Miss($"type \"{config.Type}\" is not a model the Bluetooth reader knows");
-        if (!BleAddress.TryParse(config.Mac, out ulong address)) return Miss($"mac \"{config.Mac}\" is not a Bluetooth address");
+        var station = config.Station;   // the page's station or config.json's, read at every poll
+        if (!BleModels.TryGet(station.Model, out var model)) return Miss($"type \"{station.Model}\" is not a model the Bluetooth reader knows");
+        if (!BleAddress.TryParse(station.Address, out ulong address)) return Miss($"mac \"{station.Address}\" is not a Bluetooth address");
         if (!model.HasAcInput) return Miss($"this model ({model.Type}) reports battery % only over Bluetooth; mains detection needs the cloud fallback");
         if (_encrypted) return Miss(EncryptedMiss);
         using var budgetTimer = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, config.ReaderTimeoutSec)), _time);
@@ -385,7 +430,7 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
     /// </summary>
     public IReadOnlyList<KeyValuePair<string, string>> StationBlocks()
     {
-        bool v2 = BleModels.TryGet(config.Type, out var model) && model.IotVersion == 2;
+        bool v2 = BleModels.TryGet(config.Station.Model, out var model) && model.IotVersion == 2;
         return [.. V2Extras.Blocks.Select(b => KeyValuePair.Create(b.Name,
             !v2 ? "not on this protocol (V1)" : _blocks.TryGetValue(b.Name, out var s) ? s : "not asked yet"))];
     }

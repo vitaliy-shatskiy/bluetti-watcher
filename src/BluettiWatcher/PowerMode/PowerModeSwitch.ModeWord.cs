@@ -20,8 +20,8 @@ internal sealed partial class PowerModeSwitch
             using var flagLock = TryEnterLock(out string lockError);
             if (flagLock is null) { Say($"power mode: COULD NOT RUN: {lockError}"); return 2; }
             var flag = ReadFlag(path);
-            if (flag is not null && flag.Raw == word && !flag.Expired) return 0;
-            bool lift = word == "normal";
+            if (flag is not null && string.Equals(flag.Raw, word, StringComparison.Ordinal) && !flag.Expired) return 0;
+            bool lift = string.Equals(word, "normal", StringComparison.Ordinal);
             WriteFlag(path, new PmWrite
             {
                 Mode = word, Source = lift ? "" : source, By = lift ? source : "", Battery = flag?.Battery,

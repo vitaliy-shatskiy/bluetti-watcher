@@ -89,7 +89,7 @@ internal static class SettingsSchema
     private static bool Is(string type, JsonNode? value) => (type, KindOf(value)) switch
     {
         ("integer", "number") => Num(value!.AsValue()) is var d && d == Math.Floor(d),   // number kind: a value
-        var (t, k) => t == k,
+        var (t, k) => string.Equals(t, k, StringComparison.Ordinal),
     };
 
     private static string KindOf(JsonNode? value) => value switch

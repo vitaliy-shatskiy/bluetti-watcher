@@ -5,22 +5,6 @@ using BluettiWatcher.Storage;
 namespace BluettiWatcher.Runtime;
 
 /// <summary>
-/// A battery-time estimate. <see cref="Source"/>: <c>model</c> (the loss model fitted from the station's history),
-/// <c>rate</c> (the measured drop), <c>learned</c> (capacity x the learned efficiency), <c>config</c> (capacity x the
-/// configured efficiency); null with no estimate (on mains, no load). <see cref="MeasuredEfficiency"/>: this window's
-/// efficiency, set only when the window is clean enough to learn from. <see cref="HoursLeftLow"/> and
-/// <see cref="HoursLeftHigh"/>: the model's P10-P90 range, set only with <c>model</c> and an interval; high null = unbounded.
-/// </summary>
-internal sealed record RuntimeEstimate(double? HoursLeft, double? HoursToHibernate, string? Source, double? RatePerHour, double? MeasuredEfficiency,
-    double? HoursLeftLow = null, double? HoursLeftHigh = null)
-{
-    public static readonly RuntimeEstimate None = new(null, null, null, null, null);
-}
-
-/// <summary>The measured discharge over a window: SOC points per hour, the mean output, and whether it is clean enough to learn from.</summary>
-internal readonly record struct MeasuredRate(double Rate, double MeanLoad, bool Clean);
-
-/// <summary>
 /// The battery time from the real discharge: the efficiency the SOC drop over the recent readings off mains shows, applied
 /// to the current load; the efficiency formula only while there is too little data. The battery time informs only; the
 /// battery levels read the measured drain alone (<see cref="DrainPerHour"/>), and only to rise.
@@ -41,25 +25,8 @@ internal static class RuntimeEstimator
     internal static MeasuredRate? Rate(IReadOnlyList<HistoryRow> rows, long nowSec, StationConfig c)
     {
         if (c.RateWindowMin <= 0) return null;
-        long from = nowSec - c.RateWindowMin * 60L;
-        var run = new List<HistoryRow>();
-        for (int i = rows.Count - 1; i >= 0; i--)
-        {
-            var r = rows[i];
-            if (r.At > nowSec) continue;   // ahead of the clock (a step back): not evidence
-            if (r.At < from) break;
-            if (r.Mains >= 0.5 || r.Soc is not { } soc || !double.IsFinite(soc)) break;
-            if (run.Count > 0 && run[^1].At - r.At > c.MaxGapSec) break;
-            run.Add(r);
-        }
-        run.Reverse();
-        int first = -1, last = -1;
-        for (int k = 1; k < run.Count; k++)
-        {
-            if (run[k].Soc > run[k - 1].Soc) return null;   // a jump up during a cut
-            if (run[k].Soc < run[k - 1].Soc) { if (first < 0) first = k; last = k; }
-        }
-        if (first < 0 || last <= first) return null;
+        var run = TrailingRun(rows, nowSec, c);
+        if (StepSpan(run) is not (int first, int last) || first < 0 || last <= first) return null;
         double drop = run[first].Soc!.Value - run[last].Soc!.Value;
         long span = run[last].At - run[first].At;
         if (drop < c.RateMinDrop || span < c.RateMinSpanMin * 60L) return null;
@@ -73,6 +40,40 @@ internal static class RuntimeEstimator
             if (run[k].InDc > 0 || (k > first && run[k - 1].Soc - run[k].Soc > c.SocJumpFloor)) clean = false;
         }
         return new MeasuredRate(rate, load / (last - first + 1), clean);
+    }
+
+    /// <summary>The trailing run of readings off mains within the window, oldest first (see <see cref="Rate"/>).</summary>
+    private static List<HistoryRow> TrailingRun(IReadOnlyList<HistoryRow> rows, long nowSec, StationConfig c)
+    {
+        long from = nowSec - c.RateWindowMin * 60L;
+        var run = new List<HistoryRow>();
+        for (int i = rows.Count - 1; i >= 0; i--)
+        {
+            var r = rows[i];
+            if (r.At > nowSec) continue;   // ahead of the clock (a step back): not evidence
+            if (r.At < from) break;
+            if (r.Mains >= 0.5 || r.Soc is not { } soc || !double.IsFinite(soc)) break;
+            if (run.Count > 0 && run[^1].At - r.At > c.MaxGapSec) break;
+            run.Add(r);
+        }
+        run.Reverse();
+        return run;
+    }
+
+    /// <summary>The first and the last SOC step down in the run (-1 when none); null when the SOC rises inside it.</summary>
+    private static (int First, int Last)? StepSpan(List<HistoryRow> run)
+    {
+        int first = -1, last = -1;
+        for (int k = 1; k < run.Count; k++)
+        {
+            if (run[k].Soc > run[k - 1].Soc) return null;   // a jump up during a cut
+            if (run[k].Soc < run[k - 1].Soc)
+            {
+                if (first < 0) first = k;
+                last = k;
+            }
+        }
+        return (first, last);
     }
 
     /// <summary>
@@ -110,26 +111,14 @@ internal static class RuntimeEstimator
         double load = (current.OutAc ?? 0) + (current.OutDc ?? 0);
         if (!(load > 0)) return RuntimeEstimate.None;
         var rate = Rate(rows, nowSec, c);
-        double? measured = null;
-        if (rate is { } m)
-        {
-            double eff = m.MeanLoad / (m.Rate / 100 * c.CapacityWh);
-            measured = m.Clean && double.IsFinite(eff) && eff > 0 ? Math.Round(Bound(eff, c), 3) : null;
-        }
+        double? measured = MeasuredEfficiency(rate, c);
         if (model is { Fit: var fit } && fit.CleanHours >= DischargeModel.PriorHours && !(current.InDc > 0)
             && DischargeModel.Physical(fit, c) && fit.Drain(load) > 0
             && DischargeModel.HoursFor(fit, model.Eco ?? EcoProfile.None, load, nowSec, cut, soc) is var hours && double.IsFinite(hours))
         {
             var eco = model.Eco ?? EcoProfile.None;
             double drain = hours > 0 && double.IsFinite(hours) ? soc / hours : fit.Drain(load);   // the mean drain to empty
-            double? low = null, high = null;
-            if (model.ErrLo is { } lo && model.ErrHi is { } hi)
-            {
-                // the range always holds the estimate; a drain that may reach 0 leaves the top open
-                double fast = Math.Max(drain, drain + hi), slow = Math.Min(drain, drain + lo);
-                low = Cap(soc / fast);
-                high = slow > 0 ? Cap(soc / slow) : null;
-            }
+            var (low, high) = Range(model, drain, soc);
             return new(Cap(hours), Cap(DischargeModel.HoursFor(fit, eco, load, nowSec, cut, Math.Max(0, soc - c.HibernateAt))), "model",
                 rate is { } r ? Math.Round(r.Rate, 1) : null, measured, low, high);
         }
@@ -142,6 +131,23 @@ internal static class RuntimeEstimator
         double e = sound ?? c.Efficiency;
         return new(Cap(c.CapacityWh * soc / 100 * e / load), Cap(c.CapacityWh * Math.Max(0, soc - c.HibernateAt) / 100 * e / load),
             sound is null ? "config" : "learned", null, null);
+    }
+
+    /// <summary>The efficiency the measured rate shows at its mean load, within its bounds; null without a clean, sound one.</summary>
+    private static double? MeasuredEfficiency(MeasuredRate? rate, StationConfig c)
+    {
+        if (rate is not { } m) return null;
+        double eff = m.MeanLoad / (m.Rate / 100 * c.CapacityWh);
+        return m.Clean && double.IsFinite(eff) && eff > 0 ? Math.Round(Bound(eff, c), 3) : null;
+    }
+
+    /// <summary>The model's range of hours from its residual interval; none without one.</summary>
+    private static (double? Low, double? High) Range(FittedRuntime model, double drain, double soc)
+    {
+        if (model.ErrLo is not { } lo || model.ErrHi is not { } hi) return (null, null);
+        // the range always holds the estimate; a drain that may reach 0 leaves the top open
+        double fast = Math.Max(drain, drain + hi), slow = Math.Min(drain, drain + lo);
+        return (Cap(soc / fast), slow > 0 ? Cap(soc / slow) : null);
     }
 
     /// <summary>An efficiency held within 0.4-0.95 and at most the configured one plus <see cref="LearnedOverConfig"/>.</summary>

@@ -238,4 +238,24 @@ public sealed class DtekWatcherOutlookTests
         Assert.Equal("", DtekOutlook.Changes(null, after, House, Kyiv));
         Assert.Equal("", DtekOutlook.Changes(before, TwoDays(), House, Kyiv));
     }
+
+    // design.md §11 DTEK module, rules 18, 33
+    [Fact]
+    public void A_schedule_with_one_queue_names_the_house_queue_and_several_name_none()
+    {
+        var one = new DtekSnapshot { Schedule = Schedule(Day("2026-10-07", ("GPV4.1", "18-21:0")), Day("2026-10-08", ("GPV4.1", "9-12:0"))) };
+        var v = View(one, "2026-10-07 12:00", config: Config());
+        Assert.Equal(["GPV4.1"], v.Queues);
+        Assert.Equal(("schedule", "GPV4.1", "single"), (v.QueuesSource, v.Queue, v.QueueSource));
+        Assert.Equal((At("2026-10-07 17:00"), "ok"), (v.NextStart!.Value, v.State));
+        Assert.DoesNotContain(v.Notes, n => n.Code == PageCodes.DtekQueuesUnknown);
+        // several queues in the schedule, none configured, no site answer: none inferred, the note asks for dtekWatcher.queues
+        var several = View(new DtekSnapshot { Schedule = TwoDays() }, "2026-10-07 12:00", config: Config());
+        Assert.Empty(several.Queues);
+        Assert.Equal(("", (string?)null), (several.QueuesSource, several.Queue));
+        Assert.Contains(several.Notes, n => n.Code == PageCodes.DtekQueuesUnknown);
+        // configured queues and a site answer come first
+        Assert.Equal("config", View(one, "2026-10-07 12:00", config: Config(queues: ["GPV1.1"])).QueuesSource);
+        Assert.Equal("site", View(new DtekSnapshot { Schedule = one.Schedule, House = new DtekHouse { Queues = ["GPV2.2"] } }, "2026-10-07 12:00", config: Config()).QueuesSource);
+    }
 }

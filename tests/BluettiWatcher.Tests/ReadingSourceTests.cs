@@ -434,22 +434,71 @@ public sealed class ReadingSourceTests : IDisposable
         Assert.Equal("off", health.GetProperty("cloud").GetProperty("state").GetString());
     }
 
-    // Bluetooth on a model it cannot read would leave nothing polled (no readings, no battery protection): refused.
+    // Bluetooth on a model it cannot read leaves nothing polled: since the switches (design.md §4 No station) that is a
+    // choice like any other, saved; the Bluetooth source names its problem and nothing is polled.
     [Fact]
-    public async Task Api_SourceThatLeavesNothingToPoll_IsRefusedAndTheSourceStays()
+    public async Task Api_SourceThatLeavesNothingToPoll_IsSavedAndTheSourceNamesItsProblem()
     {
         _cfg.Type = "NOT-A-BLE-MODEL";
         Token();
         using var w = new World(this);
         Assert.Null(_cfg.PollProblem);   // auto with a token: the cloud alone reads it
 
-        var (status, body) = await Send(w.Api, Req("POST", "/api/reading-source", """{"readingSource":"bluetooth"}"""));
-        Assert.Equal(409, status);
-        Assert.Contains("NOT-A-BLE-MODEL", body, StringComparison.Ordinal);
-        Assert.Equal(ReadingSource.Auto, _cfg.Source);
-        Assert.Null(_cfg.PageSource);
+        var (status, _) = await Send(w.Api, Req("POST", "/api/reading-source", """{"readingSource":"bluetooth"}"""));
+        Assert.Equal(200, status);
+        Assert.Equal(ReadingSource.Bluetooth, _cfg.Source);
+        Assert.Equal(ReadingSource.Bluetooth, ReadingSourceFile.Read(_dir, Log));
+        Assert.Contains("NOT-A-BLE-MODEL", _cfg.PollProblem, StringComparison.Ordinal);
+        var bt = SourceModule.List(_cfg, new QueueReader(), Cloud, Cloud.Status).Single(m => m.Id == SourceModule.BluetoothId);
+        Assert.True(bt.Enabled());
+        Assert.Equal("not-readable", bt.Problem()?.Code);
+    }
+
+    [Fact]
+    public async Task The_old_route_maps_onto_the_switches_and_auto_follows_cloud_on()
+    {
+        using var w = new World(this);
+        var setup = new SetupApi(_cfg, w.Service, SourceModule.List(_cfg, new QueueReader(), Cloud, Cloud.Status), Log);
+        var api = new StationApi(_cfg, w.Service, w.Store, _clock, T0, cloud: w.Account, setup: setup);
+        async Task<(bool Bluetooth, bool Cloud)> Switches()
+        {
+            var list = JsonElement.Parse((await Send(api, Req("GET", "/api/reading-sources"))).Body).EnumerateArray().ToDictionary(s => s.GetProperty("id").GetString()!, s => s.GetProperty("enabled").GetBoolean());
+            return (list["bluetooth"], list["cloud"]);
+        }
+        async Task<string> Old(string name)
+        {
+            var (status, body) = await Send(api, Req("POST", "/api/reading-source", $$"""{"readingSource":"{{name}}"}"""));
+            Assert.Equal(200, status);
+            return JsonElement.Parse(body).GetProperty("readingSource").GetString()!;
+        }
+
+        // auto: Bluetooth, and the cloud only where today's CloudOn turns it on (a token, cloudEnabled not false).
+        Assert.Equal("auto", await Old("auto"));
+        Assert.Equal((true, false), await Switches());
+        Token();
+        Assert.Equal((true, true), await Switches());
+        _cfg.CloudEnabled = false;
+        Assert.Equal("auto", await Old("auto"));
+        Assert.Equal((true, false), await Switches());
+        _cfg.CloudEnabled = null;
+
+        Assert.Equal("bluetooth", await Old("bluetooth"));
+        Assert.Equal((true, false), await Switches());
+        Assert.Equal("cloud", await Old("cloud"));
+        Assert.Equal((false, true), await Switches());
+
+        // A switch saved on the page, then the old route: the old route's choice replaces the switches.
+        Assert.Equal(200, (await Send(api, Req("PUT", "/api/reading-sources/cloud", """{"enabled":false}"""))).Status);
+        Assert.True(_cfg.SourcesOff);
+        Assert.Equal("bluetooth", await Old("bluetooth"));
+        Assert.Null(_cfg.PageEnabled);
+        Assert.Equal((true, false), await Switches());
+
+        // config: the page's choice is gone, the config key applies.
+        _cfg.ReadingSource = ReadingSource.Cloud;
+        Assert.Equal("cloud", await Old("config"));
+        Assert.Equal((false, true), await Switches());
         Assert.False(File.Exists(ReadingSourceFile.PathOf(_dir)));
-        Assert.Null(_cfg.PollProblem);
     }
 
     [Fact]

@@ -8,9 +8,10 @@ namespace BluettiWatcher.Modes;
 /// The append-only JSON-lines journal of every write the modes make. Each record is one write of one line, flushed to the
 /// disk before the call returns, so a record that was acted on is durable. A last line without its newline is the write a
 /// crash cut short (never acted on) and is ignored; any other unreadable line makes the whole journal untrusted.
-/// Not thread-safe: the engine is its single writer.
+/// Not thread-safe: the engine is its single writer. Dry run (<paramref name="dryRun"/>): the file is read and never
+/// touched; what is appended, compacted, cut or set aside is so in memory only, so no later real run replays it.
 /// </summary>
-internal sealed class ModeJournal(string path)
+internal sealed class ModeJournal(string path, bool dryRun = false)
 {
     public const string FileName = "modes-journal.jsonl";
     /// <summary>The most records <see cref="Since"/> returns at once.</summary>
@@ -20,6 +21,13 @@ internal sealed class ModeJournal(string path)
     private long _seq;
 
     public string Path => path;
+
+    /// <summary>The journal of <paramref name="config"/>'s data directory, as its run may use it.</summary>
+    public static ModeJournal For(StationConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return new ModeJournal(System.IO.Path.Combine(config.DataDir, FileName), config.DryRun);
+    }
 
     /// <summary>Reads the file (absent = empty). Untrusted: the problem is returned and nothing is kept.</summary>
     public JournalLoad Load()
@@ -36,11 +44,7 @@ internal sealed class ModeJournal(string path)
         if (end < text.Length)
         {
             text = text[..end];
-            try
-            {
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
-                fs.SetLength(Encoding.UTF8.GetByteCount(text));
-            }
+            try { CutTo(Encoding.UTF8.GetByteCount(text)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new JournalLoad([], $"journal torn tail cannot be cut: {e.Message}"); }
         }
         var lines = text.Split('\n');
@@ -60,6 +64,13 @@ internal sealed class ModeJournal(string path)
         return new JournalLoad(records, null);
     }
 
+    private void CutTo(int bytes)
+    {
+        if (dryRun) return;
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
+        fs.SetLength(bytes);
+    }
+
     private JournalLoad Corrupt(int line, string why)
     {
         _records.Clear();
@@ -67,11 +78,11 @@ internal sealed class ModeJournal(string path)
         return new JournalLoad([], $"journal line {(line + 1).ToString(CultureInfo.InvariantCulture)} unreadable: {why}");
     }
 
-    /// <summary>Moves an untrusted journal aside (kept for a person to read) so new records start a clean file.</summary>
+    /// <summary>Moves an untrusted journal aside (kept for a person to read) so new records start a clean file; a dry run leaves it at <see cref="Path"/>.</summary>
     public string Quarantine(DateTimeOffset now)
     {
-        string aside = $"{path}.corrupt-{now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)}";
-        if (File.Exists(path)) File.Move(path, aside, overwrite: true);
+        string aside = dryRun ? path : $"{path}.corrupt-{now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)}";
+        if (!dryRun && File.Exists(path)) File.Move(path, aside, overwrite: true);
         _records.Clear();
         _seq = 0;
         return aside;
@@ -82,15 +93,18 @@ internal sealed class ModeJournal(string path)
     {
         ArgumentNullException.ThrowIfNull(record);
         var r = record with { Seq = _seq + 1 };
-        byte[] line = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(r, ModesJson.Default.JournalRecord) + "\n");
-        using (var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read))
-        {
-            fs.Write(line);
-            fs.Flush(flushToDisk: true);
-        }
+        if (!dryRun) WriteLine(r);
         _seq = r.Seq;
         _records.Add(r);
         return r;
+    }
+
+    private void WriteLine(JournalRecord r)
+    {
+        byte[] line = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(r, ModesJson.Default.JournalRecord) + "\n");
+        using var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+        fs.Write(line);
+        fs.Flush(flushToDisk: true);
     }
 
     /// <summary>The record count above which the engine compacts the journal while it runs (it also compacts at each start).</summary>
@@ -130,6 +144,14 @@ internal sealed class ModeJournal(string path)
         var kept = _records.Where(r => keep.Contains(r.Seq)).ToList();
         int dropped = _records.Count - kept.Count;
         if (dropped == 0) return 0;
+        if (!dryRun) Replace(kept);
+        _records.Clear();
+        _records.AddRange(kept);
+        return dropped;
+    }
+
+    private void Replace(List<JournalRecord> kept)
+    {
         string tmp = path + ".tmp";
         using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
         {
@@ -137,9 +159,6 @@ internal sealed class ModeJournal(string path)
             fs.Flush(flushToDisk: true);
         }
         File.Move(tmp, path, overwrite: true);
-        _records.Clear();
-        _records.AddRange(kept);
-        return dropped;
     }
 
     /// <summary>

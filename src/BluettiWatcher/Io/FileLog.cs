@@ -90,7 +90,7 @@ internal sealed class FileLog : IDisposable
         var now = _time.GetLocalNow();
         lock (_gate)
         {
-            if (text == _lastText)
+            if (string.Equals(text, _lastText, StringComparison.Ordinal))
             {
                 if (_repeats == 0)
                 {

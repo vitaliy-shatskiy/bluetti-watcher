@@ -1,8 +1,5 @@
 namespace BluettiWatcher.DtekWatcher;
 
-/// <summary>A cut the service saw from its first reading off mains to the first reading back on.</summary>
-internal sealed record DtekCut(DateTimeOffset Start, DateTimeOffset End);
-
 /// <summary>
 /// Pure: which of the house's queues the real cuts follow (design.md §11 rules 3, 9). A cut matches a queue when both its ends fall
 /// within 20 minutes of one planned window's borders. Only a cut that matches exactly one of the house's queues counts:
@@ -36,7 +33,7 @@ internal static class DtekMatcher
             return new DtekMatch { Fixed = null, Candidate = only, Count = only is null ? 0 : 1 };   // contradicted
         }
         if (only is null) return m;   // several queues fit: nothing told apart
-        int count = m.Candidate == only ? m.Count + 1 : 1;
+        int count = string.Equals(m.Candidate, only, StringComparison.Ordinal) ? m.Count + 1 : 1;
         return new DtekMatch { Fixed = count >= Needed ? only : null, Candidate = only, Count = count };
     }
 
@@ -51,16 +48,16 @@ internal static class DtekMatcher
         var h = DtekHint.For(saved, group);
         if (h.RefutedBy is not null || TooShort(cut, minCut)) return h;
         if (schedule is null || !DtekTime.Covers(schedule, cut.Start, tz) || !DtekTime.Covers(schedule, cut.End, tz)) return h;
-        var matched = Matching(cut, schedule, queues.Contains(group) ? queues : [.. queues, group], tz);
+        var matched = Matching(cut, schedule, queues.Contains(group, StringComparer.Ordinal) ? queues : [.. queues, group], tz);
         if (matched.Count == 0) return h;   // an unplanned cut says nothing about the queue
         if (matched.Contains(group)) return new DtekHint { Group = group };
         if (matched.Count > 1) return h.Candidate is { } running && matched.Contains(running) ? h : new DtekHint { Group = group };
         string only = matched[0];
-        int count = h.Candidate == only ? h.Count + 1 : 1;
+        int count = string.Equals(h.Candidate, only, StringComparison.Ordinal) ? h.Count + 1 : 1;
         return count >= Needed ? new DtekHint { Group = group, RefutedBy = only } : new DtekHint { Group = group, Candidate = only, Count = count };
     }
 
     /// <summary>The house's queues changed: a fixed or candidate queue that is no longer the house's is dropped.</summary>
     public static DtekMatch Keep(DtekMatch m, IReadOnlyList<string> queues) =>
-        (m.Fixed is null || queues.Contains(m.Fixed)) && (m.Candidate is null || queues.Contains(m.Candidate)) ? m : new DtekMatch();
+        (m.Fixed is null || queues.Contains(m.Fixed, StringComparer.Ordinal)) && (m.Candidate is null || queues.Contains(m.Candidate, StringComparer.Ordinal)) ? m : new DtekMatch();
 }

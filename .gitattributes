@@ -1,2 +1,6 @@
 * text=auto
 *.png binary
+# Out of GitHub's "Source code" archives of a release: the README's images, videos and the scripts that make them.
+docs/media/** export-ignore
+docs/demos/** export-ignore
+docs/social-preview.png export-ignore

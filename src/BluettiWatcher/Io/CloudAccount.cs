@@ -1,7 +1,7 @@
 namespace BluettiWatcher.Io;
 
 /// <summary>
-/// The page's cloud controls (design.md §4 Reading source, Cloud sign-in): the reading source, the sign-in (the
+/// The page's cloud controls (design.md §4): the reading source, the sign-in (the
 /// <c>--cloud-login</c> flow run inside the service, its catcher on a port the OS assigns), the sign-out and the state.
 /// One sign-in at a time: a second start while one waits gets the same address. Nothing here ever logs or answers a token.
 /// </summary>
@@ -27,13 +27,13 @@ internal sealed class CloudAccount(StationConfig config, BluettiCloudReader read
     public async Task<(Uri? Url, string Why)> StartSignInAsync(CancellationToken ct)
     {
         Task<Uri?> address;
-        lock (_lock) address = _address ??= Begin();
+        lock (_lock) address = _address ??= BeginAsync();
         var url = await address.WaitAsync(ct);
         return url is null ? (null, SignIn.Message) : (url, "");
     }
 
     /// <summary>Under the lock.</summary>
-    private Task<Uri?> Begin()
+    private Task<Uri?> BeginAsync()
     {
         var run = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var address = new TaskCompletionSource<Uri?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -85,21 +85,22 @@ internal sealed class CloudAccount(StationConfig config, BluettiCloudReader read
     }
 
     /// <summary>
-    /// Saves the page's reading source and applies it from the next poll; null = "use config": the saved choice is deleted
-    /// and the config key applies again · (200, "") · (409, why) with it nothing would be polled (no readings, no battery
-    /// protection), nothing changed · (500, why) not saved or not deleted, nothing changed.
+    /// The old single choice (POST /api/reading-source), mapped onto the switches: auto = Bluetooth, and the cloud where
+    /// <see cref="StationConfig.CloudOn"/> says so; bluetooth; cloud. Applied from the next poll; null = "use config": the
+    /// saved choice is deleted and the config key applies again. A choice under which a source cannot poll is saved all the
+    /// same; that source names its problem (GET /api/reading-sources) · (200, "") · (500, why) not saved or not deleted, nothing changed.
     /// </summary>
     public (int Status, string Why) SetSource(ReadingSource? source)
     {
-        if (config.PollProblemWith(source) is { } nothingPolled)
-            return (409, $"refused: with this reading source nothing would be polled ({nothingPolled}); the source stays {ReadingSourceFile.Name(config.Source)}");
         try
         {
-            if (source is { } s) ReadingSourceFile.Write(config.DataDir, s);
-            else File.Delete(ReadingSourceFile.PathOf(config.DataDir));
+            config.SaveChoice(() =>
+            {
+                if (source is { } s) ReadingSourceFile.Write(config.DataDir, s);
+                else File.Delete(ReadingSourceFile.PathOf(config.DataDir));
+            }, () => (config.PageEnabled, config.PageSource) = (null, source));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (500, $"{ReadingSourceFile.FileName} could not be {(source is null ? "deleted" : "written")} ({e.GetType().Name})"); }
-        config.PageSource = source;
         log(source is { } chosen ? $"reading source set on the page: {ReadingSourceFile.Name(chosen)}" : $"reading source: the page's choice is cleared, the config applies ({ReadingSourceFile.Name(config.Source)})");
         return (200, "");
     }

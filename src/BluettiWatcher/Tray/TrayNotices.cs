@@ -21,7 +21,7 @@ internal static class TrayNotices
         return kind switch
         {
             // Under the modes v2 the mode change that follows is the one notice of the transition.
-            "eco-on" or "mains-back" when detail == StationService.ModesV2Detail => null,
+            "eco-on" or "mains-back" when string.Equals(detail, StationService.ModesV2Detail, StringComparison.Ordinal) => null,
             "eco-on" => Make(NotificationKind.ModeChanges, "Eco mode on", $"{battery}The PC runs on the battery: eco is on.", NoticeLevel.Info),
             "mains-back" => Make(NotificationKind.ModeChanges, "Modes lifted", "Mains is back: eco and the battery levels are lifted.", NoticeLevel.Info),
             Modes.Broker.BrokerVersion.StaleEvent => Make(NotificationKind.Failures, "Admin broker out of date", Sentence(detail), NoticeLevel.Warning),
@@ -38,11 +38,14 @@ internal static class TrayNotices
         };
     }
 
-    /// <summary>The confirmed cut started or ended; null when it did not change or nothing came before (the first poll).</summary>
+    /// <summary>
+    /// The confirmed cut started or ended; null when it did not change or nothing came before (the first poll). A cut cleared
+    /// by switching every source off is no "mains is back": nothing read the mains.
+    /// </summary>
     public static TrayNotice? FromCut(TraySnapshot? before, TraySnapshot after)
     {
         ArgumentNullException.ThrowIfNull(after);
-        if (before is null || before.Cut == after.Cut) return null;
+        if (before is null || before.Cut == after.Cut || after.SourcesOff) return null;
         string battery = after.Soc is { } v && !after.Stale ? $"Battery {TrayIconRenderer.Text(v)} %." : "";
         return after.Cut
             ? Make(NotificationKind.Mains, "Mains lost", $"The station runs on its battery. {battery}".Trim(), NoticeLevel.Warning)

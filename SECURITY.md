@@ -11,8 +11,9 @@ within a week.
 
 In scope:
 
-- The HTTP API on `127.0.0.1`: the `Host` guard (DNS rebinding), the `POST /api/mode` guard (`X-Station: 1`, the
+- The HTTP API on `127.0.0.1`: the `Host` guard (DNS rebinding), the guard on every write route (`X-Station: 1`, the
   `Origin` check, no CORS), anything that lets another origin, another user or the network read or change the state.
+- The outage schedule address saved from the page: any request it can make other than an https read of that address.
 - The cloud token file (`cloud-token.json`): the token leaking into logs, errors, the page or the API; a write that
   could leave it readable to other users or torn.
 - Read only toward the station: any path by which the service's Bluetooth reader or the cloud client could send a
@@ -27,6 +28,7 @@ the data directly), and BLUETTI's cloud service itself.
 
 - The service runs as the logged-on user without elevation; the API binds to `127.0.0.1` only.
 - The token file lives in the user's data directory, is written atomically and never printed, logged or served.
-- The Bluetooth reader can build only a read request (Modbus function 0x03, under register 3000); its only GATT writes
+- The Bluetooth reader can build only a read request (Modbus function 0x03, under register 2000); its only GATT writes
   are that request and the notification subscription.
-- The cloud client's URLs are checked against a two-entry allow-list (the devices read and the token refresh).
+- The cloud client calls only the endpoints listed in [design.md](docs/design.md#4-cloud-fallback); the history reader
+  throws on any other path before a request is built.

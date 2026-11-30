@@ -1,6 +1,6 @@
 <#
 test-install.ps1 - install.ps1's dry run against a temp data directory (LOCALAPPDATA pointed at a temp folder for the
-child only): the station MAC and battery capacity it requires, the config it would write, a release zip told from a checkout. Never runs
+child only): the station MAC and battery capacity it takes (both optional), the config it would write, a release zip told from a checkout. Never runs
 -Apply; registers nothing, writes nothing outside its own temp directory.
 
   pwsh -NoProfile -File tools/test-install.ps1
@@ -56,14 +56,19 @@ function Invoke-DryRun([string] $Script = $installer, $Config = $null, [string[]
     $after = & $list
     @{ Out = $out; Text = ($out -join "`n"); Code = $code; Unchanged = (($before -join '|') -eq ($after -join '|')) }
 }
+# The run's blocked lines that name the station, its mac or the battery capacity: none may stand when neither was given.
+function Get-StationBlocker($r) { @($r.Out | Where-Object { $_ -match 'blocked:' -and $_ -match '(?i)station|\bmac\b|capacity' }) }
 
 try {
-    # no config and no -Mac: the dry run names the missing MAC, runs nothing, exits 1
+    # installs without -Mac and -CapacityWh on a fresh directory: no blocker, the template without a mac and with the
+    # default capacity (the page's setup card finds the station), nothing written by the dry run
     $r = Invoke-DryRun
-    Check 'no mac: named' ($r.Text -match 'blocked: no station MAC: pass -Mac') $r.Text
-    Check 'no mac: exit 1' ($r.Code -eq 1) "exit $($r.Code)"
-    Check 'no mac: nothing written' $r.Unchanged
-    Check 'no mac: says nothing changed' ($r.Text -match 'dry run: nothing changed')
+    Check 'fresh, no -Mac, no -CapacityWh: no mac or capacity blocker' ($r.Text -notmatch 'no station MAC|no battery capacity|CapacityWh must') $r.Text
+    Check 'fresh, no -Mac, no -CapacityWh: the template without a mac' ($r.Text -match 'would\s+config: write .+config\.json from the template without a mac \(the page''s setup card finds the station\), capacityWh the default 2304 Wh') $r.Text
+    Check 'fresh, no -Mac, no -CapacityWh: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:')) "exit $($r.Code)"
+    Check 'fresh, no -Mac, no -CapacityWh: no blocked line names the station, mac or capacity' ((Get-StationBlocker $r).Count -eq 0) ((Get-StationBlocker $r) -join ' | ')
+    Check 'fresh, no -Mac, no -CapacityWh: nothing written' $r.Unchanged
+    Check 'fresh, no -Mac, no -CapacityWh: says nothing changed' ($r.Text -match 'dry run: nothing changed')
 
     # -Mac: the template would carry it
     $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', '2048')
@@ -73,9 +78,9 @@ try {
     Check '-CapacityWh: the config would carry it' ($r.Text -match 'with mac AA:BB:CC:DD:EE:01 and capacityWh 2048') $r.Text
     Check '-Mac and -CapacityWh: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:')) "exit $($r.Code)"
 
-    # a new install without -CapacityWh: named, nothing written, exit 1
+    # a new install with -Mac and without -CapacityWh: the default capacity, not blocked
     $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01')
-    Check 'no capacity: named' ($r.Text -match 'blocked: no battery capacity: pass -CapacityWh' -and $r.Code -eq 1) $r.Text
+    Check 'no capacity: the default, not blocked' ($r.Text -match 'with mac AA:BB:CC:DD:EE:01, capacityWh the default 2304 Wh' -and $r.Text -notmatch 'no battery capacity') $r.Text
     Check 'no capacity: nothing written' $r.Unchanged
     foreach ($bad in '0', '-5') {
         $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', $bad)
@@ -99,17 +104,30 @@ try {
         . ([scriptblock]::Create($tfn.Extent.Text))
         $cfg = New-WatcherConfigText 'AA:BB:CC:DD:EE:0B' 2048 | ConvertFrom-Json
         Check 'template: mac and capacityWh' ($cfg.mac -ceq 'AA:BB:CC:DD:EE:0B' -and $cfg.capacityWh -eq 2048) "$($cfg | ConvertTo-Json -Compress)"
+        # Without either, or with one: still JSON (comments allowed, no trailing comma), only the keys given.
+        foreach ($case in @(@('', 0), @('AA:BB:CC:DD:EE:0B', 0), @('', 2048))) {
+            $text = New-WatcherConfigText $case[0] $case[1]
+            $keys = @(($text | ConvertFrom-Json).PSObject.Properties.Name)
+            $want = @($(if ($case[0]) { 'mac' }), $(if ($case[1]) { 'capacityWh' }) | Where-Object { $_ })
+            Check "template without some keys ($($want -join ',')): only those" (($keys -join ',') -ceq ($want -join ',')) $text
+            Check "template without some keys ($($want -join ',')): no trailing comma" ($text -notmatch ',\s*\}') $text
+        }
     }
 
     # a malformed -Mac
     $r = Invoke-DryRun -Extra @('-Mac', 'not-a-mac')
     Check 'bad -Mac: refused' ($r.Text -match 'blocked: -Mac is not a Bluetooth address: not-a-mac' -and $r.Code -eq 1) $r.Text
 
-    # an existing config without mac: named, never changed
-    $r = Invoke-DryRun -Config "{`n  // a comment`n  `"port`": 18940`n}" -Extra @('-Mac', 'AA:BB:CC:DD:EE:02')
-    Check 'config without mac: names the file' ($r.Text -match 'blocked: no station MAC: add "mac": "AA:BB:CC:DD:EE:FF" to .+config\.json' -and $r.Code -eq 1) $r.Text
-    Check 'config without mac: kept, -Mac only for a new one' ($r.Text -match 'keep .+config\.json as it is \(-Mac is used only for a new config\.json\)') $r.Text
+    # installs without -Mac and -CapacityWh on a config without mac: not blocked, the setup card named, never changed
+    $r = Invoke-DryRun -Config "{`n  // a comment`n  `"port`": 18940`n}"
+    Check 'config without mac: no mac blocker' ($r.Text -notmatch 'no station MAC|no battery capacity') $r.Text
+    Check 'config without mac: the setup card named' ($r.Text -match 'it has no mac: the page''s setup card finds the station') $r.Text
+    Check 'config without mac: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:')) "exit $($r.Code)"
+    Check 'config without mac: no blocked line names the station, mac or capacity' ((Get-StationBlocker $r).Count -eq 0) ((Get-StationBlocker $r) -join ' | ')
     Check 'config without mac: unchanged' $r.Unchanged
+    $r = Invoke-DryRun -Config "{`n  // a comment`n  `"port`": 18940`n}" -Extra @('-Mac', 'AA:BB:CC:DD:EE:02')
+    Check 'config without mac: kept, -Mac only for a new one' ($r.Text -match 'keep .+config\.json as it is \(-Mac is used only for a new config\.json\)') $r.Text
+    Check 'config without mac, -Mac: unchanged' $r.Unchanged
 
     # an existing config with mac: no mac problem; its wake task name is used
     $r = Invoke-DryRun -Config '{ "mac": "AA:BB:CC:DD:EE:03", "wakeTaskName": "MyWakeTask" }'

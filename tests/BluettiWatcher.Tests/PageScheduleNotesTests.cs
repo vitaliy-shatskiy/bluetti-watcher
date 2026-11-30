@@ -1,0 +1,44 @@
+using System.Text.Json;
+
+namespace BluettiWatcher.Tests;
+
+/// <summary>The schedule card's notes in plain words: an error's type, a settings key or a queue's code is only in what the icon copies. Run in Jint over the whole page script.</summary>
+public sealed partial class PageI18nTests
+{
+    [Theory]
+    [InlineData("dtek-config", "datasetUrl must be https", "datasetUrl must be https")]
+    [InlineData("dtek-module-error", "IOException", "module error: IOException")]
+    [InlineData("dtek-queues-unknown", "-", "the house's queues are not known: set dtekWatcher.queues (such as GPV1.1)")]
+    public void Show_ScheduleNote_PlainWordsAndTheServiceTextOnlyCopied(string code, string arg, string text)
+    {
+        string test = NoRecentReading + CopyCapture + $$"""
+            const note = $('dtekNote'), list = icons(note), out = [];
+            lastNow.dtekWatcher = { state: 'none', windows: [], queues: [], queue: null, notes: [{ code: {{Js(code)}}, text: {{Js(text)}}, args: [{{Js(arg)}}] }], note: {{Js(text)}} };
+            for (const l of ['en', 'uk']) { lang = l; show(); out.push(note.textContent); }
+            if (list.length) list[0].onclick();
+            console.log(JSON.stringify([out, copied]));
+            """;
+        using var doc = JsonDocument.Parse(RunScript(WholePage(Page(), test)));
+        foreach (string line in doc.RootElement[0].EnumerateArray().Select(e => e.GetString()!))
+        {
+            Assert.DoesNotMatch("IOException|datasetUrl|dtekWatcher|GPV|\\{\\d|module|модул", line);
+            Assert.NotEqual("", line);
+        }
+        Assert.Equal(JsonSerializer.Serialize(new[] { text }), JsonSerializer.Serialize(doc.RootElement[1]));
+    }
+
+    [Theory]
+    [InlineData("GPV")]
+    [InlineData("PowerShell")]
+    [InlineData("module error")]
+    [InlineData("помилка модуля")]
+    [InlineData("dataset")]
+    [InlineData("набір даних")]
+    [InlineData("config.json")]
+    public void Dictionary_HoldsNoServiceInternal(string word)
+    {
+        string page = Page().Replace("\r\n", "\n", StringComparison.Ordinal);
+        var (start, _, end) = Blocks(page);
+        Assert.Empty(DictEntry().Matches(page[start..end]).Where(m => m.Groups[2].Value.Contains(word, StringComparison.Ordinal)).Select(m => m.Groups[1].Value));
+    }
+}

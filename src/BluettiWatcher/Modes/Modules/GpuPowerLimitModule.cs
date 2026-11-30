@@ -17,6 +17,9 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
     private const double ToleranceWatts = 1.0;
     /// <summary>The <c>limit</c> value that means the card's minimum.</summary>
     public const string MinLimit = "min";
+    private const string PercentKey = "percent";
+    private const string WattsKey = "watts";
+    private const string LimitKey = "limit";
 
     public ActionModuleDescriptor Descriptor { get; } = new(
         "gpu.powerLimit",
@@ -33,7 +36,7 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
         ["gpus"],
         RestorationClass.Reversible,
         true,
-        new JsonObject { ["gpu"] = "0", ["percent"] = 70 });
+        new JsonObject { ["gpu"] = "0", [PercentKey] = 70 });
 
     public async Task<ModuleAvailability> AvailableAsync(CancellationToken ct)
     {
@@ -58,27 +61,28 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
         var problems = new List<string>();
         if (JsonNumber.Text(settings["gpu"]) is not { } gpu || !int.TryParse(gpu, NumberStyles.None, CultureInfo.InvariantCulture, out int index) || index > 99)
             problems.Add("gpu is not a GPU index");
-        bool percent = settings["percent"] is not null, watts = settings["watts"] is not null, min = settings["limit"] is not null;
-        if ((percent ? 1 : 0) + (watts ? 1 : 0) + (min ? 1 : 0) != 1) problems.Add("set exactly one of percent, watts and limit");
-        if (min && JsonNumber.Text(settings["limit"]) != MinLimit) problems.Add("limit is not \"min\"");
-        if (percent && !JsonNumber.TryWhole(settings["percent"], 10, 100, out _)) problems.Add("percent is not 10..100");
-        if (watts && (!JsonNumber.TryDouble(settings["watts"], out double w) || w < 1 || w > 2000)) problems.Add("watts is not 1..2000");
+        bool percent = settings[PercentKey] is not null, watts = settings[WattsKey] is not null, min = settings[LimitKey] is not null;
+        if (new[] { percent, watts, min }.Count(set => set) != 1) problems.Add("set exactly one of percent, watts and limit");
+        if (min && !string.Equals(JsonNumber.Text(settings[LimitKey]), MinLimit, StringComparison.Ordinal)) problems.Add("limit is not \"min\"");
+        if (percent && !JsonNumber.TryWhole(settings[PercentKey], 10, 100, out _)) problems.Add("percent is not 10..100");
+        if (watts && (!JsonNumber.TryDouble(settings[WattsKey], out double w) || w < 1 || w > 2000)) problems.Add("watts is not 1..2000");
         return problems;
     }
 
     public IReadOnlyList<ResourceIntent> Expand(JsonObject settings)
     {
         if (Validate(settings).Count > 0) throw new ArgumentException("the settings are not valid", nameof(settings));
-        var target = settings["percent"] is { } p ? new JsonObject { ["percent"] = p.DeepClone() }
-            : settings["watts"] is { } w ? new JsonObject { ["watts"] = w.DeepClone() }
-            : new JsonObject { ["limit"] = MinLimit };
+        JsonObject target;
+        if (settings[PercentKey] is { } p) target = new JsonObject { [PercentKey] = p.DeepClone() };
+        else if (settings[WattsKey] is { } w) target = new JsonObject { [WattsKey] = w.DeepClone() };
+        else target = new JsonObject { [LimitKey] = MinLimit };
         return [new ResourceIntent($"gpu/{JsonNumber.Text(settings["gpu"])}/powerLimit", target)];
     }
 
     private static string? GpuOf(string key)
     {
         var parts = key.Split('/');
-        return parts.Length == 3 && parts[0] == "gpu" && parts[2] == "powerLimit" && parts[1].Length is > 0 and <= 2 && parts[1].All(char.IsAsciiDigit) ? parts[1] : null;
+        return parts.Length == 3 && string.Equals(parts[0], "gpu", StringComparison.Ordinal) && string.Equals(parts[2], "powerLimit", StringComparison.Ordinal) && parts[1].Length is > 0 and <= 2 && parts[1].All(char.IsAsciiDigit) ? parts[1] : null;
     }
 
     public async Task<ResourceRead> ReadAsync(string resourceKey, CancellationToken ct)
@@ -86,7 +90,7 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
         if (GpuOf(resourceKey) is not { } id) return ResourceRead.Failed($"unknown resource {resourceKey}");
         var q = await smi.QueryAsync(ct);
         if (q.Gpus is null) return ResourceRead.Failed(q.Error);
-        return q.Gpus.FirstOrDefault(g => g.Id == id) is { } gpu ? ResourceRead.Of(BrokerCore.GpuJson(gpu)) : ResourceRead.Failed($"there is no GPU {id} with a power limit");
+        return q.Gpus.FirstOrDefault(g => string.Equals(g.Id, id, StringComparison.Ordinal)) is { } gpu ? ResourceRead.Of(BrokerCore.GpuJson(gpu)) : ResourceRead.Failed($"there is no GPU {id} with a power limit");
     }
 
     /// <summary>
@@ -96,10 +100,13 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
     private static double? WattsOf(JsonNode? value, JsonNode? other)
     {
         if (value is not JsonObject o) return null;
-        if (JsonNumber.TryDouble(o["watts"], out double w)) return w;
-        if (JsonNumber.Text(o["limit"]) == MinLimit)
-            return JsonNumber.TryDouble(o["min"], out double own) ? own : other is JsonObject read && JsonNumber.TryDouble(read["min"], out double floor) ? floor : null;
-        if (!JsonNumber.TryDouble(o["percent"], out double p)) return null;
+        if (JsonNumber.TryDouble(o[WattsKey], out double w)) return w;
+        if (string.Equals(JsonNumber.Text(o[LimitKey]), MinLimit, StringComparison.Ordinal))
+        {
+            if (JsonNumber.TryDouble(o["min"], out double own)) return own;
+            return other is JsonObject read && JsonNumber.TryDouble(read["min"], out double floor) ? floor : null;
+        }
+        if (!JsonNumber.TryDouble(o[PercentKey], out double p)) return null;
         double def = 0;
         if (!JsonNumber.TryDouble(o["default"], out def) && !(other is JsonObject x && JsonNumber.TryDouble(x["default"], out def))) return null;
         return Math.Round(def * p / 100);
@@ -109,7 +116,7 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
     {
         if (WattsOf(a, b) is { } wa && WattsOf(b, a) is { } wb) return Math.Abs(wa - wb) < ToleranceWatts;
         // Two percent targets with no limits to turn them into watts.
-        return a is JsonObject x && b is JsonObject y && JsonNumber.TryDouble(x["percent"], out double pa) && JsonNumber.TryDouble(y["percent"], out double pb) && pa == pb;
+        return a is JsonObject x && b is JsonObject y && JsonNumber.TryDouble(x[PercentKey], out double pa) && JsonNumber.TryDouble(y[PercentKey], out double pb) && pa == pb;
     }
 
     public async Task<ApplyResult> ApplyAsync(ResourceIntent intent, CancellationToken ct)
@@ -122,7 +129,7 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
         double min = now.Value!["min"]!.GetValue<double>(), max = now.Value["max"]!.GetValue<double>();   // GpuJson writes all four
         if (watts < min || watts > max)
             return ApplyResult.Failed(string.Create(CultureInfo.InvariantCulture, $"{watts} W is outside GPU {id}'s {min}..{max} W"));
-        var r = await broker.RunAsync("gpu.setPowerLimit", new JsonObject { ["gpu"] = id, ["watts"] = watts }, ct);
+        var r = await broker.RunAsync("gpu.setPowerLimit", new JsonObject { ["gpu"] = id, [WattsKey] = watts }, ct);
         if (!r.Ok) return ApplyResult.Failed(r.Error ?? "the broker refused");
         var back = await ReadAsync(intent.Key, ct);
         return back.Ok ? ApplyResult.Written(back.Value) : ApplyResult.Failed($"set, but the read-back failed: {back.Error}");

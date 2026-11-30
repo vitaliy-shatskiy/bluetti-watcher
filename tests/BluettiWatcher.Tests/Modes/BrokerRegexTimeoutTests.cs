@@ -30,7 +30,7 @@ public sealed class BrokerRegexTimeoutTests
         // A backtracking pattern on input it cannot match: far past a millisecond.
         var slow = new Regex("^(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(1));
 
-        Assert.False(BrokerPolicy.Matches(slow, new string('a', 5000) + "!"));
-        Assert.True(BrokerPolicy.Matches(slow, "aaa"));
+        Assert.False(RegexTimeout.Matches(slow, new string('a', 5000) + "!"));
+        Assert.True(RegexTimeout.Matches(slow, "aaa"));
     }
 }

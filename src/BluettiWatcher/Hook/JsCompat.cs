@@ -17,7 +17,7 @@ internal static partial class JsCompat
 
     private static readonly JsonDocumentOptions ParseOptions = new() { MaxDepth = 1000 };
 
-    [GeneratedRegex(@"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<y>[0-9]{4})-(?<mo>[0-9]{2})-(?<d>[0-9]{2})T(?<h>[0-9]{2}):(?<mi>[0-9]{2})(?::(?<s>[0-9]{2})(?:\.[0-9]+)?)?(?<z>Z|[+-][0-9]{2}:[0-9]{2})\z", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex SinceRegex();
 
     /// <summary>JSON.parse: strict JSON; a leading U+FEFF is a syntax error there, so it is one here.</summary>
@@ -32,10 +32,7 @@ internal static partial class JsCompat
     {
         if (obj is not { ValueKind: JsonValueKind.Object } o) return null;
         JsonElement? found = null;
-        foreach (var p in o.EnumerateObject())
-        {
-            if (p.NameEquals(name)) found = p.Value;
-        }
+        foreach (var p in o.EnumerateObject().Where(p => p.NameEquals(name))) found = p.Value;
         return found;
     }
 
@@ -69,30 +66,37 @@ internal static partial class JsCompat
         if (double.IsNaN(v)) return "NaN";
         if (double.IsInfinity(v)) return v > 0 ? "Infinity" : "-Infinity";
         if (v == 0) return "0";
-        string r = Math.Abs(v).ToString("R", CultureInfo.InvariantCulture);
+        var (digits, n) = ShortestDigits(Math.Abs(v));
+        string body = JsNotation(digits, n);
+        return v < 0 ? "-" + body : body;
+    }
+
+    /// <summary>The shortest round-trip digits of a positive finite value, no leading or trailing zeros: value = 0.digits x 10^n.</summary>
+    private static (string Digits, int N) ShortestDigits(double a)
+    {
+        string r = a.ToString("R", CultureInfo.InvariantCulture);
         int e = r.IndexOf('E', StringComparison.Ordinal);
         int exp = e < 0 ? 0 : int.Parse(r[(e + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
         string mant = e < 0 ? r : r[..e];
         int dot = mant.IndexOf('.', StringComparison.Ordinal);
         string digits = dot < 0 ? mant : mant.Remove(dot, 1);
-        int n = (dot < 0 ? mant.Length : dot) + exp;   // value = 0.digits x 10^n
+        int n = (dot < 0 ? mant.Length : dot) + exp;
         int lead = 0;
         while (lead < digits.Length - 1 && digits[lead] == '0') lead++;
-        digits = digits[lead..].TrimEnd('0');
-        n -= lead;
+        return (digits[lead..].TrimEnd('0'), n - lead);
+    }
+
+    /// <summary>Number::toString's choice between plain and exponent notation for 0.digits x 10^n.</summary>
+    private static string JsNotation(string digits, int n)
+    {
         int k = digits.Length;
-        string body;
-        if (k <= n && n <= 21) body = digits + new string('0', n - k);
-        else if (0 < n && n <= 21) body = $"{digits[..n]}.{digits[n..]}";
-        else if (-6 < n && n <= 0) body = $"0.{new string('0', -n)}{digits}";
-        else
-        {
-            int e1 = n - 1;
-            string sign = e1 < 0 ? "-" : "+";
-            string tail = string.Create(CultureInfo.InvariantCulture, $"e{sign}{Math.Abs(e1)}");
-            body = k == 1 ? digits + tail : $"{digits[0]}.{digits[1..]}{tail}";
-        }
-        return v < 0 ? "-" + body : body;
+        if (k <= n && n <= 21) return digits + new string('0', n - k);
+        if (0 < n && n <= 21) return $"{digits[..n]}.{digits[n..]}";
+        if (-6 < n && n <= 0) return $"0.{new string('0', -n)}{digits}";
+        int e1 = n - 1;
+        string sign = e1 < 0 ? "-" : "+";
+        string tail = string.Create(CultureInfo.InvariantCulture, $"e{sign}{Math.Abs(e1)}");
+        return k == 1 ? digits + tail : $"{digits[0]}.{digits[1..]}{tail}";
     }
 
     /// <summary><c>Math.round</c>: the nearest integer, a half towards +Infinity.</summary>
@@ -123,7 +127,8 @@ internal static partial class JsCompat
     {
         var sb = new StringBuilder(s.Length + 2);
         sb.Append('"');
-        for (int i = 0; i < s.Length; i++)
+        int i = 0;
+        while (i < s.Length)
         {
             char c = s[i];
             switch (c)
@@ -142,6 +147,7 @@ internal static partial class JsCompat
                     else sb.Append(c);
                     break;
             }
+            i++;
         }
         return sb.Append('"').ToString();
     }
@@ -156,12 +162,12 @@ internal static partial class JsCompat
     {
         var m = SinceRegex().Match(text);
         if (!m.Success) return null;
-        int I(int g) => int.Parse(m.Groups[g].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
-        int y = I(1), mo = I(2), d = I(3), h = I(4), mi = I(5), s = m.Groups[6].Success ? I(6) : 0;
+        int I(string g) => int.Parse(m.Groups[g].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
+        int y = I("y"), mo = I("mo"), d = I("d"), h = I("h"), mi = I("mi"), s = m.Groups["s"].Success ? I("s") : 0;
         if (mo is < 1 or > 12 || d < 1 || d > DaysIn(y, mo) || h > 23 || mi > 59 || s > 59) return null;
         long t = (DaysFromCivil(y, mo, d) * 86400L + h * 3600L + mi * 60L + s) * 1000L;
-        string z = m.Groups[7].Value;
-        if (z == "Z") return t;
+        string z = m.Groups["z"].Value;
+        if (string.Equals(z, "Z", StringComparison.Ordinal)) return t;
         int oh = int.Parse(z.AsSpan(1, 2), NumberStyles.None, CultureInfo.InvariantCulture);
         int om = int.Parse(z.AsSpan(4, 2), NumberStyles.None, CultureInfo.InvariantCulture);
         if (oh > 14 || om > 59) return null;
@@ -170,7 +176,11 @@ internal static partial class JsCompat
 
     private static bool Leap(long y) => y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
 
-    private static int DaysIn(int y, int m) => m == 2 ? (Leap(y) ? 29 : 28) : m is 4 or 6 or 9 or 11 ? 30 : 31;
+    private static int DaysIn(int y, int m)
+    {
+        if (m == 2) return Leap(y) ? 29 : 28;
+        return m is 4 or 6 or 9 or 11 ? 30 : 31;
+    }
 
     /// <summary>Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's days_from_civil).</summary>
     private static long DaysFromCivil(long y, long m, long d)

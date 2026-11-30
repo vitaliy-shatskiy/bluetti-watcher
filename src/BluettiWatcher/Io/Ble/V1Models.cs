@@ -30,32 +30,6 @@ using BluettiWatcher.Decision;
 
 namespace BluettiWatcher.Io.Ble;
 
-/// <summary>How a field's registers decode (the library's field classes that the V1 read maps use).</summary>
-internal enum FieldKind
-{
-    /// <summary>UIntField: one big-endian u16.</summary>
-    UInt,
-    /// <summary>DecimalField: (raw / 10^scale) x multiplier.</summary>
-    Decimal,
-    /// <summary>EnumField of OutputMode: the member name; an unknown value is null.</summary>
-    OutputMode,
-    /// <summary>VersionField: (word0 + word1 &lt;&lt; 16) / 100, 2 registers.</summary>
-    Version,
-    /// <summary>StringField: ASCII, trailing NULs dropped.</summary>
-    Ascii,
-    /// <summary>SerialNumberField: word0 + word1 &lt;&lt; 16 + word2 &lt;&lt; 32 + word3 &lt;&lt; 48, 4 registers.</summary>
-    SerialNumber,
-}
-
-/// <summary>One read field: the library's FieldName member, its first register, its size in registers and its decoding.</summary>
-internal sealed record V1Field(string Name, int Address, FieldKind Kind, int Size = 1, int Scale = 0, int Multiplier = 1, int? Min = null, int? Max = null);
-
-/// <summary>A decoded value: a number, or text (an enum name, a device type, a serial); both null = the library's None.</summary>
-internal readonly record struct FieldValue(double? Number, string? Text);
-
-/// <summary>A contiguous block of registers read with one request.</summary>
-internal readonly record struct RegisterRange(int Start, int Quantity);
-
 /// <summary>
 /// The IoT protocol V1 stations of the library and the fields they read. Only read fields under register 2000 (the maps end at register 88): the
 /// library's switch and select fields (3001 UPS mode, 3007 AC, 3008 DC, 3060 power off, 3061 display...) and the
@@ -63,6 +37,10 @@ internal readonly record struct RegisterRange(int Start, int Quantity);
 /// </summary>
 internal static class V1Models
 {
+    private const string AcOutputMode = "AC_OUTPUT_MODE";
+    private const string InternalAcVoltage = "INTERNAL_AC_VOLTAGE";
+    private const string InternalAcFrequency = "INTERNAL_AC_FREQUENCY";
+
     private static readonly V1Field[] Base =
     [
         new("DEVICE_TYPE", 10, FieldKind.Ascii, Size: 6),
@@ -79,9 +57,9 @@ internal static class V1Models
     /// <summary>AC200L, AC200M and AC200PL share these.</summary>
     private static readonly V1Field[] Ac200 =
     [
-        new("AC_OUTPUT_MODE", 70, FieldKind.OutputMode),
-        new("INTERNAL_AC_VOLTAGE", 71, FieldKind.Decimal, Scale: 1, Multiplier: 10),
-        new("INTERNAL_AC_FREQUENCY", 74, FieldKind.Decimal, Scale: 2, Multiplier: 10),
+        new(AcOutputMode, 70, FieldKind.OutputMode),
+        new(InternalAcVoltage, 71, FieldKind.Decimal, Scale: 1, Multiplier: 10),
+        new(InternalAcFrequency, 74, FieldKind.Decimal, Scale: 2, Multiplier: 10),
         new("INTERNAL_DC_INPUT_VOLTAGE", 86, FieldKind.Decimal, Scale: 1),
         new("INTERNAL_DC_INPUT_POWER", 87, FieldKind.Decimal, Scale: 1, Multiplier: 10),
         new("INTERNAL_DC_INPUT_CURRENT", 88, FieldKind.Decimal, Scale: 2),
@@ -109,7 +87,7 @@ internal static class V1Models
 
     private static readonly V1Field[] Ep500 =
     [
-        new("AC_OUTPUT_MODE", 70, FieldKind.OutputMode),
+        new(AcOutputMode, 70, FieldKind.OutputMode),
         new("AC_OUTPUT_VOLTAGE", 71, FieldKind.Decimal, Scale: 1),
         new("AC_OUTPUT_FREQUENCY", 74, FieldKind.Decimal, Scale: 2),
         .. AcInPv,
@@ -123,10 +101,10 @@ internal static class V1Models
         ["AC200L"] = Model([.. Versions, .. Ac200]),
         ["AC200M"] = Model(Ac200),
         ["AC200PL"] = Model([.. Ac200, .. Ac200plGrid]),
-        ["AC300"] = Model([.. Versions, new("POWER_GENERATION", 43, FieldKind.Decimal, Scale: 1), new("AC_OUTPUT_MODE", 70, FieldKind.OutputMode),
-            new("INTERNAL_AC_VOLTAGE", 71, FieldKind.Decimal, Scale: 1), new("INTERNAL_AC_FREQUENCY", 74, FieldKind.Decimal, Scale: 2), .. AcInPv]),
-        ["AC500"] = Model([new("AC_OUTPUT_MODE", 70, FieldKind.OutputMode), new("INTERNAL_AC_VOLTAGE", 71, FieldKind.Decimal, Scale: 1, Multiplier: 10),
-            new("INTERNAL_AC_FREQUENCY", 74, FieldKind.Decimal, Scale: 2, Multiplier: 10), .. AcInPv]),
+        ["AC300"] = Model([.. Versions, new("POWER_GENERATION", 43, FieldKind.Decimal, Scale: 1), new(AcOutputMode, 70, FieldKind.OutputMode),
+            new(InternalAcVoltage, 71, FieldKind.Decimal, Scale: 1), new(InternalAcFrequency, 74, FieldKind.Decimal, Scale: 2), .. AcInPv]),
+        ["AC500"] = Model([new(AcOutputMode, 70, FieldKind.OutputMode), new(InternalAcVoltage, 71, FieldKind.Decimal, Scale: 1, Multiplier: 10),
+            new(InternalAcFrequency, 74, FieldKind.Decimal, Scale: 2, Multiplier: 10), .. AcInPv]),
         ["EB3A"] = Model([.. Versions, new("AC_INPUT_VOLTAGE", 77, FieldKind.Decimal, Scale: 1), new("DC_INPUT_VOLTAGE", 86, FieldKind.Decimal, Scale: 2)]),
         ["EP500"] = Model(Ep500),
         ["EP500P"] = Model(Ep500),
@@ -138,7 +116,7 @@ internal static class V1Models
 
     /// <summary>The fields a <see cref="Reading"/> carries.</summary>
     private static readonly string[] ReadingNames =
-        ["BATTERY_SOC", "AC_INPUT_POWER", "AC_OUTPUT_POWER", "AC_OUTPUT_MODE", "DC_INPUT_POWER", "DC_OUTPUT_POWER", "INTERNAL_AC_VOLTAGE", "INTERNAL_AC_FREQUENCY",
+        ["BATTERY_SOC", "AC_INPUT_POWER", "AC_OUTPUT_POWER", AcOutputMode, "DC_INPUT_POWER", "DC_OUTPUT_POWER", InternalAcVoltage, InternalAcFrequency,
             "GRID_INPUT_VOLTAGE", "GRID_INPUT_FREQUENCY"];
 
     /// <summary>The largest run of unused registers a batched read spans rather than starting a new request.</summary>
@@ -231,29 +209,17 @@ internal static class V1Models
         if (v.Count == 0) return null;
         double? Num(string k) => v.TryGetValue(k, out var x) ? x.Number : null;
         double? inAc = Num("AC_INPUT_POWER"), outAc = Num("AC_OUTPUT_POWER");
-        string? mode = deriveMode
-            ? inAc > 0 ? DerivedMains : inAc == 0 && outAc > 0 ? "INVERTER_OUTPUT" : null
-            : v.TryGetValue("AC_OUTPUT_MODE", out var m) ? m.Text : null;
+        string? mode = deriveMode ? DerivedMode(inAc, outAc) : OutputMode(v);
         return new Reading(Num("BATTERY_SOC"), inAc, outAc, mode,
-            Num("DC_INPUT_POWER"), Num("DC_OUTPUT_POWER"), Num("INTERNAL_AC_VOLTAGE"), Num("INTERNAL_AC_FREQUENCY"),
+            Num("DC_INPUT_POWER"), Num("DC_OUTPUT_POWER"), Num(InternalAcVoltage), Num(InternalAcFrequency),
             GridVolt: Num("GRID_INPUT_VOLTAGE"), GridHz: Num("GRID_INPUT_FREQUENCY"));
     }
-}
 
-/// <summary>A Bluetooth address as six hex pairs separated by ':' or '-'.</summary>
-internal static class BleAddress
-{
-    public static bool TryParse(string? text, out ulong address)
+    private static string? DerivedMode(double? inAc, double? outAc)
     {
-        address = 0;
-        if (text is null) return false;
-        var parts = text.Trim().Split(':', '-');
-        if (parts.Length != 6) return false;
-        foreach (var p in parts)
-        {
-            if (p.Length != 2 || !byte.TryParse(p, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out byte b)) return false;
-            address = (address << 8) | b;
-        }
-        return true;
+        if (inAc > 0) return DerivedMains;
+        return inAc == 0 && outAc > 0 ? "INVERTER_OUTPUT" : null;
     }
+
+    private static string? OutputMode(IReadOnlyDictionary<string, FieldValue> v) => v.TryGetValue(AcOutputMode, out var m) ? m.Text : null;
 }

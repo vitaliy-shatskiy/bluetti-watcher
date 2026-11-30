@@ -77,7 +77,9 @@ internal sealed class CpuPolicyModule(IPowerSchemes schemes) : IActionModule
         foreach (var (field, setting, source) in Fields)
         {
             if (settings[field] is not { } v) continue;
-            long value = setting == PowerSetting.MaxProcessorState ? (JsonNumber.TryWhole(v, 1, 100, out long n) ? n : 0) : BoostIndex(v)!.Value;
+            long value;
+            if (setting == PowerSetting.MaxProcessorState) value = JsonNumber.TryWhole(v, 1, 100, out long n) ? n : 0;
+            else value = BoostIndex(v)!.Value;
             intents.Add(new ResourceIntent(Key(plan, source, setting), new JsonObject { ["value"] = value }));
         }
         return intents;
@@ -92,10 +94,10 @@ internal sealed class CpuPolicyModule(IPowerSchemes schemes) : IActionModule
         source = PowerSource.Ac;
         setting = PowerSetting.MaxProcessorState;
         var parts = key.Split('/');
-        if (parts.Length != 4 || parts[0] != "plan" || !PlanSettingAccess.TryParsePlan(parts[1], out plan)) return false;
+        if (parts.Length != 4 || !string.Equals(parts[0], "plan", StringComparison.Ordinal) || !PlanSettingAccess.TryParsePlan(parts[1], out plan)) return false;
         if (parts[2] is not ("ac" or "dc")) return false;
-        source = parts[2] == "ac" ? PowerSource.Ac : PowerSource.Dc;
-        var match = Fields.Select(f => f.Setting).FirstOrDefault(s => s.Name == parts[3]);
+        source = string.Equals(parts[2], "ac", StringComparison.Ordinal) ? PowerSource.Ac : PowerSource.Dc;
+        var match = Fields.Select(f => f.Setting).FirstOrDefault(s => string.Equals(s.Name, parts[3], StringComparison.Ordinal));
         if (match is null) return false;
         setting = match;
         return true;

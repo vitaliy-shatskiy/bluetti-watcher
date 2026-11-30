@@ -4,10 +4,11 @@ namespace BluettiWatcher.Modes.Modules;
 /// <remarks>Pattern: Adapter.</remarks>
 internal sealed class NvidiaProfileFiles(string? inspectorPath, string policyFolder) : INvidiaProfileFiles
 {
-    public string? InspectorMissing() =>
-        string.IsNullOrWhiteSpace(inspectorPath) ? "NVIDIA Profile Inspector is not configured"
-        : !File.Exists(inspectorPath) ? $"NVIDIA Profile Inspector is not at {inspectorPath}"
-        : null;
+    public string? InspectorMissing()
+    {
+        if (string.IsNullOrWhiteSpace(inspectorPath)) return "NVIDIA Profile Inspector is not configured";
+        return File.Exists(inspectorPath) ? null : $"NVIDIA Profile Inspector is not at {inspectorPath}";
+    }
 
     public IReadOnlyList<string>? NipFiles()
     {

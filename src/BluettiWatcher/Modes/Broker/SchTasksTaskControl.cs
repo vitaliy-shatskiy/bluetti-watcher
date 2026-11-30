@@ -20,9 +20,9 @@ internal sealed class SchTasksTaskControl(IProcessRunner runner) : ITaskControl
         if (change.TimedOut || change.ExitCode != 0) return new(false, $"the task {name} could not be changed: {ProcessText.Last(change)}", null);
         var query = await runner.RunAsync(Exe, ["/query", "/tn", name, "/xml"], Timeout, ct);
         if (query.TimedOut || query.ExitCode != 0) return new(false, $"the task {name} could not be read back: {ProcessText.Last(query)}", null);
-        return ParseEnabled(string.Join('\n', query.Lines)) is { } on
-            ? new(true, null, on ? "enabled" : "disabled")
-            : new(false, $"the task {name} answered XML without its settings", null);
+        if (ParseEnabled(string.Join('\n', query.Lines)) is not { } on)
+            return new(false, $"the task {name} answered XML without its settings", null);
+        return new(true, null, on ? "enabled" : "disabled");
     }
 
     /// <summary>The task's Settings/Enabled · null = not task XML.</summary>
@@ -30,9 +30,9 @@ internal sealed class SchTasksTaskControl(IProcessRunner runner) : ITaskControl
     {
         try
         {
-            var settings = XDocument.Parse(xml).Root?.Elements().FirstOrDefault(e => e.Name.LocalName == "Settings");
+            var settings = XDocument.Parse(xml).Root?.Elements().FirstOrDefault(e => string.Equals(e.Name.LocalName, "Settings", StringComparison.Ordinal));
             if (settings is null) return null;
-            var enabled = settings.Elements().FirstOrDefault(e => e.Name.LocalName == "Enabled");
+            var enabled = settings.Elements().FirstOrDefault(e => string.Equals(e.Name.LocalName, "Enabled", StringComparison.Ordinal));
             return enabled is null || !string.Equals(enabled.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase);
         }
         catch (XmlException) { return null; }

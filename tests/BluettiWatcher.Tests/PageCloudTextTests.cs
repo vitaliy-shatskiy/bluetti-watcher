@@ -14,6 +14,8 @@ public sealed partial class PageI18nTests
             var document = { querySelectorAll: () => [] };
             function t(k, p) { return p ? k + JSON.stringify(p) : k; } function val(s) { return 'v_' + s; }
             let cloudNow, cloudErr = '', cloudBusy = false, cloudUrl = '';
+            var srcList = null;   // the reading-sources block's list: the card shows with the cloud or the switches
+            function setupPaint() {}   // the setup card's paint, which follows the sign-in: its own tests (PageSetupCloudTests)
             {{Const(page, "CLOUD_CHIP")}}
             {{Const(page, "CLOUD_TIP")}}
             eval({{Js(FunctionText(page, "cloudDate"))}});
@@ -33,9 +35,9 @@ public sealed partial class PageI18nTests
             """;
         using var doc = JsonDocument.Parse(RunScript(script));
         var got = doc.RootElement.EnumerateArray().Select(e => (e.GetProperty("line").GetString()!, e.GetProperty("tip").GetString()!)).ToArray();
-        Assert.Equal(("cloudTipOk{\"d\":\"21.12.2026 21:06\"}", "cloudTipOk{\"d\":\"21.12.2026 21:06\"}"), got[0]);
-        Assert.Equal(("cloudSignInFailed", "cloudTipError{\"d\":\"21.12.2026 21:06\"}"), got[1]);
-        Assert.Equal(("cloudTipSignInNeeded", "cloudTipSignInNeeded{\"d\":\"\"}"), got[2]);
+        Assert.Equal(("cloudTipOk{\"d\":\"21.12.2026 21:06\"}", ""), got[0]);
+        Assert.Equal(("cloudSignInFailed", ""), got[1]);
+        Assert.Equal(("cloudTipSignInNeeded", ""), got[2]);
         Assert.All(got, g => Assert.DoesNotContain("cloud-token", g.Item1 + g.Item2, StringComparison.Ordinal));
     }
 }

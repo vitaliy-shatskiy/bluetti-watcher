@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using BluettiWatcher.Decision;
 using BluettiWatcher.DtekWatcher;
 using BluettiWatcher.Io;
 using BluettiWatcher.Io.Ble;
@@ -13,9 +12,13 @@ internal sealed class StationConfig
 {
     private static readonly string LocalAppData = KnownFolders.LocalAppData;
 
-    /// <summary>The station's Bluetooth address; required: without it nothing is polled and /api/health names the problem.</summary>
+    /// <summary>The station's Bluetooth address; not set = the station picked on the page (<c>station.json</c>), or the cloud alone.</summary>
     public string? Mac { get; set; }
-    public string Type { get; set; } = "AC200PL";
+    public string Type { get; set { field = value; TypeSet = true; } } = "AC200PL";
+
+    /// <summary>config.json (or code) named the type: <see cref="Type"/> is not the default stand-in.</summary>
+    [JsonIgnore]
+    public bool TypeSet { get; private set; }
     public int CapacityWh { get; set; } = 2304;
     public double Efficiency { get; set; } = 0.85;
     /// <summary>The battery time comes from the SOC drop over the readings off mains within this many minutes.</summary>
@@ -91,12 +94,12 @@ internal sealed class StationConfig
     /// commit is unchanged and the pages fault back in at the next poll. false = keep them.
     /// </summary>
     public bool TrimWorkingSet { get; set; } = true;
-    /// <summary>The notification-area icon and the Windows notifications (README, Tray); false or <c>--no-tray</c> = none.</summary>
+    /// <summary>The notification-area icon and the Windows notifications (README, Using it); false or <c>--no-tray</c> = none.</summary>
     public bool Tray { get; set; } = true;
 
     /// <summary>
     /// A hibernation during a cut arms the wake task this many minutes ahead (10 to 1440); 0 = off, the default until the
-    /// user has seen this PC wake from hibernation by the timer (README, Wake).
+    /// user has seen this PC wake from hibernation by the timer (README, Optional modules).
     /// </summary>
     public int WakeEveryMinutes { get; set; }
     /// <summary>After the timer woke the PC: with no accepted reading for this many seconds (60 to 3600), it hibernates again.</summary>
@@ -126,9 +129,88 @@ internal sealed class StationConfig
         set => _pageSource = value is { } v ? (int)v : -1;
     }
 
-    /// <summary>The source in force: the page's choice, then <c>readingSource</c>, then <c>cloudEnabled: false</c> = bluetooth, else auto.</summary>
+    /// <summary>The source the old single choice names: the page's, then <c>readingSource</c>, then <c>cloudEnabled: false</c> = bluetooth, else auto.</summary>
+    private ReadingSource LegacySource => PageSource ?? ReadingSource ?? (CloudEnabled == false ? BluettiWatcher.ReadingSource.Bluetooth : BluettiWatcher.ReadingSource.Auto);
+
+    private volatile string[]? _pageEnabled;
+
+    /// <summary>
+    /// The page's per-source switches (reading-source.json <c>{"enabled": [...]}</c>), the ids of the sources switched on;
+    /// null = none saved, the old single choice applies. Wins over <see cref="PageSource"/>. Read at every poll.
+    /// </summary>
     [JsonIgnore]
-    public ReadingSource Source => PageSource ?? ReadingSource ?? (CloudEnabled == false ? BluettiWatcher.ReadingSource.Bluetooth : BluettiWatcher.ReadingSource.Auto);
+    public IReadOnlyList<string>? PageEnabled
+    {
+        get => _pageEnabled;
+        set => _pageEnabled = value is null ? null : [.. value];
+    }
+
+    private volatile StationIdentity? _pageStation;
+
+    /// <summary>The station saved on the page (station.json); null = none, config.json's mac and type apply. Read at every poll.</summary>
+    [JsonIgnore]
+    public StationIdentity? PageStation
+    {
+        get => _pageStation;
+        set => _pageStation = value;
+    }
+
+    /// <summary>The station identity every consumer reads: the page's station, else config.json's mac and type.</summary>
+    [JsonIgnore]
+    public StationIdentity Station => _pageStation ?? new StationIdentity(NonEmpty(Mac) ?? "", Type);
+
+    private long _choiceGeneration;
+
+    /// <summary>Raised by every switch and station change: a reading of a poll started under an older one is dropped. 0 at start.</summary>
+    [JsonIgnore]
+    public long ChoiceGeneration => Interlocked.Read(ref _choiceGeneration);
+
+    public void BumpChoice() => Interlocked.Increment(ref _choiceGeneration);
+
+    private readonly Lock _choiceLock = new();
+
+    /// <summary>
+    /// One switch or station save at a time: <paramref name="save"/> writes the file (an IOException or
+    /// UnauthorizedAccessException leaves everything as it was), <paramref name="apply"/> sets the value in memory, the
+    /// generation is raised. True when the station identity (address, model) changed.
+    /// </summary>
+    internal bool SaveChoice(Action save, Action apply)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+        ArgumentNullException.ThrowIfNull(apply);
+        lock (_choiceLock)
+        {
+            var before = Station;
+            save();
+            apply();
+            BumpChoice();
+            return !before.SameStation(Station);
+        }
+    }
+
+    /// <summary>The source in force as the old single choice: switches both on = auto, one on = that one (none on reads as bluetooth; see <see cref="SourceName"/>).</summary>
+    [JsonIgnore]
+    public ReadingSource Source
+    {
+        get
+        {
+            if (_pageEnabled is not { } on) return LegacySource;
+            if (!on.Contains(SourceModule.CloudId)) return BluettiWatcher.ReadingSource.Bluetooth;
+            return on.Contains(SourceModule.BluetoothId) ? BluettiWatcher.ReadingSource.Auto : BluettiWatcher.ReadingSource.Cloud;
+        }
+    }
+
+    /// <summary>auto | bluetooth | cloud as the API spells them; off when every source is switched off.</summary>
+    [JsonIgnore]
+    public string SourceName => SourcesOff ? "off" : ReadingSourceFile.Name(Source);
+
+    /// <summary>Bluetooth may be opened: switched on on the page, or the old choice is not cloud.</summary>
+    [JsonIgnore]
+    public bool BluetoothOn => _pageEnabled is { } on ? on.Contains(SourceModule.BluetoothId) : LegacySource != BluettiWatcher.ReadingSource.Cloud;
+
+    /// <summary>Every source is switched off on the page: the service runs without a station (no poll, no automatic action).</summary>
+    [JsonIgnore]
+    public bool SourcesOff => _pageEnabled is { Length: 0 };
 
     /// <summary>The BLUETTI cloud fallback when Bluetooth misses (design.md §4 Cloud fallback): not set = on when the token file exists; false = off. Read under the auto source only.</summary>
     public bool? CloudEnabled { get; set; }
@@ -207,50 +289,69 @@ internal sealed class StationConfig
     private static bool ValidReaderName(string? name)
     {
         if (name is null || name.Length is 0 or > 64) return false;
-        foreach (char c in name)
-            if (!char.IsAsciiLetterOrDigit(c) && c is not ('_' or '.' or '-' or ' ')) return false;
-        return true;
+        return name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-' or ' ');
     }
 
     /// <summary>Why the service is not fully configured (shown on /api/health); null when nothing is wrong.</summary>
     [JsonIgnore]
-    public string? ConfigProblem => Join(Join(CloudOnly ? null : MacProblem, BluetoothProblem), ExtraReadersProblem);
+    public string? ConfigProblem
+    {
+        get
+        {
+            if (SourcesOff) return ExtraReadersProblem;
+            string? mac = CloudOnly ? null : MacProblem;
+            return Join(Join(mac, BluetoothProblem), ExtraReadersProblem);
+        }
+    }
 
-    private static string? Join(string? a, string? b) => a is null ? b : b is null ? a : a + "; " + b;
+    private static string? Join(string? a, string? b)
+    {
+        if (a is null) return b;
+        return b is null ? a : a + "; " + b;
+    }
 
     /// <summary>
     /// Why nothing is polled: no address, or a station Bluetooth cannot read and no cloud fallback; null when polling can
     /// run. A model Bluetooth does not read is polled through the cloud alone when the cloud fallback is on.
     /// </summary>
     [JsonIgnore]
-    public string? PollProblem => CloudOnly ? null : MacProblem ?? BluetoothProblem;
-
-    /// <summary>What <see cref="PollProblem"/> would say with <paramref name="pageSource"/> as the page's choice; this config is not changed (the poll loop reads it).</summary>
-    public string? PollProblemWith(ReadingSource? pageSource)
+    public string? PollProblem
     {
-        var c = (StationConfig)MemberwiseClone();
-        c.PageSource = pageSource;
-        return c.PollProblem;
+        get
+        {
+            if (SourcesOff) return NothingSwitchedOn;
+            if (CloudOnly) return null;
+            return MacProblem ?? BluetoothProblem;
+        }
     }
 
-    /// <summary>The model is not one Bluetooth reads, and the cloud fallback is on: the cloud alone reads the station.</summary>
+    public const string NothingSwitchedOn = "every reading source is switched off on the page";
+
+    /// <summary>
+    /// The cloud alone reads the station: Bluetooth is switched off, or the model is not one Bluetooth reads, or (signed in)
+    /// no station address Bluetooth can use is set; and the cloud is on.
+    /// </summary>
     [JsonIgnore]
-    public bool CloudOnly => Source == BluettiWatcher.ReadingSource.Cloud || (CloudOn && !BleModels.TryGet(Type, out _));
+    public bool CloudOnly => CloudOn && (!BluetoothOn || !BleModels.TryGet(Station.Model, out _) || (File.Exists(CloudTokenFile) && (MacProblem ?? BluetoothReadProblem) is not null));
 
     /// <summary>
     /// Why Bluetooth cannot read this station: a model that is not one of the 29 IoT V1 and V2 models (an unknown name), or an address it cannot parse. Null when it can (a missing address is <see cref="MacProblem"/>).
     /// </summary>
     [JsonIgnore]
-    public string? BluetoothProblem
+    public string? BluetoothProblem => BluetoothOn ? BluetoothReadProblem : null;   // switched off: Bluetooth is never opened
+
+    /// <summary><see cref="BluetoothProblem"/> whether or not Bluetooth is switched on.</summary>
+    [JsonIgnore]
+    public string? BluetoothReadProblem
     {
         get
         {
-            if (Source == BluettiWatcher.ReadingSource.Cloud) return null;   // Bluetooth is never opened
             string models = string.Join(", ", BleModels.Names);
             string cloud = CloudOn ? "the cloud fallback alone reads it" : "only the cloud fallback can read it (README, Optional modules)";
-            if (!BleModels.TryGet(Type, out _))
-                return $"type \"{Type}\" is not a model Bluetooth reads ({models}): {cloud}";
-            if (NonEmpty(Mac) is { } mac && !BleAddress.TryParse(mac, out _))
+            var station = Station;
+            if (!BleModels.TryGet(station.Model, out _))
+                return $"type \"{station.Model}\" is not a model Bluetooth reads ({models}): {cloud}";
+            if (NonEmpty(station.Address) is { } mac && !BleAddress.TryParse(mac, out _))
                 return $"mac \"{mac}\" is not a Bluetooth address (AA:BB:CC:DD:EE:FF)";
             return null;
         }
@@ -271,7 +372,11 @@ internal sealed class StationConfig
 
     /// <summary>Why the service cannot poll; null when it can.</summary>
     [JsonIgnore]
-    public string? MacProblem => NonEmpty(Mac) is null ? "mac is not set: put the station's Bluetooth address into config.json (\"mac\")" : null;
+    public string? MacProblem => NonEmpty(Station.Address) is null ? "mac is not set: find the station on the page, or put its Bluetooth address into config.json (\"mac\")" : null;
+
+    /// <summary>No station named anywhere: no station.json, no <c>mac</c> and no <c>type</c> in config.json (a first run).</summary>
+    [JsonIgnore]
+    public bool StationUnset => _pageStation is null && NonEmpty(Mac) is null && !TypeSet;
 
     private static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 
@@ -280,7 +385,7 @@ internal sealed class StationConfig
 
     /// <summary>The cloud may be called: never under the bluetooth source, always under the cloud source, under auto as <see cref="CloudEnabled"/> says.</summary>
     [JsonIgnore]
-    public bool CloudOn => Source switch
+    public bool CloudOn => _pageEnabled is { } on ? on.Contains(SourceModule.CloudId) : LegacySource switch
     {
         BluettiWatcher.ReadingSource.Bluetooth => false,
         BluettiWatcher.ReadingSource.Cloud => true,
@@ -327,42 +432,18 @@ internal sealed class StationConfig
     internal static Dictionary<string, string> ParseArgs(string[] args)
     {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < args.Length; i++)
+        int i = 0;
+        while (i < args.Length)
         {
-            string arg = args[i];
+            string arg = args[i++];
             if (arg is "-h" or "/?") { d["help"] = "1"; continue; }
             if (!arg.StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"unknown argument '{arg}'");
             string key = arg[2..];
             if (SwitchFlags.Contains(key)) { d[key] = "1"; continue; }
             if (!ValueFlags.Contains(key)) throw new ArgumentException($"unknown flag '{arg}'");
-            if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"--{key} needs a value");
-            d[key] = args[++i];
+            if (i >= args.Length || args[i].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"--{key} needs a value");
+            d[key] = args[i++];
         }
         return d;
     }
-}
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = false, ReadCommentHandling = JsonCommentHandling.Skip, UseStringEnumConverter = true)]
-[JsonSerializable(typeof(StationConfig))]
-[JsonSerializable(typeof(PowerModeConfig))]
-[JsonSerializable(typeof(BluettiWatcher.Modes.ModesConfig))]
-[JsonSerializable(typeof(StationState))]
-[JsonSerializable(typeof(DtekSnapshot))]
-[JsonSerializable(typeof(List<DtekLate>))]
-[JsonSerializable(typeof(WakeState))]
-internal sealed partial class StationJson : JsonSerializerContext;
-
-/// <summary>Config section <c>powerMode</c>; every value not set takes its default.</summary>
-internal sealed class PowerModeConfig
-{
-    /// <summary>power-mode.ps1; not set = beside the install, <c>&lt;exe dir&gt;\..\power-mode\power-mode.ps1</c>.</summary>
-    public string? Script { get; set; }
-    /// <summary>The flag file (POWER_MODE_FILE).</summary>
-    public string? FlagPath { get; set; }
-    /// <summary>The flag's named mutex (POWER_MODE_MUTEX).</summary>
-    public string? Mutex { get; set; }
-    /// <summary>The scheduled-task prefix (POWER_MODE_TASK_PREFIX).</summary>
-    public string? TaskPrefix { get; set; }
-    /// <summary>Accounts that may also read the flag's folder (POWER_MODE_EXTRA_READERS); default none.</summary>
-    public List<string> ExtraReaders { get; set => field = value ?? []; } = [];
 }

@@ -3,20 +3,6 @@ using System.Text;
 
 namespace BluettiWatcher.Io;
 
-internal sealed record ProcessResult(int ExitCode, IReadOnlyList<string> Lines, bool TimedOut);
-
-internal interface IProcessRunner
-{
-    /// <summary>Runs <paramref name="exe"/>; <paramref name="env"/> adds to (or overrides) the child's environment.</summary>
-    Task<ProcessResult> RunAsync(string exe, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct, IReadOnlyDictionary<string, string>? env = null);
-}
-
-/// <summary>Runs one command line as given in the config: an executable and its arguments, no shell.</summary>
-internal interface ICommandLineRunner
-{
-    Task<ProcessResult> RunLineAsync(string commandLine, TimeSpan timeout, CancellationToken ct, IReadOnlyDictionary<string, string>? env = null);
-}
-
 /// <summary>Starts a program windowless, collects stdout and stderr lines, kills the whole tree on timeout.</summary>
 internal sealed class ProcessRunner : IProcessRunner, ICommandLineRunner
 {

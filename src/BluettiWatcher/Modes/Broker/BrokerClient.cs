@@ -59,7 +59,7 @@ internal sealed class BrokerClient(BrokerPaths paths, IProcessRunner runner, Tim
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _ = e; return null; }
         try
         {
-            if (JsonNode.Parse(text) is not JsonObject o || o["id"]?.GetValue<string>() != id || o["ok"] is not JsonValue okv || !okv.TryGetValue(out bool ok))
+            if (JsonNode.Parse(text) is not JsonObject o || !string.Equals(o["id"]?.GetValue<string>(), id, StringComparison.Ordinal) || o["ok"] is not JsonValue okv || !okv.TryGetValue(out bool ok))
                 return Failed("the broker's answer is malformed");
             string? error = o["error"] is JsonValue ev && ev.TryGetValue(out string? s) ? s : null;
             return new BrokerResult(ok, ok ? null : error ?? "the broker refused", o["value"]?.DeepClone());

@@ -20,6 +20,8 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
 {
     public const string Id = "rgb.lighting";
     public const string Key = "rgb/lighting/off";
+    private const string DevicesField = "devices";
+    private const string ProfileField = "profile";
 
     private readonly Lock _lock = new();
     private JsonObject? _entered;
@@ -35,7 +37,7 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
             {"devices":{"widget":"multiselect","list":"devices","label":"Devices to turn off (none = all; listed while OpenRGB runs)"},
              "profile":{"widget":"select","list":"profiles","label":"OpenRGB profile to load on leave (empty = leave the lighting off)"}}
             """),
-        ["devices", "profiles"], RestorationClass.Compensatable, NeedsAdmin: false,
+        [DevicesField, "profiles"], RestorationClass.Compensatable, NeedsAdmin: false,
         JsonFields.Parse("""{"devices":[],"profile":""}"""));
 
     public Task<ModuleAvailability> AvailableAsync(CancellationToken ct) => Task.FromResult(rgb.ExePath is null
@@ -48,16 +50,16 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
         if (rgb.Profiles() is { } profiles)
             lists["profiles"] = [.. profiles.Order(StringComparer.OrdinalIgnoreCase).Select(p => new DiscoveredItem(p, p))];
         if (await rgb.RunningDevicesAsync(ct) is { } devices)
-            lists["devices"] = [.. devices.Distinct(StringComparer.Ordinal).Select(d => new DiscoveredItem(d, d))];
+            lists[DevicesField] = [.. devices.Distinct(StringComparer.Ordinal).Select(d => new DiscoveredItem(d, d))];
         return lists;
     }
 
     public IReadOnlyList<string> Validate(JsonObject settings)
     {
         var problems = new List<string>();
-        if (settings["devices"] is not JsonArray devices || devices.Any(d => JsonFields.Str(d) is null)) problems.Add("devices must be a list of device names");
+        if (settings[DevicesField] is not JsonArray devices || devices.Any(d => JsonFields.Str(d) is null)) problems.Add("devices must be a list of device names");
         else JsonFields.CheckNames(JsonFields.Strings(devices), "device", problems);
-        if (JsonFields.Str(settings["profile"]) is not { } profile) problems.Add("profile must be a profile name (empty = none)");
+        if (JsonFields.Str(settings[ProfileField]) is not { } profile) problems.Add("profile must be a profile name (empty = none)");
         else if (profile.IndexOfAny(['/', '\\', ':']) >= 0) problems.Add($"profile '{profile}': a profile name, not a path");
         return problems;
     }
@@ -67,14 +69,14 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
         new ResourceIntent(Key, new JsonObject
         {
             ["off"] = true,
-            ["devices"] = new JsonArray([.. JsonFields.Strings(settings["devices"]).Select(d => (JsonNode)d)]),
-            ["profile"] = JsonFields.Str(settings["profile"]) ?? "",
+            [DevicesField] = new JsonArray([.. JsonFields.Strings(settings[DevicesField]).Select(d => (JsonNode)d)]),
+            [ProfileField] = JsonFields.Str(settings[ProfileField]) ?? "",
         }),
     ];
 
     public Task<ResourceRead> ReadAsync(string resourceKey, CancellationToken ct)
     {
-        if (resourceKey != Key) return Task.FromResult(ResourceRead.Failed($"not a {Id} key: {resourceKey}"));
+        if (!string.Equals(resourceKey, Key, StringComparison.Ordinal)) return Task.FromResult(ResourceRead.Failed($"not a {Id} key: {resourceKey}"));
         lock (_lock) return Task.FromResult(ResourceRead.Of(JsonValue.Create(_entered is not null)));
     }
 
@@ -82,7 +84,7 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
 
     public async Task<ApplyResult> ApplyAsync(ResourceIntent intent, CancellationToken ct)
     {
-        if (intent.Key != Key) return ApplyResult.Failed($"not a {Id} key: {intent.Key}");
+        if (!string.Equals(intent.Key, Key, StringComparison.Ordinal)) return ApplyResult.Failed($"not a {Id} key: {intent.Key}");
         if (OffOf(intent.Target) is not { } wantOff) return ApplyResult.Failed($"{Id}: the target must say off true or false");
         JsonObject? entered;
         lock (_lock) entered = _entered;
@@ -91,7 +93,7 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
         if (wantOff)
         {
             if (intent.Target is not JsonObject target) return ApplyResult.Failed($"{Id}: turning off needs the devices and the profile");
-            var devices = JsonFields.Strings(target["devices"]);
+            var devices = JsonFields.Strings(target[DevicesField]);
             string? error = await rgb.TurnOffAsync(devices, ct);
             log($"{Id}: off ({(devices.Count == 0 ? "all devices" : string.Join(", ", devices))}) -> {error ?? "done"}");
             if (error is not null) return ApplyResult.Failed(error);
@@ -101,7 +103,7 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
 
         // Leaving: the profile given with the target wins, else the one kept when the lighting went off.
         var source = intent.Target as JsonObject ?? entered!; // entered is non-null here: (entered is not null) != wantOff, wantOff is false
-        string profile = JsonFields.Str(source["profile"]) ?? "";
+        string profile = JsonFields.Str(source[ProfileField]) ?? "";
         if (profile.Length > 0)
         {
             string? error = await rgb.LoadProfileAsync(profile, ct);
@@ -116,7 +118,7 @@ internal sealed class RgbLightingModule(IOpenRgb rgb, Action<string> log) : IAct
     /// <summary>A journaled "off" target reads as off again after a restart, so leaving still loads its profile.</summary>
     public void Recall(string resourceKey, JsonNode? target)
     {
-        if (resourceKey != Key || target is not JsonObject off || OffOf(off) != true) return;
+        if (!string.Equals(resourceKey, Key, StringComparison.Ordinal) || target is not JsonObject off || OffOf(off) != true) return;
         lock (_lock) _entered = (JsonObject)off.DeepClone();
     }
 

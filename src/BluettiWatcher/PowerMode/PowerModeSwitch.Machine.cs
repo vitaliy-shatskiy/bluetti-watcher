@@ -7,27 +7,6 @@ using System.Text.RegularExpressions;
 
 namespace BluettiWatcher.PowerMode;
 
-/// <summary>A tool's answer: exit code (-1 could not start, -2 timed out) and its non-blank lines.</summary>
-internal sealed record PmToolResult(int Code, IReadOnlyList<string> Out)
-{
-    public string LastLine => Out.Count > 0 ? Out[^1] : $"exit {Code.ToString(CultureInfo.InvariantCulture)}";
-}
-
-internal sealed record PmPlans(IReadOnlyList<string> All, string Active, IReadOnlyDictionary<string, string> Names);
-
-internal sealed class PmConfig
-{
-    public string ReturnPlan { get; set; } = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";   // High performance
-    public bool GpuCap { get; set; } = true;
-    public List<string> Warn { get; } = [];
-}
-
-internal sealed record PmGpuLimits(double Limit, double Min, double Default, string Error);
-
-internal sealed record PmGpuSet(bool Reached, double? Applied, bool TimedOut, string Why);
-
-internal sealed record PmGpuTask(string State, int? Watts);
-
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed partial class PowerModeSwitch
 {
@@ -37,12 +16,12 @@ internal sealed partial class PowerModeSwitch
         a.Length > 0 && !a.Any(c => char.IsWhiteSpace(c) || c == '"') ? a : "\"" + a.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
     private int ToolTimeoutMs() =>
-        ToolTimeoutPattern().IsMatch(Env("POWER_MODE_TOOL_TIMEOUT_MS")) ? int.Parse(Env("POWER_MODE_TOOL_TIMEOUT_MS"), Inv) : 5000;
+        RegexTimeout.Matches(ToolTimeoutPattern(), Env("POWER_MODE_TOOL_TIMEOUT_MS")) ? int.Parse(Env("POWER_MODE_TOOL_TIMEOUT_MS"), Inv) : 5000;
 
-    [GeneratedRegex(@"^\d{1,6}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\d{1,6}$", RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex ToolTimeoutPattern();
 
-    [GeneratedRegex(@"^\d{1,5}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\d{1,5}$", RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex ShortNumberPattern();
 
     /// <summary>A child process with no window, killed (whole tree) after <paramref name="timeoutMs"/>: code -2 = timed out.</summary>
@@ -73,20 +52,25 @@ internal sealed partial class PowerModeSwitch
         if (!p.WaitForExit(timeoutMs))
         {
             // The whole tree goes: a tool's own children must not outlive the call either.
-            try { p.Kill(entireProcessTree: true); }
-            catch (Exception e) when (e is Win32Exception or InvalidOperationException or AggregateException) { Skip(e); }
+            StopTree(p);
             return new(-2, [$"{name} timed out after {Num(timeoutMs)} ms (stopped)"]);
         }
         // The output is drained, bounded: a child the tool left running holds the pipes open and an untimed wait never returns.
         // This method is synchronous by design (the switch runs on its own thread), so the bounded block is the wait itself.
         if (!Task.WaitAll([outEnd.Task, errEnd.Task], drainMs))
         {
-            try { p.Kill(entireProcessTree: true); }
-            catch (Exception e) when (e is Win32Exception or InvalidOperationException or AggregateException) { Skip(e); }
+            StopTree(p);
             // The kill closes the pipes: the lines the readers have not delivered yet still come, up to both ends, bounded.
             _ = Task.WaitAll([outEnd.Task, errEnd.Task], DrainMs);
         }
         lock (gate) return new(p.ExitCode, [.. stdout.Concat(stderr).Where(l => l.Trim().Length > 0)]);
+    }
+
+    /// <summary>Kills the process and its whole tree; one already gone is no failure.</summary>
+    private static void StopTree(Process p)
+    {
+        try { p.Kill(entireProcessTree: true); }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException or AggregateException) { Skip(e); }
     }
 
     /// <summary>How long a tool that has exited may keep its output open before the rest of its tree is stopped.</summary>
@@ -95,10 +79,10 @@ internal sealed partial class PowerModeSwitch
     /// <summary>A real System32 tool: under POWER_MODE_TEST=1 the command stops (exit 2) and the tool is never started.</summary>
     private PmToolResult RealTool(string exeName, IEnumerable<string> list)
     {
-        if (Env("POWER_MODE_TEST") == "1")
+        if (string.Equals(Env("POWER_MODE_TEST"), "1", StringComparison.Ordinal))
         {
             Say($"power mode: COULD NOT RUN: POWER_MODE_TEST is set and no stand-in names {exeName} (a test never starts the real one)");
-            throw new PowerModeExit(2);
+            throw new PowerModeExitException(2);
         }
         return RunTimed(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), exeName), list, ToolTimeoutMs());
     }
@@ -170,7 +154,8 @@ internal sealed partial class PowerModeSwitch
     {
         var r = NvidiaSmi("--query-gpu=power.limit", "--format=csv,noheader,nounits");
         if (r.Code != 0) return null;
-        return double.TryParse((r.Out.Count > 0 ? r.Out[0] : "").Trim(), NumberStyles.Float, Inv, out var n) ? n : null;
+        string first = r.Out.Count > 0 ? r.Out[0] : "";
+        return double.TryParse(first.Trim(), NumberStyles.Float, Inv, out var n) ? n : null;
     }
 
     /// <summary>
@@ -184,17 +169,17 @@ internal sealed partial class PowerModeSwitch
             var set = NvidiaSmi("-pl", Watts(watts));
             return set.Code == 0 ? new(true, watts, false, "") : new(false, null, set.Code == -2, set.LastLine);
         }
-        string task = kind == "cap" ? GpuCapTask : GpuRestoreTask;
+        string task = string.Equals(kind, "cap", StringComparison.Ordinal) ? GpuCapTask : GpuRestoreTask;
         var t = GpuTaskWatts(task);
-        if (t.State != "ok")
+        if (!string.Equals(t.State, "ok", StringComparison.Ordinal))
         {
-            string what = t.State == "missing" ? "is not registered" : "is not the one gpu-task install registers";
+            string what = string.Equals(t.State, "missing", StringComparison.Ordinal) ? "is not registered" : "is not the one gpu-task install registers";
             return new(false, null, false, $"not elevated and the task {task} {what}: run power-mode.ps1 gpu-task install in an elevated shell");
         }
         int fixedWatts = t.Watts ?? 0;
         var r = SchTasks("/run", "/tn", task);
         if (r.Code != 0) return new(false, null, r.Code == -2, $"the task {task} could not be started: {r.LastLine}");
-        int waitMs = ShortNumberPattern().IsMatch(Env("POWER_MODE_GPU_WAIT_MS")) ? int.Parse(Env("POWER_MODE_GPU_WAIT_MS"), Inv) : 5000;
+        int waitMs = RegexTimeout.Matches(ShortNumberPattern(), Env("POWER_MODE_GPU_WAIT_MS")) ? int.Parse(Env("POWER_MODE_GPU_WAIT_MS"), Inv) : 5000;
         var deadline = DateTime.UtcNow.AddMilliseconds(waitMs);
         double? seen;
         do
@@ -227,7 +212,7 @@ internal sealed partial class PowerModeSwitch
     {
         if (flag.PrevGpuLimitW is not { } target || target == 0)
         {
-            if (flag.Raw == "eco" && cfg.GpuCap && GpuSeam) notes.Add("note: gpu: this eco recorded no power limit to return to: the GPU is left as it is");
+            if (string.Equals(flag.Raw, "eco", StringComparison.Ordinal) && cfg.GpuCap && GpuSeam) notes.Add("note: gpu: this eco recorded no power limit to return to: the GPU is left as it is");
             return null;
         }
         if (!GpuSeam) return target;
@@ -257,17 +242,17 @@ internal sealed partial class PowerModeSwitch
 
     // ---- power plans and the config --------------------------------------------------------------------------------------
 
-    [GeneratedRegex(@"([0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\s*(\(([^)]*)\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<guid>[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\s*(?:\((?<name>[^)]*)\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex PlanLinePattern();
 
     /// <summary>`balanced` | `high` | `saver` | a plan GUID -> the GUID in lower case · "" = neither.</summary>
     internal static string ResolvePlanAlias(string text)
     {
-        if (text == "balanced") return BalancedPlan;
-        if (text == "high") return HighPlan;
-        if (text == "saver") return SaverPlan;
+        if (string.Equals(text, "balanced", StringComparison.Ordinal)) return BalancedPlan;
+        if (string.Equals(text, "high", StringComparison.Ordinal)) return HighPlan;
+        if (string.Equals(text, "saver", StringComparison.Ordinal)) return SaverPlan;
         string g = text.ToLowerInvariant();
-        return GuidPattern().IsMatch(g) ? g : "";
+        return RegexTimeout.Matches(GuidPattern(), g) ? g : "";
     }
 
     private static string PlanName(string plan, PmPlans? plans) => plan switch
@@ -281,7 +266,7 @@ internal sealed partial class PowerModeSwitch
     private static string PlanLabel(string plan, PmPlans? plans)
     {
         string name = PlanName(plan, plans);
-        return name == plan ? plan : $"{name} ({plan})";
+        return string.Equals(name, plan, StringComparison.Ordinal) ? plan : $"{name} ({plan})";
     }
 
     /// <summary>The active plan as the switch reads it (<c>powercfg /list</c>): (GUID, name) · ("", "") = no answer.</summary>
@@ -303,9 +288,9 @@ internal sealed partial class PowerModeSwitch
         {
             var m = PlanLinePattern().Match(line);
             if (!m.Success) continue;
-            string g = m.Groups[1].Value.ToLowerInvariant();
+            string g = m.Groups["guid"].Value.ToLowerInvariant();
             all.Add(g);
-            if (m.Groups[4].Value.Length > 0) names[g] = m.Groups[4].Value.Trim();
+            if (m.Groups["name"].Value.Length > 0) names[g] = m.Groups["name"].Value.Trim();
             if (line.TrimEnd().EndsWith('*')) active = g;
         }
         return new(all, active, names);
@@ -327,8 +312,8 @@ internal sealed partial class PowerModeSwitch
         }
         if (j.TryGetValue("returnPlan", out var rp))
         {
-            string plan = rp is string s ? (s == "previous" ? "previous" : ResolvePlanAlias(s)) : "";
-            if (plan.Length > 0 && plan != SaverPlan) cfg.ReturnPlan = plan;
+            string plan = ConfigReturnPlan(rp);
+            if (plan.Length > 0 && !string.Equals(plan, SaverPlan, StringComparison.Ordinal)) cfg.ReturnPlan = plan;
             else cfg.Warn.Add("warn: power-mode.config.json: returnPlan is not high, balanced, previous or a plan GUID (never Power saver): High performance applies");
         }
         if (j.TryGetValue("gpuCap", out var gc))
@@ -339,13 +324,21 @@ internal sealed partial class PowerModeSwitch
         return cfg;
     }
 
+    /// <summary>The config's returnPlan value: <c>previous</c>, or the GUID an alias or GUID names · "" = neither.</summary>
+    private static string ConfigReturnPlan(object? value)
+    {
+        if (value is not string s) return "";
+        if (string.Equals(s, "previous", StringComparison.Ordinal)) return "previous";
+        return ResolvePlanAlias(s);
+    }
+
     /// <summary>The plan the end of eco sets: (target, warn). A target not on this machine = Balanced with a warn: line.</summary>
     private static (string Target, string Warn) ResolveReturnPlan(string prev, PmConfig cfg, PmPlans? plans)
     {
         string want = cfg.ReturnPlan;
-        if (want == "previous")
-            want = prev.Length > 0 && prev != SaverPlan && (plans is null || plans.All.Contains(prev)) ? prev : HighPlan;
-        if (plans is null || plans.All.Contains(want)) return (want, "");
+        if (string.Equals(want, "previous", StringComparison.Ordinal))
+            want = prev.Length > 0 && !string.Equals(prev, SaverPlan, StringComparison.Ordinal) && (plans is null || plans.All.Contains(prev, StringComparer.Ordinal)) ? prev : HighPlan;
+        if (plans is null || plans.All.Contains(want, StringComparer.Ordinal)) return (want, "");
         return (BalancedPlan, $"warn: the power plan {PlanLabel(want, plans)} is not on this machine: Balanced is used instead");
     }
 
@@ -353,9 +346,9 @@ internal sealed partial class PowerModeSwitch
     private string OwedPlan(PmFlag flag, PmPlans? plans)
     {
         if (flag.PrevPlan.Length > 0) return flag.PrevPlan;
-        if (flag.Raw != "eco") return "";
+        if (!string.Equals(flag.Raw, "eco", StringComparison.Ordinal)) return "";
         plans ??= Plans();
-        return plans is not null && plans.Active == SaverPlan ? HighPlan : "";
+        return plans is not null && string.Equals(plans.Active, SaverPlan, StringComparison.Ordinal) ? HighPlan : "";
     }
 
     /// <summary>The owed plan paid · "" = done · the plan = a step failed, the debt stays in the flag.</summary>
@@ -368,7 +361,7 @@ internal sealed partial class PowerModeSwitch
         string name = PlanName(to.Target, plans);
         var r = PowerCfg("/setactive", to.Target);
         if (r.Code != 0) { notes.Add($"warn: the {name} plan could not be set ({r.LastLine}): it stays owed in the flag, run off again"); return plan; }
-        if (to.Target != BalancedPlan) { notes.Add($"plan: {name}"); return ""; }
+        if (!string.Equals(to.Target, BalancedPlan, StringComparison.Ordinal)) { notes.Add($"plan: {name}"); return ""; }
         r = PowerCfg("/overlaysetactive", BestPerformanceOverlay);
         if (r.Code != 0) { notes.Add($"warn: the Best performance power mode could not be set ({r.LastLine}): it stays owed in the flag, run off again"); return plan; }
         notes.Add("plan: Balanced, Best performance");
@@ -448,9 +441,9 @@ internal sealed partial class PowerModeSwitch
         string xml = string.Join('\n', q.Out).TrimStart('﻿');
         var command = CommandPattern().Match(xml);
         if (!command.Success) return null;
-        string current = XmlUnescape(command.Groups[1].Value).Trim();
+        string current = XmlUnescape(command.Groups[XmlValueGroup].Value).Trim();
         if (!string.Equals(Path.GetFileName(current), "BluettiWatcher.exe", StringComparison.OrdinalIgnoreCase)) return null;
-        var value = command.Groups[1];
+        var value = command.Groups[XmlValueGroup];
         string repointed = string.Concat(xml.AsSpan(0, value.Index), XmlEscape(ExePath), xml.AsSpan(value.Index + value.Length));
         string xmlFile = Path.Combine(Path.GetTempPath(), $"power-mode-end-task-{Num(Environment.ProcessId)}-{Guid.NewGuid():N}.xml");
         try
@@ -500,38 +493,44 @@ internal sealed partial class PowerModeSwitch
     /// <summary>Administrators and SYSTEM full control, the user read and run - never change or delete it unelevated.</summary>
     internal static string GpuTaskSddl(string userSid) => $"D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;{userSid})";
 
-    [GeneratedRegex("<Command>([^<]*)</Command>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("<Command>(?<value>[^<]*)</Command>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex CommandPattern();
 
-    [GeneratedRegex("<Arguments>([^<]*)</Arguments>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("<Arguments>(?<value>[^<]*)</Arguments>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex ArgumentsPattern();
 
-    [GeneratedRegex("<RunLevel>HighestAvailable</RunLevel>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("<RunLevel>HighestAvailable</RunLevel>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex HighestPattern();
 
-    [GeneratedRegex("^--headless \"([^\"]+)\" -pl ([1-9][0-9]{0,3})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^--headless \"(?<exe>[^\"]+)\" -pl (?<watts>[1-9][0-9]{0,3})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex GpuActionPattern();
+
+    /// <summary>A GPU task that is not exactly what install registers.</summary>
+    private const string ForeignTask = "foreign";
+
+    /// <summary>The group of <see cref="CommandPattern"/> and <see cref="ArgumentsPattern"/> that holds the element's text.</summary>
+    private const string XmlValueGroup = "value";
 
     /// <summary>A GPU task's XML (as written, or as <c>schtasks /query /xml</c> prints it): ok only for exactly the action install writes.</summary>
     internal static PmGpuTask ParseGpuTaskXml(string text)
     {
         string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
         var c = CommandPattern().Match(text);
-        if (!c.Success) return new("foreign", null);
-        string cmd = XmlUnescape(c.Groups[1].Value).Trim();
+        if (!c.Success) return new(ForeignTask, null);
+        string cmd = XmlUnescape(c.Groups[XmlValueGroup].Value).Trim();
         var a = ArgumentsPattern().Match(text);
-        if (!a.Success) return new("foreign", null);
-        string arg = XmlUnescape(a.Groups[1].Value).Trim();
+        if (!a.Success) return new(ForeignTask, null);
+        string arg = XmlUnescape(a.Groups[XmlValueGroup].Value).Trim();
         // A task that would run without elevation (a name squatted before install) is not ours either.
-        if (!HighestPattern().IsMatch(text)) return new("foreign", null);
+        if (!RegexTimeout.Matches(HighestPattern(), text)) return new(ForeignTask, null);
         var m = GpuActionPattern().Match(arg);
         if (!string.Equals(cmd, Path.Combine(sys, "conhost.exe"), StringComparison.OrdinalIgnoreCase) || !m.Success
-            || !string.Equals(m.Groups[1].Value, Path.Combine(sys, "nvidia-smi.exe"), StringComparison.OrdinalIgnoreCase))
-            return new("foreign", null);
-        return new("ok", int.Parse(m.Groups[2].Value, Inv));
+            || !string.Equals(m.Groups["exe"].Value, Path.Combine(sys, "nvidia-smi.exe"), StringComparison.OrdinalIgnoreCase))
+            return new(ForeignTask, null);
+        return new("ok", int.Parse(m.Groups["watts"].Value, Inv));
     }
 
-    [GeneratedRegex("^[1-9][0-9]{0,3}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^[1-9][0-9]{0,3}$", RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex WholeWattsPattern();
 
     /// <summary>What install registers: (cap, restore) from the card's min, max and default and an optional -RestoreWatts · Error.</summary>
@@ -541,7 +540,7 @@ internal sealed partial class PowerModeSwitch
         int restore = (int)Math.Round(def);
         if (restoreWatts.Length > 0)
         {
-            if (!WholeWattsPattern().IsMatch(restoreWatts)) return (0, 0, $"-RestoreWatts '{restoreWatts}' is not a whole number of watts");
+            if (!RegexTimeout.Matches(WholeWattsPattern(), restoreWatts)) return (0, 0, $"-RestoreWatts '{restoreWatts}' is not a whole number of watts");
             restore = int.Parse(restoreWatts, Inv);
         }
         if (lo <= 0 || hi < lo) return (0, 0, $"the card reported no usable power limit range ({Num(min)}..{Num(max)} W)");
@@ -555,16 +554,17 @@ internal sealed partial class PowerModeSwitch
     /// </summary>
     private PmToolResult RegisterGpuTask(string name, string xml)
     {
-        if (Env("POWER_MODE_TEST") == "1")
+        if (string.Equals(Env("POWER_MODE_TEST"), "1", StringComparison.Ordinal))
         {
             Say("power mode: COULD NOT RUN: POWER_MODE_TEST is set: a test never registers a task");
-            throw new PowerModeExit(2);
+            throw new PowerModeExitException(2);
         }
         // 6 = TASK_CREATE_OR_UPDATE, 3 = TASK_LOGON_INTERACTIVE_TOKEN
         string body = "$ErrorActionPreference = 'Stop'; $svc = New-Object -ComObject 'Schedule.Service'; $svc.Connect(); "
             + $"$null = $svc.GetFolder('\\').RegisterTask({PsLiteral(name)}, {PsLiteral(xml)}, 6, $null, $null, 3, {PsLiteral(GpuTaskSddl(MeSid()))}); 'registered'";
         string ps51 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
         var r = RunTimed(ps51, ["-NoProfile", "-NonInteractive", "-EncodedCommand", System.Convert.ToBase64String(Encoding.Unicode.GetBytes(body))], Math.Max(ToolTimeoutMs(), 60000));
-        return r.Code == 0 ? new(0, [$"registered {name}"]) : new(-1, r.Out.Count > 0 ? r.Out : [$"exit {Num(r.Code)}"]);
+        if (r.Code == 0) return new(0, [$"registered {name}"]);
+        return new(-1, r.Out.Count > 0 ? r.Out : [$"exit {Num(r.Code)}"]);
     }
 }

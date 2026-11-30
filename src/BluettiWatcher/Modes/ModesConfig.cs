@@ -13,7 +13,7 @@ internal sealed class ModesConfig
     public string Engine { get; set; } = V2;
 
     /// <summary>The named commands a mode's <c>command.pair</c> action may run; only this file defines them.</summary>
-    public Dictionary<string, ModeCommandConfig> Commands { get; set => field = value ?? []; } = [];
+    public Dictionary<string, ModeCommandConfig> Commands { get; set => field = value ?? new(StringComparer.Ordinal); } = new(StringComparer.Ordinal);
 
     /// <summary>
     /// OpenRGB.exe for the <c>rgb.lighting</c> action; empty = the install folders. Only this file sets it: a mode, the

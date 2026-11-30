@@ -3,8 +3,6 @@ using System.Text;
 
 namespace BluettiWatcher.DtekWatcher;
 
-internal readonly record struct DtekWindow(DateTimeOffset Start, DateTimeOffset End);
-
 /// <summary>
 /// Pure: the schedule's cells as instants. A cell is Kyiv wall time (hour N of the day), so each half-hour border is the
 /// day's own date plus half hours on the wall clock, turned into an instant by the zone's rules: on a 23 or 25 hour day
@@ -103,19 +101,44 @@ internal static class DtekTime
     {
         if (s.Days is not { Count: > 0 and <= MaxDays }) return "the schedule has no days or too many";
         var today = TimeZoneInfo.ConvertTime(now, tz).Date;
-        foreach (var day in s.Days)
+        foreach (long start in s.Days.Select(day => day.Start))
         {
-            if (day.Start is < 0 or > MaxDayStart) return $"a day key out of range ({day.Start})";
-            var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(day.Start), tz);
+            if (start is < 0 or > MaxDayStart) return $"a day key out of range ({start})";
+            var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(start), tz);
             var date = local.AddHours(12).Date;
-            if ((local.DateTime - date).Duration() > TimeSpan.FromHours(2)) return $"a day key that is no Kyiv day start ({day.Start})";
-            if (date < today.AddDays(-2) || date > today.AddDays(7)) return $"a day outside the days around today ({day.Start})";
+            if ((local.DateTime - date).Duration() > TimeSpan.FromHours(2)) return $"a day key that is no Kyiv day start ({start})";
+            if (date < today.AddDays(-2) || date > today.AddDays(7)) return $"a day outside the days around today ({start})";
         }
         return s.UpdateAt is { } at && at > now.AddHours(24) ? $"an update time in the future ({s.Update})" : null;
     }
 
     public const int MaxDays = 4;
     public const int MaxQueues = 24;
+    /// <summary>Kyiv days the history keeps before today (design.md §11 rule 12).</summary>
+    public const int HistoryDays = 30;
+    /// <summary>The history's bound: 30 days back, today and 7 ahead.</summary>
+    public const int MaxHistory = 38;
+
+    /// <summary>
+    /// The history as kept: entries that start at a Kyiv midnight (within 2 hours) from today minus 30 to today plus 7 days,
+    /// with 1 to 24 queues of bounded names and 24 cells each; one per Kyiv date (a later entry replaces an earlier one), oldest first.
+    /// <see cref="Problem"/>'s 2 days back do not apply here.
+    /// </summary>
+    public static List<DtekDay> History(IEnumerable<DtekDay?> days, DateTimeOffset now, TimeZoneInfo tz)
+    {
+        var today = TimeZoneInfo.ConvertTime(now, tz).Date;
+        var byDate = new SortedDictionary<DateTime, DtekDay>();
+        foreach (var d in days)
+        {
+            if (d is not { Start: >= 0 and <= MaxDayStart, Queues: { Count: > 0 and <= MaxQueues } q }
+                || !q.All(kv => kv.Key is { Length: > 0 and <= DtekSnapshot.MaxName } && kv.Value is { Length: 24 })) continue;
+            var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(d.Start), tz);
+            var date = local.AddHours(12).Date;
+            if ((local.DateTime - date).Duration() > TimeSpan.FromHours(2) || date < today.AddDays(-HistoryDays) || date > today.AddDays(7)) continue;
+            byDate[date] = d;
+        }
+        return [.. byDate.Values.TakeLast(MaxHistory)];
+    }
 
     /// <summary>The border after <paramref name="halfHours"/> half hours of the day's wall clock (0 = midnight, 48 = the next midnight).</summary>
     public static DateTimeOffset Border(long dayStart, int halfHours, TimeZoneInfo tz, bool earlier) =>
@@ -145,17 +168,23 @@ internal static class DtekTime
         foreach (var day in s.Days)
         {
             if (Slots(day, queue) is not { } slots) continue;
-            for (int i = 0; i < 48; i++)
-            {
-                if (slots[i] != kind) continue;
-                var start = Border(day.Start, i, tz, true);
-                var end = Border(day.Start, i + 1, tz, false);
-                if (end <= start) continue;   // a half hour the clock skips
-                if (list.Count > 0 && list[^1].End >= start) list[^1] = list[^1] with { End = end > list[^1].End ? end : list[^1].End };
-                else list.Add(new DtekWindow(start, end));
-            }
+            AddStretches(list, day.Start, slots, kind, tz);
         }
         return list;
+    }
+
+    /// <summary>The day's half hours of <paramref name="kind"/> added to <paramref name="list"/>, one that touches the last stretch extending it.</summary>
+    private static void AddStretches(List<DtekWindow> list, long dayStart, DtekSlot[] slots, DtekSlot kind, TimeZoneInfo tz)
+    {
+        for (int i = 0; i < 48; i++)
+        {
+            if (slots[i] != kind) continue;
+            var start = Border(dayStart, i, tz, true);
+            var end = Border(dayStart, i + 1, tz, false);
+            if (end <= start) continue;   // a half hour the clock skips
+            if (list.Count > 0 && list[^1].End >= start) list[^1] = list[^1] with { End = end > list[^1].End ? end : list[^1].End };
+            else list.Add(new DtekWindow(start, end));
+        }
     }
 
     private static string Clock(int halfHour) => string.Create(CultureInfo.InvariantCulture, $"{halfHour / 2:00}:{halfHour % 2 * 30:00}");

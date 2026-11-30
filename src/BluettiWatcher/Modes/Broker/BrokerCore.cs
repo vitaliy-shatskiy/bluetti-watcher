@@ -21,7 +21,7 @@ internal sealed partial class BrokerCore
     internal static readonly HashSet<string> AdminSids = new(
         ["S-1-5-32-544", "S-1-5-18", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"], StringComparer.OrdinalIgnoreCase);
 
-    [GeneratedRegex("^[0-9]{1,2}$", RegexOptions.CultureInvariant, BrokerPolicy.MatchTimeoutMs)]
+    [GeneratedRegex("^[0-9]{1,2}$", RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     internal static partial Regex GpuIdPattern();
 
     private sealed record Operation(string[] Args, Func<JsonObject, BrokerPolicy, CancellationToken, Task<BrokerResult>> Run);
@@ -101,11 +101,10 @@ internal sealed partial class BrokerCore
 
     private static string? RefuseArgs(JsonObject args, string[] expected)
     {
-        foreach (var (key, _) in args)
-            if (!expected.Contains(key, StringComparer.Ordinal)) return $"unexpected argument '{key}'";
-        foreach (var key in expected)
-            if (!args.ContainsKey(key)) return $"missing argument '{key}'";
-        return null;
+        string? unexpected = args.Select(a => a.Key).FirstOrDefault(k => !expected.Contains(k, StringComparer.Ordinal));
+        if (unexpected is not null) return $"unexpected argument '{unexpected}'";
+        string? missing = expected.FirstOrDefault(k => !args.ContainsKey(k));
+        return missing is null ? null : $"missing argument '{missing}'";
     }
 
     private static string? Text(JsonObject args, string key) => args[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
@@ -114,7 +113,7 @@ internal sealed partial class BrokerCore
     private static (string? Name, BrokerResult? Refusal) ListedService(JsonObject args, BrokerPolicy policy)
     {
         string? name = Text(args, "name");
-        if (name is null || !BrokerPolicy.Matches(BrokerPolicy.ServiceNamePattern(), name)) return (null, Refused("the service name is not a service key name"));
+        if (name is null || !RegexTimeout.Matches(BrokerPolicy.ServiceNamePattern(), name)) return (null, Refused("the service name is not a service key name"));
         if (!policy.AllowsService(name)) return (null, Refused($"the service '{name}' is not in the policy"));
         return (policy.Services.First(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase)), null);
     }
@@ -136,7 +135,7 @@ internal sealed partial class BrokerCore
     private async Task<BrokerResult> TaskAsync(JsonObject args, BrokerPolicy policy, bool enable, CancellationToken ct)
     {
         string? name = Text(args, "name");
-        if (name is null || !BrokerPolicy.Matches(BrokerPolicy.TaskNamePattern(), name)) return Refused("the task name is not a task name");
+        if (name is null || !RegexTimeout.Matches(BrokerPolicy.TaskNamePattern(), name)) return Refused("the task name is not a task name");
         // The policy's own spelling goes to the Task Scheduler.
         return policy.ListedTask(name) is { } listed ? await _tasks.SetEnabledAsync(listed, enable, ct) : Refused($"the task '{name}' is not in the policy");
     }
@@ -161,17 +160,17 @@ internal sealed partial class BrokerCore
     private async Task<BrokerResult> SetPowerLimitAsync(JsonObject args, BrokerPolicy policy, CancellationToken ct)
     {
         string? gpu = Text(args, "gpu");
-        if (gpu is null || !BrokerPolicy.Matches(GpuIdPattern(), gpu)) return Refused("gpu is not a GPU index");
+        if (gpu is null || !RegexTimeout.Matches(GpuIdPattern(), gpu)) return Refused("gpu is not a GPU index");
         if (args["watts"] is not JsonValue wv || !wv.TryGetValue(out double watts) || !double.IsFinite(watts)) return Refused("watts is not a number");
         var q = await _gpu.QueryAsync(ct);
         if (q.Gpus is null) return Refused($"the GPU limits could not be read ({q.Error})");
-        var card = q.Gpus.FirstOrDefault(g => g.Id == gpu);
+        var card = q.Gpus.FirstOrDefault(g => string.Equals(g.Id, gpu, StringComparison.Ordinal));
         if (card is null) return Refused($"there is no GPU {gpu} with a power limit");
         if (watts < card.Min || watts > card.Max)
             return Refused($"{watts.ToString(CultureInfo.InvariantCulture)} W is outside GPU {gpu}'s {card.Min.ToString(CultureInfo.InvariantCulture)}..{card.Max.ToString(CultureInfo.InvariantCulture)} W");
         if (await _gpu.SetPowerLimitAsync(card.Id, watts, ct) is { } setError) return new(false, setError, null);
         var back = await _gpu.QueryAsync(ct);
-        var now = back.Gpus?.FirstOrDefault(g => g.Id == gpu);
+        var now = back.Gpus?.FirstOrDefault(g => string.Equals(g.Id, gpu, StringComparison.Ordinal));
         return now is null ? new(false, $"the limit was set but could not be read back ({back.Error})", null) : new(true, null, GpuJson(now));
     }
 
@@ -221,7 +220,7 @@ internal sealed partial class BrokerCore
         string? name = Text(args, "file");
         bool exported = name is not null && name.StartsWith(ExportsPrefix, StringComparison.Ordinal);
         string? bare = exported ? name![ExportsPrefix.Length..] : name;
-        if (bare is null || !BrokerPolicy.Matches(BrokerPolicy.ProfileNamePattern(), bare)) return Refused("the file is not a .nip file name in profiles or exports");
+        if (bare is null || !RegexTimeout.Matches(BrokerPolicy.ProfileNamePattern(), bare)) return Refused("the file is not a .nip file name in profiles or exports");
         if (!exported && !policy.AllowsProfile(bare)) return Refused($"the profile '{bare}' is not in the policy");
         if (RefuseInspector(policy) is { } bad) return bad;
         string folder = Path.GetFullPath(exported ? _paths.Exports : _paths.Profiles);

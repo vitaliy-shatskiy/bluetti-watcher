@@ -56,20 +56,26 @@ internal sealed unsafe partial class WindowsDisplayConfig : IDisplayConfig
                 r = QueryDisplayConfig(QdcOnlyActivePaths, ref pathCount, p, ref modeCount, m, 0);
             if (r == ErrorInsufficientBuffer) continue;   // the topology changed between the two calls
             if (r != ErrorSuccess) return null;
-            var list = new List<(string, string, string)>();
-            foreach (var path in paths.AsSpan(0, (int)pathCount))
-            {
-                var source = new SourceDeviceName { Header = new() { Type = GetSourceName, Size = (uint)sizeof(SourceDeviceName), AdapterId = path.Source.AdapterId, Id = path.Source.Id } };
-                var target = new TargetDeviceName { Header = new() { Type = GetTargetName, Size = (uint)sizeof(TargetDeviceName), AdapterId = path.Target.AdapterId, Id = path.Target.Id } };
-                if (DisplayConfigGetDeviceInfo(&source.Header) != ErrorSuccess || DisplayConfigGetDeviceInfo(&target.Header) != ErrorSuccess) continue;
-                string devicePath = new(target.DevicePath);
-                if (devicePath.Length == 0) continue;
-                string name = new(target.FriendlyName);
-                list.Add((new string(source.GdiName), devicePath, name.Length > 0 ? name : "Monitor"));
-            }
-            return list;
+            return NamesOf(paths.AsSpan(0, (int)pathCount));
         }
         return null;
+    }
+
+    /// <summary>The source GDI name, device path and friendly name of each path whose names can be read.</summary>
+    private static List<(string, string, string)> NamesOf(ReadOnlySpan<PathInfo> paths)
+    {
+        var list = new List<(string, string, string)>();
+        foreach (var path in paths)
+        {
+            var source = new SourceDeviceName { Header = new() { Type = GetSourceName, Size = (uint)sizeof(SourceDeviceName), AdapterId = path.Source.AdapterId, Id = path.Source.Id } };
+            var target = new TargetDeviceName { Header = new() { Type = GetTargetName, Size = (uint)sizeof(TargetDeviceName), AdapterId = path.Target.AdapterId, Id = path.Target.Id } };
+            if (DisplayConfigGetDeviceInfo(&source.Header) != ErrorSuccess || DisplayConfigGetDeviceInfo(&target.Header) != ErrorSuccess) continue;
+            string devicePath = new(target.DevicePath);
+            if (devicePath.Length == 0) continue;
+            string name = new(target.FriendlyName);
+            list.Add((new string(source.GdiName), devicePath, name.Length > 0 ? name : "Monitor"));
+        }
+        return list;
     }
 
     private static bool TryCurrent(string gdi, out DevMode mode)

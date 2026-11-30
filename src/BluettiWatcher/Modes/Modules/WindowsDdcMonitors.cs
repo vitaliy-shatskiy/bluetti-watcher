@@ -87,8 +87,8 @@ internal sealed partial class WindowsDdcMonitors : IDdcMonitors
                     for (int i = 0; i < count; i++)
                     {
                         // The physical monitors of a cloned source are taken in path order; past the known paths, an index names them.
-                        string id = i < paths.Count ? paths[i].DevicePath : $"{gdi}#{i}";
-                        string name = i < paths.Count ? paths[i].Name : new string(p[i].Description);
+                        string id = DeviceIdOf(paths, i, gdi);
+                        string name = KnownNameOf(paths, i) ?? new string(p[i].Description);
                         if (visit(id, name, p[i].Handle)) return true;
                     }
                 }
@@ -100,6 +100,14 @@ internal sealed partial class WindowsDdcMonitors : IDdcMonitors
         }
         return true;
     }
+
+    /// <summary>The device path of the <paramref name="i"/>-th physical monitor; past the known paths, an index names it.</summary>
+    private static string DeviceIdOf(List<(string Gdi, string DevicePath, string Name)> paths, int i, string gdi) =>
+        i < paths.Count ? paths[i].DevicePath : $"{gdi}#{i}";
+
+    /// <summary>The friendly name of the <paramref name="i"/>-th physical monitor's path · null past the known paths.</summary>
+    private static string? KnownNameOf(List<(string Gdi, string DevicePath, string Name)> paths, int i) =>
+        i < paths.Count ? paths[i].Name : null;
 
     [UnmanagedCallersOnly]
     private static int OnMonitor(nint hmonitor, nint hdc, nint rect, nint data)

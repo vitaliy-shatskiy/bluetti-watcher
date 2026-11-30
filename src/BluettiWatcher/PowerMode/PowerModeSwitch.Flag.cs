@@ -5,67 +5,18 @@ using System.Text.RegularExpressions;
 
 namespace BluettiWatcher.PowerMode;
 
-/// <summary>The station's reading in the flag.</summary>
-internal sealed class PmBattery
-{
-    public double Soc { get; set; }
-    public string At { get; set; } = "";
-    public DateTimeOffset? AtAt { get; set; }
-    public string Level { get; set; } = "";
-    public bool? Mains { get; set; }
-    public double? HibernateAt { get; set; }
-}
-
-/// <summary>What an emergency from the station replaced: the user's eco.</summary>
-internal sealed record PmReplaced(string Since, string Until, DateTimeOffset UntilAt);
-
-/// <summary>A flag as read (Read-PowerModeFlag) or as written (Write-Flag's answer).</summary>
-internal sealed class PmFlag
-{
-    /// <summary>The mode in force now: an eco past its <c>until</c> reads normal.</summary>
-    public string Mode { get; set; } = "normal";
-    /// <summary>The mode as written.</summary>
-    public string Raw { get; set; } = "normal";
-    public string Since { get; set; } = "";
-    public string RawSince { get; set; } = "";
-    public DateTimeOffset? At { get; set; }
-    public string Until { get; set; } = "";
-    public DateTimeOffset? UntilAt { get; set; }
-    public bool Expired { get; set; }
-    public string PrevPlan { get; set; } = "";
-    public string Source { get; set; } = "manual";
-    public string By { get; set; } = "";
-    public PmBattery? Battery { get; set; }
-    public PmReplaced? Replaced { get; set; }
-    public double? PrevGpuLimitW { get; set; }
-    public double? GpuCapW { get; set; }
-}
-
-/// <summary>What Write-Flag takes: an empty <see cref="Since"/> = now; <see cref="Until"/> or else <see cref="UntilAt"/>.</summary>
-internal sealed class PmWrite
-{
-    public string Mode { get; set; } = "normal";
-    public string Since { get; set; } = "";
-    public string Until { get; set; } = "";
-    public DateTimeOffset? UntilAt { get; set; }
-    public string Source { get; set; } = "";
-    public string By { get; set; } = "";
-    public string PrevPlan { get; set; } = "";
-    public PmReplaced? Replaced { get; set; }
-    public PmBattery? Battery { get; set; }
-    public double? PrevGpuLimitW { get; set; }
-    public double? GpuCapW { get; set; }
-}
-
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed partial class PowerModeSwitch
 {
     private const int WriteTries = 10;
 
-    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private const string StationSource = "station";
+    private const string UntilKey = "until";
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex SincePattern();
 
-    [GeneratedRegex(@"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex GuidPattern();
 
     private static bool Truthy(double? w) => w is { } v && v != 0;
@@ -91,7 +42,7 @@ internal sealed partial class PowerModeSwitch
         FileAttributes attributes;
         try { attributes = File.GetAttributes(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return $"{path} cannot be read ({e.Message})"; }
-        if ((attributes & FileAttributes.ReparsePoint) != 0) return $"{path} is a reparse point (a junction or a link)";
+        if ((attributes & FileAttributes.ReparsePoint) != FileAttributes.None) return $"{path} is a reparse point (a junction or a link)";
         FileSystemSecurity acl;
         try
         {
@@ -101,34 +52,49 @@ internal sealed partial class PowerModeSwitch
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or SystemException) { return $"the ACL of {path} cannot be read ({e.Message})"; }
         string me = MeSid();
         string owner = OwnerOf(acl);
-        if (owner != me && owner != AdministratorsSid && owner != SystemSid) return $"{path} is owned by {owner} (only the user, Administrators or SYSTEM may own it)";
+        if (!string.Equals(owner, me, StringComparison.Ordinal) && !string.Equals(owner, AdministratorsSid, StringComparison.Ordinal) && !string.Equals(owner, SystemSid, StringComparison.Ordinal)) return $"{path} is owned by {owner} (only the user, Administrators or SYSTEM may own it)";
         if (isDir && !acl.AreAccessRulesProtected) return "it inherits its ACL (inheritance must be off)";
+        return AllowEntriesReason(acl, isDir, me);
+    }
+
+    /// <summary>"" = the allow entries are the user's Modify plus SYSTEM, Administrators and the extra readers' read, else the reason.</summary>
+    private string AllowEntriesReason(FileSystemSecurity acl, bool isDir, string me)
+    {
         var readers = ExtraReaderSids();
-        // WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete,
-        // ChangePermissions, TakeOwnership, GenericAll, GenericWrite
-        const long write = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000;
-        const long modify = (long)FileSystemRights.Modify;
         bool userOk = false;
         foreach (FileSystemAccessRule r in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (r.AccessControlType != AccessControlType.Allow) continue;
             string sid = r.IdentityReference.Value;
-            long rights = (int)r.FileSystemRights;
             if (sid is SystemSid or AdministratorsSid) continue;
-            if (sid == me)
+            if (string.Equals(sid, me, StringComparison.Ordinal))
             {
-                bool reaches = !isDir || ((r.InheritanceFlags & InheritanceFlags.ObjectInherit) != 0 && r.PropagationFlags == PropagationFlags.None);
-                if ((rights & modify) == modify && reaches) userOk = true;
+                if (UserHoldsModify(r, isDir)) userOk = true;
                 continue;
             }
-            if (readers.Contains(sid))
-            {
-                if ((rights & write) != 0) return $"the extra reader {sid} may write there";
-                continue;
-            }
-            return $"{sid} has rights there (only the user, SYSTEM, Administrators and the extra readers' read may)";
+            if (OtherAllowReason(r, sid, readers) is { Length: > 0 } why) return why;
         }
         return userOk ? "" : $"the user {me} holds no Modify there";
+    }
+
+    /// <summary>The user's entry grants Modify and, on the folder, reaches the files in it.</summary>
+    private static bool UserHoldsModify(FileSystemAccessRule r, bool isDir)
+    {
+        const long modify = (long)FileSystemRights.Modify;
+        long rights = (int)r.FileSystemRights;
+        bool reaches = !isDir || ((r.InheritanceFlags & InheritanceFlags.ObjectInherit) != InheritanceFlags.None && r.PropagationFlags == PropagationFlags.None);
+        return (rights & modify) == modify && reaches;
+    }
+
+    /// <summary>An allow entry of anyone but the user, SYSTEM and Administrators: "" = an extra reader without write, else the reason.</summary>
+    private static string OtherAllowReason(FileSystemAccessRule r, string sid, List<string> readers)
+    {
+        // WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete,
+        // ChangePermissions, TakeOwnership, GenericAll, GenericWrite
+        const long write = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000;
+        if (!readers.Contains(sid)) return $"{sid} has rights there (only the user, SYSTEM, Administrators and the extra readers' read may)";
+        long rights = (int)r.FileSystemRights;
+        return (rights & write) != 0 ? $"the extra reader {sid} may write there" : "";
     }
 
     private static string OwnerOf(FileSystemSecurity acl)
@@ -192,10 +158,10 @@ internal sealed partial class PowerModeSwitch
         try
         {
             var info = new DirectoryInfo(dir);
-            if ((info.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            if ((info.Attributes & FileAttributes.ReparsePoint) != FileAttributes.None) return false;
             var acl = info.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
             if (acl.AreAccessRulesProtected) return false;
-            if (OwnerOf(acl) != MeSid() && info.EnumerateFileSystemInfos().Any()) return false;
+            if (!string.Equals(OwnerOf(acl), MeSid(), StringComparison.Ordinal) && info.EnumerateFileSystemInfos().Any()) return false;
             info.SetAccessControl(FlagDirSecurity(dir));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or PrivilegeNotHeldException)
@@ -275,7 +241,7 @@ internal sealed partial class PowerModeSwitch
     {
         text = value as string ?? "";
         at = default;
-        return value is string s && SincePattern().IsMatch(s) && DateTimeOffset.TryParse(s, Inv, System.Globalization.DateTimeStyles.None, out at);
+        return value is string s && RegexTimeout.Matches(SincePattern(), s) && DateTimeOffset.TryParse(s, Inv, System.Globalization.DateTimeStyles.None, out at);
     }
 
     /// <summary>The flag text as Read-PowerModeFlag reads it into <paramref name="flag"/>; null = not a valid flag.</summary>
@@ -291,34 +257,60 @@ internal sealed partial class PowerModeSwitch
         flag.Since = since;
         flag.RawSince = since;
         flag.At = at;
-        if (Get(j, "prevPlan") is string pp && GuidPattern().IsMatch(pp)) flag.PrevPlan = pp.ToLowerInvariant();
+        ParseOptionalFields(j, flag);
+        if (!string.Equals(mode, "eco", StringComparison.Ordinal)) return flag;
+        return ParseEcoEnd(j, flag, now);
+    }
+
+    /// <summary>The fields a valid flag may leave out, each taken only when it is valid itself.</summary>
+    private static void ParseOptionalFields(Dictionary<string, object?> j, PmFlag flag)
+    {
+        if (Get(j, "prevPlan") is string pp && RegexTimeout.Matches(GuidPattern(), pp)) flag.PrevPlan = pp.ToLowerInvariant();
         if (Get(j, "prevGpuLimitW") is double prevW && prevW > 0)
         {
             flag.PrevGpuLimitW = prevW;
             if (Get(j, "gpuCapW") is double capW && capW > 0) flag.GpuCapW = capW;
         }
-        if (Get(j, "source") is "station") flag.Source = "station";
-        if (Get(j, "by") is string by && by is "manual" or "station") flag.By = by;
-        if (Get(j, "battery") is Dictionary<string, object?> b && Get(b, "soc") is double soc && soc >= 0 && soc <= 100
-            && Get(b, "at") is string batAtText && SincePattern().IsMatch(batAtText)
+        if (Get(j, "source") is StationSource) flag.Source = StationSource;
+        if (Get(j, "by") is string by && by is "manual" or StationSource) flag.By = by;
+        if (ParseBattery(Get(j, "battery")) is { } battery) flag.Battery = battery;
+        if (ParseReplaced(Get(j, "replaced")) is { } replaced) flag.Replaced = replaced;
+    }
+
+    /// <summary>The flag's <c>battery</c> object · null = absent or not valid (the flag stays valid without it).</summary>
+    private static PmBattery? ParseBattery(object? value)
+    {
+        if (value is Dictionary<string, object?> b && Get(b, "soc") is double soc && soc >= 0 && soc <= 100
+            && Get(b, "at") is string batAtText && RegexTimeout.Matches(SincePattern(), batAtText)
             && Get(b, "level") is string level && level is "ok" or "low" or "critical" or "hibernating"
             && TryTime(batAtText, out _, out var batAt))
         {
-            flag.Battery = new PmBattery
+            return new PmBattery
             {
                 Soc = soc, At = batAtText, AtAt = batAt, Level = level,
                 Mains = Get(b, "mains") as bool?, HibernateAt = Get(b, "hibernateAt") as double?,
             };
         }
-        if (Get(j, "replaced") is Dictionary<string, object?> r && Get(r, "since") is string rSince && SincePattern().IsMatch(rSince)
-            && TryTime(Get(r, "until"), out var rUntil, out var rUntilAt))
+        return null;
+    }
+
+    /// <summary>The flag's <c>replaced</c> object (the user's eco under the station's emergency) · null = absent or not valid.</summary>
+    private static PmReplaced? ParseReplaced(object? value)
+    {
+        if (value is Dictionary<string, object?> r && Get(r, "since") is string rSince && RegexTimeout.Matches(SincePattern(), rSince)
+            && TryTime(Get(r, UntilKey), out var rUntil, out var rUntilAt))
         {
-            flag.Replaced = new PmReplaced(rSince, rUntil, rUntilAt);
+            return new PmReplaced(rSince, rUntil, rUntilAt);
         }
-        if (mode != "eco") return flag;
+        return null;
+    }
+
+    /// <summary>An eco flag's end: its <c>until</c>, and normal since then once it has passed · null = not a valid flag.</summary>
+    private static PmFlag? ParseEcoEnd(Dictionary<string, object?> j, PmFlag flag, DateTimeOffset now)
+    {
         // An eco the station set lasts while mains is off: no `until`, nothing to expire.
-        if (Get(j, "until") is null && flag.Source == "station") return flag;
-        if (Get(j, "until") is not string || !TryTime(Get(j, "until"), out var untilText, out var untilAt)) return null;
+        if (Get(j, UntilKey) is null && string.Equals(flag.Source, StationSource, StringComparison.Ordinal)) return flag;
+        if (Get(j, UntilKey) is not string || !TryTime(Get(j, UntilKey), out var untilText, out var untilAt)) return null;
         flag.Until = untilText;
         flag.UntilAt = untilAt;
         // Past `until` the flag is normal since that instant: no process has to be alive to switch it.
@@ -336,7 +328,12 @@ internal sealed partial class PowerModeSwitch
 
     private static string FormatBattery(PmBattery b)
     {
-        string mains = b.Mains is { } on ? $", \"mains\": {(on ? "true" : "false")}" : "";
+        string mains = b.Mains switch
+        {
+            true => ", \"mains\": true",
+            false => ", \"mains\": false",
+            null => "",
+        };
         string hib = b.HibernateAt is { } h ? $", \"hibernateAt\": {Watts(h)}" : "";
         return $"{{ \"soc\": {Watts(b.Soc)}, \"at\": \"{b.At}\", \"level\": \"{b.Level}\"{mains}{hib} }}";
     }
@@ -347,7 +344,7 @@ internal sealed partial class PowerModeSwitch
     {
         var parts = new List<string> { $"\"mode\": \"{mode}\"", $"\"since\": \"{since}\"" };
         if (until.Length > 0) parts.Add($"\"until\": \"{until}\"");
-        if (source == "station") parts.Add("\"source\": \"station\"");
+        if (string.Equals(source, StationSource, StringComparison.Ordinal)) parts.Add("\"source\": \"station\"");
         if (by.Length > 0) parts.Add($"\"by\": \"{by}\"");
         if (prevPlan.Length > 0) parts.Add($"\"prevPlan\": \"{prevPlan}\"");
         if (Truthy(prevGpuLimitW))
@@ -381,7 +378,7 @@ internal sealed partial class PowerModeSwitch
         return new PmFlag
         {
             Mode = f.Mode, Raw = f.Mode, Since = since, RawSince = since, At = now, Until = untilText, UntilAt = f.UntilAt,
-            PrevPlan = f.PrevPlan, Source = f.Source == "station" ? "station" : "manual", By = f.By, Replaced = f.Replaced,
+            PrevPlan = f.PrevPlan, Source = string.Equals(f.Source, StationSource, StringComparison.Ordinal) ? StationSource : "manual", By = f.By, Replaced = f.Replaced,
             Battery = f.Battery, PrevGpuLimitW = f.PrevGpuLimitW, GpuCapW = f.GpuCapW,
         };
     }
@@ -418,13 +415,13 @@ internal sealed partial class PowerModeSwitch
 
     private string StatusLine(PmFlag flag)
     {
-        if (flag.Mode == "emergency")
+        if (string.Equals(flag.Mode, "emergency", StringComparison.Ordinal))
         {
             string over = flag.Replaced is { } r && r.UntilAt > DateTimeOffset.Now ? $" (over the user's eco until {FormatTime(r.UntilAt)})" : "";
             return $"power mode: EMERGENCY since {FormatTime(flag.At!.Value)}{over}";
         }
-        if (flag.Mode == "eco" && flag.UntilAt is null) return $"power mode: ECO since {FormatTime(flag.At!.Value)} while mains is off (station; everything else as usual)";
-        if (flag.Mode == "eco") return $"power mode: ECO since {FormatTime(flag.At!.Value)} until {FormatTime(flag.UntilAt!.Value)} (everything else as usual)";
+        if (string.Equals(flag.Mode, "eco", StringComparison.Ordinal) && flag.UntilAt is null) return $"power mode: ECO since {FormatTime(flag.At!.Value)} while mains is off (station; everything else as usual)";
+        if (string.Equals(flag.Mode, "eco", StringComparison.Ordinal)) return $"power mode: ECO since {FormatTime(flag.At!.Value)} until {FormatTime(flag.UntilAt!.Value)} (everything else as usual)";
         if (flag.Expired) return $"power mode: normal (eco ended {FormatTime(flag.At!.Value)})";
         return "power mode: normal";
     }
@@ -435,11 +432,16 @@ internal sealed partial class PowerModeSwitch
         try { return [StatusLine(flag) + suffix]; }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException)
         {
-            string raw = flag.Mode == "emergency" ? $"power mode: EMERGENCY since {flag.Since}"
-                : flag.Mode == "eco" ? $"power mode: ECO since {flag.Since}{(flag.Until.Length > 0 ? $" until {flag.Until}" : "")}"
-                : flag.Expired ? $"power mode: normal (eco ended {flag.Since})"
-                : "power mode: normal";
-            return [raw + suffix, $"warn: local time unavailable ({e.Message})"];
+            return [RawStatusLine(flag) + suffix, $"warn: local time unavailable ({e.Message})"];
         }
+    }
+
+    /// <summary>The status line with the flag's own since and until text, for when the local time cannot be formatted.</summary>
+    private static string RawStatusLine(PmFlag flag)
+    {
+        if (string.Equals(flag.Mode, "emergency", StringComparison.Ordinal)) return $"power mode: EMERGENCY since {flag.Since}";
+        if (string.Equals(flag.Mode, "eco", StringComparison.Ordinal)) return $"power mode: ECO since {flag.Since}{(flag.Until.Length > 0 ? $" until {flag.Until}" : "")}";
+        if (flag.Expired) return $"power mode: normal (eco ended {flag.Since})";
+        return "power mode: normal";
     }
 }

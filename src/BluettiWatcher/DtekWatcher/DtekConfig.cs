@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace BluettiWatcher.DtekWatcher;
@@ -50,8 +49,34 @@ internal sealed class DtekConfig
     public TimeSpan MinCut => TimeSpan.FromMinutes(Math.Clamp(MinCutMin, 0, MaxMinCutMin));
 
     /// <summary>The dataset's address; null when <see cref="DatasetUrl"/> is no plain https one.</summary>
-    public Uri? DatasetUri() =>
-        Uri.TryCreate(DatasetUrl, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.IsDefaultPort && u.UserInfo.Length == 0 ? u : null;
+    public Uri? DatasetUri() => HttpsUri(DatasetUrl);
+
+    private static Uri? HttpsUri(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) && u.IsDefaultPort && u.UserInfo.Length == 0 ? u : null;
+
+    /// <summary>The longest dataset URL the page may save.</summary>
+    public const int MaxUrl = 2048;
+
+    /// <summary>
+    /// Why the page's dataset URL is refused, with the code the page translates (design.md §11 rule 31); null = it may be saved.
+    /// The rules of <see cref="DatasetUri"/>, a DNS host name that is not <c>localhost</c> or under <c>.localhost</c>, at most 2048 characters.
+    /// </summary>
+    public static PageNote? SourceRefusal(string url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        if (url.Length > MaxUrl) return new(PageCodes.OutageUrlLong, $"the address is over {MaxUrl} characters");
+        if (HttpsUri(url) is not { } uri) return new(PageCodes.OutageUrlHttps, "the address must be https, on the default port, with no user part");
+        string host = uri.Host.TrimEnd('.');
+        bool local = host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+        return Uri.CheckHostName(host) != UriHostNameType.Dns || local ? new(PageCodes.OutageUrlHost, "the host must be a public name, not an IP address or localhost") : null;
+    }
+
+    /// <summary>This section with the page's dataset URL in force: the module on, every other value as configured (design.md §11 rule 8).</summary>
+    public DtekConfig WithSource(string url) => new()
+    {
+        Enabled = true, DatasetUrl = url, StaleAfterMin = StaleAfterMin, MinCutMin = MinCutMin, Queues = Queues, Group = Group, Site = Site, Host = Host,
+        City = City, Street = Street, House = House,
+    };
 
     /// <summary>The most queues a set in <see cref="Group"/> may name.</summary>
     public const int MaxSet = 4;
@@ -60,60 +85,10 @@ internal sealed class DtekConfig
     public string? Problem()
     {
         if (DatasetUri() is null) return "dtekWatcher.datasetUrl must be an https address";
-        if (Group == QueueSetConverter.Unreadable) return "dtekWatcher.group must be a queue name or an array of queue names";
+        if (string.Equals(Group, QueueSetConverter.Unreadable, StringComparison.Ordinal)) return "dtekWatcher.group must be a queue name or an array of queue names";
         if (Group is { } g && DtekTime.Members(g) is { } members && (members.Count > MaxSet || members.Any(m => m.Length > DtekSnapshot.MaxName)))
             return $"dtekWatcher.group takes at most {MaxSet} queues of at most {DtekSnapshot.MaxName} characters";
         if (MinCutMin is < 0 or > MaxMinCutMin) return $"dtekWatcher.minCutMin must be from 0 to {MaxMinCutMin}";
         return Uri.CheckHostName(Host) == UriHostNameType.Dns ? null : "dtekWatcher.host must be a plain host name";
-    }
-}
-
-/// <summary>
-/// <c>dtekWatcher.group</c>: a string as it is, an array of strings joined with <see cref="DtekTime.SetJoin"/> (blanks and
-/// repeats dropped), null as null. Any other value (a number, an object, a null or a number in the array) reads as
-/// <see cref="Unreadable"/>: the module is off with the reason (design.md §11 rule 8), the service runs on.
-/// </summary>
-internal sealed class QueueSetConverter : JsonConverter<string?>
-{
-    /// <summary>A group value that is no queue name and no array of them; <see cref="DtekConfig.Problem"/> names it.</summary>
-    public const string Unreadable = "\u0001unreadable";
-
-    public override bool HandleNull => true;
-
-    public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-    {
-        switch (reader.TokenType)
-        {
-            case JsonTokenType.Null: return null;
-            case JsonTokenType.String: return reader.GetString();
-            case JsonTokenType.StartArray:
-                var names = new List<string>();
-                bool sound = true;
-                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
-                {
-                    if (reader.TokenType != JsonTokenType.String)
-                    {
-                        sound = false;
-                        reader.Skip();   // a nested array or object is passed over whole
-                        continue;
-                    }
-                    if (reader.GetString() is { } name && !string.IsNullOrWhiteSpace(name) && !names.Contains(name.Trim(), StringComparer.Ordinal)) names.Add(name.Trim());
-                }
-                return !sound ? Unreadable : names.Count == 0 ? null : string.Join(DtekTime.SetJoin, names);
-            default:
-                reader.Skip();
-                return Unreadable;
-        }
-    }
-
-    public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        if (value is null) { writer.WriteNullValue(); return; }
-        var members = DtekTime.Members(value);
-        if (members.Count < 2) { writer.WriteStringValue(value); return; }
-        writer.WriteStartArray();
-        foreach (var m in members) writer.WriteStringValue(m);
-        writer.WriteEndArray();
     }
 }

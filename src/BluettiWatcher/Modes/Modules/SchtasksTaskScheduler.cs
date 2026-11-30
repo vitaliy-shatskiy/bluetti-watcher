@@ -44,17 +44,17 @@ internal sealed partial class SchtasksTaskScheduler(IProcessRunner runner) : ITa
     {
         var settings = SettingsPattern().Match(xml);
         if (!settings.Success) return null;
-        var enabled = EnabledPattern().Match(settings.Groups[1].Value);
-        return !enabled.Success || enabled.Groups[1].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
+        var enabled = EnabledPattern().Match(settings.Groups["body"].Value);
+        return !enabled.Success || enabled.Groups["value"].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string FirstLine(ProcessResult r) =>
         r.TimedOut ? $"no answer within {Timeout.TotalSeconds:0} s" : r.Lines.FirstOrDefault(l => l.Trim().Length > 0)?.Trim() ?? $"exit {r.ExitCode}";
 
-    [GeneratedRegex(@"<Settings>(.*?)</Settings>", RegexOptions.Singleline | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"<Settings>(?<body>.*?)</Settings>", RegexOptions.Singleline | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex SettingsPattern();
 
     // Settings' own Enabled is a direct child; the nested blocks inside Settings (IdleSettings, NetworkSettings) carry none.
-    [GeneratedRegex(@"<Enabled>\s*(true|false)\s*</Enabled>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"<Enabled>\s*(?<value>true|false)\s*</Enabled>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex EnabledPattern();
 }

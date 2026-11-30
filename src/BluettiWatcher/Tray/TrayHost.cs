@@ -145,12 +145,12 @@ internal sealed class TrayHost : ITrayView, IDisposable
     {
         if (msg == WM_NCCREATE) SetWindowLongPtr(hwnd, GWLP_USERDATA, *(nint*)lParam);   // CREATESTRUCTW.lpCreateParams: the host's handle
         nint handle = GetWindowLongPtr(hwnd, GWLP_USERDATA);
-        if (handle != 0 && GCHandle.FromIntPtr(handle).Target is TrayHost host && host.Handle(hwnd, msg, wParam, lParam) is { } done) return done;
+        if (handle != 0 && GCHandle.FromIntPtr(handle).Target is TrayHost host && host.Handle(msg, wParam, lParam) is { } done) return done;
         return DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
     /// <summary>The window's messages; null = the default handling. Nothing may escape into the native caller.</summary>
-    private nint? Handle(nint hwnd, uint msg, nint wParam, nint lParam)
+    private nint? Handle(uint msg, nint wParam, nint lParam)
     {
         try
         {
@@ -332,10 +332,10 @@ internal sealed class TrayHost : ITrayView, IDisposable
             PostMessage(_hwnd, WM_NULL, 0, 0);
         }
         finally { DestroyMenu(menu); }
-        Run(TrayMenu.Resolve(id, modes));
+        RunChoice(TrayMenu.Resolve(id, modes));
     }
 
-    private void Run((TrayCommand Command, string? ModeId) choice)
+    private void RunChoice((TrayCommand Command, string? ModeId) choice)
     {
         switch (choice.Command)
         {

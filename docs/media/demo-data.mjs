@@ -1,5 +1,5 @@
-// Demo station for the README media: the /api/now and /api/history answers of one simulated power cut.
-// Exports START, CUT_AT, now(minute), history(url, minute), serve(ctx, getMinute). Invented readings only.
+// Demo station for the README media: the /api/* answers of one simulated power cut, a planned outage by the schedule.
+// Exports START, CUT_AT, now(minute), history(url, minute), serve(ctx, getMinute, { setup }). Invented readings only.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -44,9 +44,47 @@ export function now(minute) {
     hoursLeftLow: hours && hours * 0.85, hoursLeftHigh: hours && hours * 1.12, learnedEfficiency: 0.82,
     thresholds: { emergencyAt: 20, stopAt: 10, warnAt: 7, hibernateAt: 5 },
     last: row(r), wake: { everyMinutes: 0, floorPercent: 10, armed: false, wakeAt: null, disarmOwed: false, error: '' },
-    dtekWatcher: null,
+    dtekWatcher: outages(minute, r.soc, rate),
   };
 }
+
+// The outage schedule of one invented queue: the cut is the planned outage 18:30-01:30, the next one is tomorrow 15:00-19:00.
+// The charge at the return and whether the battery lasts follow the same drain model as hoursLeft.
+const QUEUE = 'GPV1.1';
+const at = (min) => iso(new Date(START + min * 60000));
+const PLANNED = [{ from: CUT_AT, to: CUT_AT + 420 }, { from: 21 * 60, to: 25 * 60 }].map((p) => ({ ...p, start: at(p.from), end: at(p.to), queues: [QUEUE] }));
+const interval = ({ start, end, queues }) => ({ start, end, queues });
+function outages(minute, soc, rate) {
+  const next = PLANNED.find((p) => p.to > minute) || PLANNED.at(-1);
+  const cut = minute >= CUT_AT;
+  const hoursToReturn = (next.to - minute) / 60, hibernateAt = 5;
+  const lasts = cut ? (soc - hibernateAt) / rate >= hoursToReturn : null;
+  return {
+    state: 'ok', note: '', notes: [], source: 'dataset', update: '20.10.2026 17:31', collectedAt: at(-25),
+    datasetState: 'ok', siteState: 'off', queues: [QUEUE], queuesSource: 'config', queue: QUEUE, queueSource: 'config',
+    queueOrigin: 'manual', queueContradictions: 0, queueSet: [QUEUE],
+    nextStart: next.start, nextEnd: next.end, nextQueue: QUEUE, nextQueues: [QUEUE],
+    return: cut ? next.end : null, outageKind: '', outageStart: '', outageEnd: '', outageEndAt: null,
+    batteryLasts: cut ? (lasts ? 'yes' : 'no') : null,
+    socAtReturn: cut ? (lasts ? Math.max(1, Math.round(soc - rate * hoursToReturn)) : 0) : null,
+    planned: PLANNED.map(interval), overdue: false, overdueMin: null, plannedReturn: cut ? next.end : null,
+    batteryUntil: cut ? at(minute + ((soc - hibernateAt) / rate) * 60) : null, planChanges: 0, lateBackMin: null, lateCuts: 0,
+    today: '20.10.2026', tomorrow: '21.10.2026',
+    windows: [{ queue: QUEUE, today: '18:30-24:00', tomorrow: '00:00-01:30, 15:00-19:00', intervals: PLANNED.map(interval) }],
+  };
+}
+
+// Reading sources (Bluetooth on and reading, the cloud signed in), the cloud card, the schedule address in Settings, and the
+// first-run setup: `setup` = no station named yet, the setup card shows and its search finds one invented station.
+const SOURCES = [{ id: 'bluetooth', enabled: true, available: true, problem: null }, { id: 'cloud', enabled: true, available: true, problem: null }];
+const CLOUD = (minute) => ({ readingSource: 'auto', readingSourceFrom: 'default',
+  cloud: { state: 'ok', detail: '', at: at(minute), until: at(minute + 30 * 24 * 60) }, signIn: { state: 'idle', message: '', at: null } });
+const health = (minute, setup) => ({ ok: true, problem: null, sources: setup ? 'setup' : 'on', readingSource: 'auto', lastSource: setup ? null : 'bluetooth',
+  cloud: CLOUD(minute).cloud, silent: false, misses: 0 });
+const OUTAGE_URL = 'https://schedule.example.org/outages/queue-1-1.json';
+const OUTAGE_SOURCE = { url: OUTAGE_URL, effectiveUrl: OUTAGE_URL, enabled: true, triedAt: at(-25), error: '' };
+// An invented station: the documentation MAC range (RFC 7042) and a serial of zeros.
+const SCAN = { stations: [{ address: '00:00:5E:00:53:01', name: 'AC200PL0000000000', model: 'AC200PL', rssi: -58 }], radio: 'on' };
 
 export function history(url, minute) {
   const q = new URL(url).searchParams;
@@ -89,10 +127,16 @@ const CATALOGUE = { modules: [
 const NOTIFICATIONS = { enabled: true, mains: true, modeChanges: true, lowBattery: true, failures: true, faults: true, overTemperature: true };
 
 // Answers every request of a Playwright context: the shipped page, and the demo API at the current minute.
-export async function serve(ctx, getMinute) {
+export async function serve(ctx, getMinute, { setup = false } = {}) {
   const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await ctx.route(`${ORIGIN}/**`, (route) => {
     const u = route.request().url();
+    if (u.includes('/api/health')) return json(route, health(getMinute(), setup));
+    if (u.includes('/api/reading-sources')) return json(route, SOURCES);
+    if (u.includes('/api/cloud')) return json(route, CLOUD(getMinute()));
+    if (u.includes('/api/settings/outage-schedule')) return json(route, OUTAGE_SOURCE);
+    if (u.includes('/api/setup/scan')) return json(route, SCAN);
+    if (u.includes('/api/setup/cloud-devices')) return json(route, { models: ['AC180', 'EP500'], state: 'ok' });
     if (u.includes('/api/now')) return json(route, now(getMinute()));
     if (u.includes('/api/history')) return json(route, history(u, getMinute()));
     if (u.includes('/api/modes/catalogue')) return json(route, CATALOGUE);

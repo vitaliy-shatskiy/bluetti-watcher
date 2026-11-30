@@ -17,7 +17,7 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
     private readonly SemaphoreSlim _gate = new(1, 1);
     /// <summary>The engine's own lifetime: a change runs on it, so only the service's shutdown stops one half-way.</summary>
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly ModeReconciler _reconciler = new(registry, journal, time, onEvent);
+    private readonly ModeReconciler _reconciler = new(registry, journal, time, onEvent, config.DryRun ? s => log($"modes: {s}") : null);
     private Task _pending = Task.CompletedTask;
     private volatile string? _switching;
     private ModesSettings _settings = new();
@@ -49,7 +49,7 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
 
     /// <summary>The entries of mode <paramref name="modeId"/> the broker policy does not allow; none when there is no policy or no such mode.</summary>
     public IReadOnlyList<PolicyWarning> PolicyWarnings(string modeId) =>
-        _settings.Modes.FirstOrDefault(m => m.Id == modeId) is { } mode && ReadPolicy() is { } policy
+        _settings.Modes.FirstOrDefault(m => string.Equals(m.Id, modeId, StringComparison.Ordinal)) is { } mode && ReadPolicy() is { } policy
             ? PolicyWarning.For(mode, registry, policy, ExePath)
             : [];
 
@@ -88,10 +88,12 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
 
     /// <summary>
     /// Loads the settings and replays the journal before any write. An untrusted journal is moved aside and the start is
-    /// made safe: the fallback mode is held (manual) and nothing is restored, since nothing of before is known.
+    /// made safe: the fallback mode is held (manual) and nothing is restored, since nothing of before is known. A dry run
+    /// reads the files and leaves every one as it is.
     /// </summary>
     public void Start(DateTimeOffset bootAt)
     {
+        if (config.DryRun) log($"modes: dry run, {ModesStore.FileName} and {ModeJournal.FileName} are read, never written: a change holds until the run stops");
         var now = time.GetUtcNow();
         var (settings, problem) = store.Load(() => BuiltInModes.HasLegacySettings(config)
             ? BuiltInModes.Migrate(config)
@@ -110,7 +112,8 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
         string aside = journal.Quarantine(now);
         _settings = _settings with { Selection = new Selection { Kind = SelectionKind.Manual, ManualModeId = _settings.FallbackModeId } };
         SaveQuietly();
-        Problem($"{load.Problem}: moved to {Path.GetFileName(aside)}; nothing restored, {_settings.FallbackModeId} held until Auto");
+        string where = config.DryRun ? "left as it is (dry run)" : $"moved to {Path.GetFileName(aside)}";
+        Problem($"{load.Problem}: {where}; nothing restored, {_settings.FallbackModeId} held until Auto");
     }
 
     /// <summary>A saved action of a type this build removed is taken out and the file saved without it, said in one log line.</summary>
@@ -133,7 +136,7 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
         string file = BuiltInModes.NoHibernatePath(config);
         if (!File.Exists(file)) return;
         _settings = _settings with { AutoHibernate = false };
-        if (!store.Writable) return;
+        if (!store.Writable || config.DryRun) return;
         try
         {
             store.Save(_settings);
@@ -186,7 +189,7 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
             _settings = _settings with { Selection = d.Selection };
             SaveQuietly();
         }
-        var mode = _settings.Modes.First(m => m.Id == d.ModeId);
+        var mode = _settings.Modes.First(m => string.Equals(m.Id, d.ModeId, StringComparison.Ordinal));
         bool changed = !string.Equals(_reconciler.ActiveModeId, mode.Id, StringComparison.Ordinal);
         if (changed) log($"modes: {mode.Id} ({d.Reason})");
         _reason = d.Reason;
@@ -206,7 +209,7 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
             _flagWritten = mode.FlagWord;
             _flagFailure = null;
         }
-        else if (why != _flagFailure)
+        else if (!string.Equals(why, _flagFailure, StringComparison.Ordinal))
         {
             // Tried every poll, alerted once per reason: a refused flag folder is not a notification a minute.
             _flagFailure = why;
@@ -224,8 +227,8 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
     /// <summary>"auto" or a mode id; (0, "") = done · else (HTTP status, why).</summary>
     public Task<(int Status, string Error)> SelectAsync(string choice, CancellationToken ct) => ChangeAsync(s =>
     {
-        if (choice == "auto") return (s with { Selection = s.Selection with { Kind = SelectionKind.Auto, ManualModeId = null } }, "");
-        return s.Modes.Any(m => m.Id == choice)
+        if (string.Equals(choice, "auto", StringComparison.Ordinal)) return (s with { Selection = s.Selection with { Kind = SelectionKind.Auto, ManualModeId = null } }, "");
+        return s.Modes.Any(m => string.Equals(m.Id, choice, StringComparison.Ordinal))
             ? (s with { Selection = s.Selection with { Kind = SelectionKind.Manual, ManualModeId = choice } }, "")
             : (s, $"404:no mode {choice}");
     }, ct);
@@ -233,22 +236,29 @@ internal sealed class ModesEngine(StationConfig config, ModuleRegistry registry,
     /// <summary>Adds (<paramref name="create"/>) or replaces a mode. A built-in keeps its id and stays built in.</summary>
     public Task<(int Status, string Error)> PutModeAsync(Mode mode, bool create, CancellationToken ct) => ChangeAsync(s =>
     {
-        bool exists = s.Modes.Any(m => m.Id == mode.Id);
-        if (create && exists) return (s, $"409:mode {mode.Id} exists");
-        if (create && s.Modes.Count >= ModesValidation.MaxModes) return (s, $"409:at most {ModesValidation.MaxModes.ToString(CultureInfo.InvariantCulture)} modes");
-        if (!create && !exists) return (s, $"404:no mode {mode.Id}");
-        if (ModesValidation.Mode(mode, registry) is { Count: > 0 } bad) return (s, "400:" + string.Join("; ", bad));
+        if (RefusePut(s, mode, create) is { } refused) return (s, refused);
         var put = mode with { BuiltIn = BuiltInModes.IsBuiltIn(mode.Id) };
-        return (s with { Modes = create ? [.. s.Modes, put] : [.. s.Modes.Select(m => m.Id == mode.Id ? put : m)] }, "");
+        return (s with { Modes = create ? [.. s.Modes, put] : [.. s.Modes.Select(m => string.Equals(m.Id, mode.Id, StringComparison.Ordinal) ? put : m)] }, "");
     }, ct);
+
+    /// <summary>Why <paramref name="mode"/> cannot be added or replaced ("status:text") · null = it can.</summary>
+    private string? RefusePut(ModesSettings s, Mode mode, bool create)
+    {
+        bool exists = s.Modes.Any(m => string.Equals(m.Id, mode.Id, StringComparison.Ordinal));
+        if (create && exists) return $"409:mode {mode.Id} exists";
+        if (create && s.Modes.Count >= ModesValidation.MaxModes) return $"409:at most {ModesValidation.MaxModes.ToString(CultureInfo.InvariantCulture)} modes";
+        if (!create && !exists) return $"404:no mode {mode.Id}";
+        if (ModesValidation.Mode(mode, registry) is { Count: > 0 } bad) return "400:" + string.Join("; ", bad);
+        return null;
+    }
 
     public Task<(int Status, string Error)> DeleteModeAsync(string id, CancellationToken ct) => ChangeAsync(s =>
     {
         if (BuiltInModes.IsBuiltIn(id)) return (s, $"409:{id} is built in: editable, not deletable");
-        if (s.Modes.All(m => m.Id != id)) return (s, $"404:no mode {id}");
-        if (s.Rules.Any(r => r.ModeId == id)) return (s, $"409:a rule chooses {id}: change the rules first");
-        if (s.FallbackModeId == id) return (s, $"409:{id} is the fallback mode");
-        return (s with { Modes = [.. s.Modes.Where(m => m.Id != id)] }, "");
+        if (s.Modes.All(m => !string.Equals(m.Id, id, StringComparison.Ordinal))) return (s, $"404:no mode {id}");
+        if (s.Rules.Any(r => string.Equals(r.ModeId, id, StringComparison.Ordinal))) return (s, $"409:a rule chooses {id}: change the rules first");
+        if (string.Equals(s.FallbackModeId, id, StringComparison.Ordinal)) return (s, $"409:{id} is the fallback mode");
+        return (s with { Modes = [.. s.Modes.Where(m => !string.Equals(m.Id, id, StringComparison.Ordinal))] }, "");
     }, ct);
 
     public Task<(int Status, string Error)> PutRulesAsync(IReadOnlyList<Rule> rules, CancellationToken ct) => ChangeAsync(s =>

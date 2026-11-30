@@ -19,7 +19,7 @@ internal static class ModesValidation
         ArgumentNullException.ThrowIfNull(registry);
         var p = new List<string>();
         if (!ValidId(mode.Id)) p.Add("id: 1 to 32 lower-case letters, digits or -");
-        else if (mode.Id == AutoChoice) p.Add("id: auto is reserved (it selects the Auto rules)");
+        else if (string.Equals(mode.Id, AutoChoice, StringComparison.Ordinal)) p.Add("id: auto is reserved (it selects the Auto rules)");
         else if (ReservedIds.Contains(mode.Id)) p.Add($"id: {mode.Id} is reserved (a route under /api/modes/)");
         if (mode.Name is null || mode.Name.Trim().Length is 0 or > 64) p.Add("name: 1 to 64 characters");
         if (!Enum.IsDefined(mode.FlagWord)) p.Add("flagWord: normal, eco or emergency");
@@ -43,31 +43,29 @@ internal static class ModesValidation
         var p = new List<string>();
         if (rules.Count > MaxRules) p.Add($"rules: at most {MaxRules.ToString(CultureInfo.InvariantCulture)}");
         for (int i = 0; i < rules.Count; i++)
-        {
-            string at = $"rules[{i.ToString(CultureInfo.InvariantCulture)}]";
-            var r = rules[i];
-            if (r?.Condition is not { } c) { p.Add($"{at}: missing condition"); continue; }
-            if (modes.All(m => m.Id != r.ModeId)) p.Add($"{at}.modeId: no mode {r.ModeId}");
-            string? bad = c.Kind switch
-            {
-                ConditionKind.MainsOffFor or ConditionKind.MainsOnFor => c.Seconds is < 0 or > 86400 ? "seconds: 0 to 86400" : null,
-                ConditionKind.SocBelow => c.Percent is < 0 or > 100 || double.IsNaN(c.Percent) ? "percent: 0 to 100" : null,
-                ConditionKind.CutWithin => c.Minutes is < 0 or > 1440 ? "minutes: 0 to 1440" : null,
-                ConditionKind.TimeWindow => !ModeSelector.TryTime(c.From, out _) || !ModeSelector.TryTime(c.To, out _) ? "from, to: HH:mm" : null,
-                _ => "kind: mainsOffFor, mainsOnFor, socBelow, cutWithin or timeWindow",
-            };
-            if (bad is not null) p.Add($"{at}.condition.{bad}");
-            if (c.Hysteresis is < 0 or > 100 || double.IsNaN(c.Hysteresis)) p.Add($"{at}.condition.hysteresis: 0 to 100");
-        }
+            CheckRule(rules[i], $"rules[{i.ToString(CultureInfo.InvariantCulture)}]", modes, p);
         return p;
     }
 
-    /// <summary>1 to 32 of a-z, 0-9, <c>-</c> (a plain loop: no Regex in the exe for this).</summary>
-    public static bool ValidId(string? id)
+    private static void CheckRule(Rule? r, string at, IReadOnlyList<Mode> modes, List<string> p)
     {
-        if (id is null || id.Length is 0 or > 32) return false;
-        foreach (char c in id)
-            if (c is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')) return false;
-        return true;
+        if (r?.Condition is not { } c) { p.Add($"{at}: missing condition"); return; }
+        if (modes.All(m => !string.Equals(m.Id, r.ModeId, StringComparison.Ordinal))) p.Add($"{at}.modeId: no mode {r.ModeId}");
+        if (ConditionProblem(c) is { } bad) p.Add($"{at}.condition.{bad}");
+        if (c.Hysteresis is < 0 or > 100 || double.IsNaN(c.Hysteresis)) p.Add($"{at}.condition.hysteresis: 0 to 100");
     }
+
+    /// <summary>The out-of-range field of the condition's kind · null = in range.</summary>
+    private static string? ConditionProblem(RuleCondition c) => c.Kind switch
+    {
+        ConditionKind.MainsOffFor or ConditionKind.MainsOnFor => c.Seconds is < 0 or > 86400 ? "seconds: 0 to 86400" : null,
+        ConditionKind.SocBelow => c.Percent is < 0 or > 100 || double.IsNaN(c.Percent) ? "percent: 0 to 100" : null,
+        ConditionKind.CutWithin => c.Minutes is < 0 or > 1440 ? "minutes: 0 to 1440" : null,
+        ConditionKind.TimeWindow => !ModeSelector.TryTime(c.From, out _) || !ModeSelector.TryTime(c.To, out _) ? "from, to: HH:mm" : null,
+        _ => "kind: mainsOffFor, mainsOnFor, socBelow, cutWithin or timeWindow",
+    };
+
+    /// <summary>1 to 32 of a-z, 0-9, <c>-</c> (no Regex in the exe for this).</summary>
+    public static bool ValidId(string? id) =>
+        id is { Length: > 0 and <= 32 } && id.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
 }

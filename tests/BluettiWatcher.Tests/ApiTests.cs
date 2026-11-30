@@ -527,6 +527,32 @@ public sealed class ApiTests : IDisposable
     }
 
     [Fact]
+    public void RequestLimitFor_TheScan_OutlastsItsAnswerBound_OtherRoutesKeep10s()
+    {
+        Assert.True(MiniHttpServer.RequestLimitFor("/api/setup/scan") > BluettiWatcher.Io.Ble.StationScan.AnswerWithin);
+        Assert.Equal(MiniHttpServer.RequestLimit, MiniHttpServer.RequestLimitFor("/api/now"));
+        Assert.Equal(MiniHttpServer.RequestLimit, MiniHttpServer.RequestLimitFor("/api/setup/station"));
+    }
+
+    [Fact]
+    public async Task A_request_lives_as_long_as_its_routes_limit()
+    {
+        // The same slow handler: answered on the route with the long limit, dropped on the route with the short one.
+        int port = FreePort();
+        using var server = new MiniHttpServer(IPAddress.Loopback, port,
+            async (_, ct) => { await Task.Delay(TimeSpan.FromMilliseconds(600), ct); return HttpResponse.Text(200, "ok"); }, _ => { },
+            requestLimit: path => path == "/slow" ? TimeSpan.FromSeconds(10) : TimeSpan.FromMilliseconds(150));
+        server.Start();
+        using var cts = new CancellationTokenSource();
+        var run = server.RunAsync(cts.Token);
+        string slow = Get(port, "/slow"), other = Get(port, "/other");
+        await cts.CancelAsync();
+        await run;
+        Assert.StartsWith("HTTP/1.1 200", slow, StringComparison.Ordinal);
+        Assert.Equal("", other);
+    }
+
+    [Fact]
     public async Task An_idle_socket_is_closed_after_the_header_timeout()
     {
         int port = FreePort();

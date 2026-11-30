@@ -44,8 +44,7 @@ internal sealed class TrayController(ITrayView view, NotificationSettingsStore s
         lock (_gate)
         {
             var now = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var a in active)
-                if (now.Add(a.Code) && !_alarms.Contains(a.Code)) fresh.Add(a);
+            fresh.AddRange(active.Where(a => now.Add(a.Code) && !_alarms.Contains(a.Code)));
             _alarms = now;
         }
         foreach (var a in fresh) Notify(TrayNotices.FromAlarm(a));

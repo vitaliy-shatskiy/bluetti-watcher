@@ -1,0 +1,109 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace BluettiWatcher.Tests;
+
+/// <summary>
+/// The schedule card's banner, run in Jint over the page's own renderDtek: the station's reading wins over the plan (power
+/// back early, an outage the schedule does not have), else the planned outage or the time until the next one.
+/// </summary>
+public sealed class PageDtekBannerTests
+{
+    /// <summary>27.11.2026 12:00 Kyiv (10:00 UTC): inside the planned window 10:00-14:00, the next one 18:00-20:00.</summary>
+    internal const string Fixture = """
+        const NOW = Date.UTC(2026, 10, 27, 10, 0);
+        const iv = (d, a, b, q) => ({ start: `2026-11-${d}T${a}:00+02:00`, end: `2026-11-${d}T${b}:00+02:00`, queues: [q || 'GPV1.1'] });
+        const W = () => ({ state: 'ok', queue: 'GPV1.1', queues: ['GPV1.1'], queueSource: 'config', queueOrigin: 'manual', queueContradictions: 0, queueSet: [],
+          source: 'dataset', update: '27.11.2026 09:00', collectedAt: '2026-11-27T09:30:00+02:00', datasetState: 'ok', siteState: 'off',
+          today: '27.11.2026', tomorrow: '28.11.2026', nextStart: '2026-11-27T10:00:00+02:00', nextEnd: '2026-11-27T14:00:00+02:00', nextQueue: 'GPV1.1', nextQueues: ['GPV1.1'],
+          return: '2026-11-27T14:00:00+02:00', batteryLasts: 'yes', overdue: false, planChanges: 0, lateBackMin: null, lateCuts: 0, notes: [], note: '',
+          windows: [{ queue: 'GPV1.1', today: '10:00-14:00, 18:00-20:00', tomorrow: '', intervals: [iv(27, '10:00', '14:00'), iv(27, '18:00', '20:00')] }] });
+        """;
+
+    private static string Line(string page, string pattern)
+    {
+        var m = Regex.Match(page, pattern, RegexOptions.Multiline);
+        Assert.True(m.Success, $"{pattern} is not where the test reads it");
+        return m.Value;
+    }
+
+    /// <summary>
+    /// Runs the page's renderDtek (with dtf, kyivZone, kyivOffsetDiffers, factMinutes, pad and qd) in Kyiv time at the fixture's
+    /// NOW, after the fixture; `paint(w, mainsOn)` renders and returns the painted elements by id.
+    /// </summary>
+    internal static JsonElement RunDtek(string test)
+    {
+        string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
+        string code = string.Join("\n", Line(page, @"^const pad = .*;$"), Line(page, @"^const qd = .*;$"),
+            PageI18nTests.FunctionText(page, "dtf"), PageI18nTests.FunctionText(page, "kyivZone"), PageI18nTests.FunctionText(page, "kyivOffsetDiffers"),
+            PageI18nTests.FunctionText(page, "factMinutes"), PageI18nTests.FunctionText(page, "renderDtek"));
+        string script = Fixture + "\n" + $$"""
+            const src = {{JsonSerializer.Serialize(code)}};
+            const RealDate = Date;
+            class FakeDate extends RealDate { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } }
+            let els = {};
+            const $ = (id) => els[id] || (els[id] = { id, hidden: false, innerHTML: '', textContent: '', className: '', disabled: false, lastChild: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } });
+            const t = (k, p) => (p ? k + JSON.stringify(p) : k);
+            const val = (c) => String(c ?? ''), notesText = () => '', has = () => false;
+            const render = new Function('Date', '$', 't', 'val', 'notesText', 'has', 'var dtekDay = "today"; function show() {}\n' + src + '\nreturn renderDtek;')(FakeDate, $, t, val, notesText, has);
+            const paint = (w, mainsOn) => { els = {}; render(w, { hibernateAt: 10 }, mainsOn, null); const out = {}; for (const k of Object.keys(els)) out[k] = { html: els[k].innerHTML, text: els[k].textContent, hidden: els[k].hidden }; return out; };
+            """ + "\n" + test;
+        return JsonElement.Parse(PageI18nTests.RunScript(script, "Europe/Kyiv"));
+    }
+
+    [Fact]
+    public void RenderDtek_MainsUnknownOutsideWindow_ShowsTheLastsChipOrTheLineNeverNeither()
+    {
+        var r = RunDtek("""
+            const w = (mains) => { const o = paint(Object.assign(W(), { nextStart: '2026-11-27T18:00:00+02:00', nextEnd: '2026-11-27T20:00:00+02:00', return: '2026-11-27T15:30:00+02:00', batteryLasts: 'yes', socAtReturn: 17 }), mains); return o.dtekPill.html + o.dtekBody.html; };
+            console.log(JSON.stringify({ unknown: w(null), on: w(true), off: w(false) }));
+            """);
+        foreach (string k in new[] { "unknown", "on", "off" })
+        {
+            string html = r.GetProperty(k).GetString()!;
+            Assert.True(html.Contains("lastsYes", StringComparison.Ordinal) ^ html.Contains("class=\"dfc", StringComparison.Ordinal), k + ": " + html);
+        }
+    }
+
+    [Fact]
+    public void Dictionaries_EverySourceCode_HasAValueWordInBothLanguages()
+    {
+        var (en, uk) = PageI18nTests.Dictionaries(PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal));
+        foreach (string k in new[] { "v_dataset", "v_endpoint", "v_site" }) Assert.True(en.Contains(k) && uk.Contains(k), k);
+    }
+
+    [Fact]
+    public void Banner_follows_the_station_reading_over_the_plan_and_keeps_the_lasts_chip()
+    {
+        var r = RunDtek("""
+            const later = () => Object.assign(W(), { nextStart: '2026-11-27T18:00:00+02:00', nextEnd: '2026-11-27T20:00:00+02:00', return: null, batteryLasts: null });
+            console.log(JSON.stringify({
+              backEarly: paint(W(), true).dtekPill.html,
+              unplanned: paint(Object.assign(later(), { return: '2026-11-27T15:00:00+02:00', batteryLasts: 'no' }), false).dtekPill.html,
+              plannedOff: paint(W(), false).dtekPill.html,
+              plannedUnknown: paint(W(), null).dtekPill.html,
+              onUntil: paint(later(), true).dtekPill.html }));
+            """);
+        string backEarly = r.GetProperty("backEarly").GetString()!, unplanned = r.GetProperty("unplanned").GetString()!;
+        string onUntil = r.GetProperty("onUntil").GetString()!;
+        // mains on during a planned window: power is back early, until when the plan said; no lasts chip
+        Assert.Contains("class=\"dban ok\"", backEarly, StringComparison.Ordinal);
+        Assert.Contains("dtekBackEarly", backEarly, StringComparison.Ordinal);
+        Assert.Contains("dtekPlannedUntil{\"at\":\"14:00\"}", backEarly, StringComparison.Ordinal);
+        Assert.DoesNotContain("lastsYes", backEarly, StringComparison.Ordinal);
+        // mains off outside every window: an outage the schedule does not have, with the lasts chip
+        Assert.Contains("class=\"dban off\"", unplanned, StringComparison.Ordinal);
+        Assert.Contains("dtekUnplanned", unplanned, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"chip bad\"><i></i><span>lastsNo</span></span>", unplanned, StringComparison.Ordinal);
+        // the planned window: from-to and the chip, whether mains reads off or is unknown
+        foreach (string off in new[] { r.GetProperty("plannedOff").GetString()!, r.GetProperty("plannedUnknown").GetString()! })
+        {
+            Assert.Contains("dtekBannerOff", off, StringComparison.Ordinal);
+            Assert.Contains("dtekFromTo{\"a\":\"10:00\",\"b\":\"14:00\"}", off, StringComparison.Ordinal);
+            Assert.Contains("<span class=\"chip ok\"><i></i><span>lastsYes</span></span>", off, StringComparison.Ordinal);
+        }
+        // power on before the next window
+        Assert.Contains("dtekOnUntil{\"at\":\"18:00\"}", onUntil, StringComparison.Ordinal);
+        Assert.Contains("dtekCutUntil{\"b\":\"20:00\"}", onUntil, StringComparison.Ordinal);
+    }
+}

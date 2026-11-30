@@ -68,19 +68,26 @@ internal sealed partial class WindowsBrokerInbox(BrokerPaths paths, TimeProvider
             using var stream = new FileStream(handle, FileAccess.Read, 1, false);
             var security = stream.GetAccessControl();
             string owner = security.GetOwner(typeof(SecurityIdentifier))?.Value ?? "";
-            var writers = new List<string>();
-            foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-            {
-                if (rule.AccessControlType != AccessControlType.Allow || rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
-                string sid = rule.IdentityReference.Value;
-                if (((int)rule.FileSystemRights & WriteRights) != 0 && !BrokerCore.AdminSids.Contains(sid) && !writers.Contains(sid)) writers.Add(sid);
-            }
+            var writers = OtherWriters(security);
             if (info.SizeHigh != 0 || info.SizeLow > BrokerRequest.MaxBytes * 4) return new SecuredFile("", owner, false, writers);
             var buffer = new byte[info.SizeLow];
             stream.ReadExactly(buffer);
             return new SecuredFile(System.Text.Encoding.UTF8.GetString(buffer), owner, plain, writers);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { _ = e; return null; }
+    }
+
+    /// <summary>The accounts other than the administrators that the file's own allow rules let write it.</summary>
+    private static List<string> OtherWriters(FileSecurity security)
+    {
+        var writers = new List<string>();
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow || rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
+            string sid = rule.IdentityReference.Value;
+            if (((int)rule.FileSystemRights & WriteRights) != 0 && !BrokerCore.AdminSids.Contains(sid) && !writers.Contains(sid)) writers.Add(sid);
+        }
+        return writers;
     }
 
     [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
