@@ -174,7 +174,8 @@ counted.
 
 `BluettiWatcher.exe --cloud-login` and the page's sign-in (`POST /api/cloud/sign-in`) run BLUETTI's OAuth
 authorization-code flow with a one-shot catcher on `127.0.0.1` (an OS-assigned port), accepting only the `state` it
-issued, for 5 minutes. A second press while one waits gets the same address. The token is written under the cloud
+issued, for 5 minutes. The catcher stops once the browser has its answer (at most 2 s later). A second press while one
+waits gets the same address. The token is written under the cloud
 reader's lock, so a read in flight cannot write an older pair over it. Sign-out stops a waiting sign-in and deletes the
 file. No answer or log line carries a token.
 
@@ -356,6 +357,8 @@ alerts below.
 - The outage schedule's banner checks the plan against the last reading (at most 10 minutes old): back before the
   planned end = green, an unplanned outage = amber. Past hours show what happened, hatched over the plan. The battery
   chart draws `planned` (section 11, rule 12) as striped bands.
+- On mains the page says "charging" only while the input is more than 10 W above the load; else the battery is full or
+  held and the input passes through ("Grid on", "on mains").
 - English and Ukrainian (the browser's language, `uk*` = Ukrainian; the header switch is remembered). Prose comes with
   a stable code the page translates by (`{code, text, args}`); an unknown code is named as one the page
   does not know; the English text is behind a copy icon, never on the page. A refused write likewise: the 400 text only

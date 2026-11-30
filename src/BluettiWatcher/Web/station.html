@@ -1661,8 +1661,8 @@ function keyCursor(svg, label, n, W, H, point) {
 }
 // A history row as the charts use it: time in ms, charge in %, load and input in W (averaged rows carry fractions).
 const toRow = (r) => ({ t: Date.parse(r.at), soc: Math.round(r.soc), load: Math.round((r.outAc || 0) + (r.outDc || 0)), inp: Math.round((r.inAc || 0) + (r.inDc || 0)), mains: !!r.mains, volt: r.volt, hz: r.hz });
-// On mains the battery takes power only while the input differs from the load: a full or held battery passes the input through (within 10 W of noise).
-const charges = (r) => r.mains && r.inp > 0 && Math.abs(r.inp - r.load) > 10;
+// On mains the battery takes power only while the input is above the load: a full or held battery passes the input through (within 10 W of noise).
+const charges = (r) => r.mains && r.inp - r.load > 10;
 // 7 and 30 days: the service's averaged history, read when the range is picked and again once it is 5 minutes old; null until it arrives.
 const LONG_STEP = { 168: 300, 720: 900 }, longCache = {};
 function longRows(hours) {

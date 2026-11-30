@@ -86,7 +86,7 @@ internal sealed class CloudLogin(StationConfig config, HttpMessageHandler handle
         finally
         {
             // the answer to the browser is sent before the catcher goes
-            await server.DrainAsync(DrainLimit);
+            if (!await server.DrainAsync(DrainLimit)) print("the answer to the browser was not sent in time");
             await stop.CancelAsync();
             await serving;
         }
