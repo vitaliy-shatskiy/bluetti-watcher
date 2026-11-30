@@ -39,16 +39,10 @@ pwsh -NoProfile -File install.ps1 -Apply
 > An independent project, not affiliated with or endorsed by BLUETTI. Download it only from
 > [this repository's releases](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest).
 
-```mermaid
-flowchart LR
-  S["BLUETTI station"] -- "Bluetooth LE, read only" --> W["Bluetti Watcher"]
-  C["BLUETTI cloud (optional)"] -.-> W
-  K["Outage schedule (optional)"] -.-> W
-  W --> P["Power modes"]
-  W --> H["Hibernate before empty"]
-  W --> F["Flag file for other programs"]
-  W --> D["Dashboard, tray, notifications"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/how-en-dark.svg">
+  <img alt="Bluetooth and the BLUETTI cloud, one switch each, and an optional outage schedule go into Bluetti Watcher; it runs power modes, hibernation, a flag file, the dashboard and the tray" src="docs/media/how-en-light.svg" width="100%">
+</picture>
 
 ## What you get
 
