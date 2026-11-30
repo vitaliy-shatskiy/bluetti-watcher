@@ -39,16 +39,10 @@ pwsh -NoProfile -File install.ps1 -Apply
 > Незалежний проєкт, не пов'язаний з BLUETTI і не схвалений нею. Завантажуйте його лише з
 > [релізів цього репозиторію](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest).
 
-```mermaid
-flowchart LR
-  S["Станція BLUETTI"] -- "Bluetooth LE, лише читання" --> W["Bluetti Watcher"]
-  C["Хмара BLUETTI (необов'язково)"] -.-> W
-  K["Графік відключень (необов'язково)"] -.-> W
-  W --> P["Режими живлення"]
-  W --> H["Глибокий сон до розряду"]
-  W --> F["Файл-прапорець для інших програм"]
-  W --> D["Панель, трей, сповіщення"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/how-uk-dark.svg">
+  <img alt="Bluetooth і хмара BLUETTI, окремий перемикач для кожного, та необов'язковий графік відключень ідуть у Bluetti Watcher; він керує режимами живлення, глибоким сном, файлом-прапорцем, панеллю і треєм" src="docs/media/how-uk-light.svg" width="100%">
+</picture>
 
 ## Що ви отримуєте
 

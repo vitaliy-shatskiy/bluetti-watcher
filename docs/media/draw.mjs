@@ -1,7 +1,7 @@
 // Draws the README's SVGs in a light and a dark variant: node docs/media/draw.mjs
 // Palette = the dashboard's own (src/BluettiWatcher/Web/station.html :root). No dependencies.
-// The images carry no words to translate (the product name, numbers and icons only), so README.md and
-// README.uk.md show the same files. Sizes: viewBox 960 wide, shown at about 880 px, every text 14 px or more.
+// Hero and flow carry no words to translate, so README.md and README.uk.md show the same files; how has words and is
+// drawn once per language. Sizes: viewBox 960 wide, shown at about 880 px, every text 14 px or more.
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -115,8 +115,60 @@ ${marks}
 `;
 }
 
+// How it works: what it reads (one switch per source), the program, what it does (README, under the demo).
+const HOW = {
+  en: {
+    label: 'Bluetooth and the BLUETTI cloud, one switch each, and an optional outage schedule go into Bluetti Watcher; it runs the power modes, hibernation, a flag file and a dashboard',
+    sources: 'Reading sources, read only', ble: ['Bluetooth', 'the station directly'], cloud: ['BLUETTI cloud', 'with your account'],
+    schedule: ['Outage schedule', 'optional'], pc: 'on your Windows PC', none: 'station optional',
+    out: [['Power modes', 'eco in a cut, then undone'], ['Hibernation', 'before the battery is empty'], ['Flag file', 'for other programs'], ['Dashboard and tray', 'Windows notifications']],
+  },
+  uk: {
+    label: 'Bluetooth і хмара BLUETTI, окремий перемикач для кожного, та необов’язковий графік відключень ідуть у Bluetti Watcher; він керує режимами живлення, глибоким сном, файлом-прапорцем і панеллю',
+    sources: 'Джерела, лише читання', ble: ['Bluetooth', 'станція напряму'], cloud: ['Хмара BLUETTI', 'через ваш акаунт'],
+    schedule: ['Графік відключень', 'необов’язково'], pc: 'на ПК з Windows', none: 'працює і без станції',
+    out: [['Режими живлення', 'економія, потім усе назад'], ['Глибокий сон', 'до розряду батареї'], ['Файл-прапорець', 'для інших програм'], ['Панель і трей', 'сповіщення Windows']],
+  },
+};
+
+function how(c, w) {
+  const W = 960, H = 372;
+  const text = (x, y, s, size, col, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family='${SANS}' font-size="${size}" font-weight="${weight}" fill="${col}">${s}</text>`;
+  const pair = (x, y, [title, sub]) => text(x, y - 4, title, 18, c.text, 700) + text(x, y + 18, sub, 15, c.dim);
+  const stroke = (d, col) => `<path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const card = (x, y, cw, h, extra = '') => `<rect x="${x}" y="${y}" width="${cw}" height="${h}" rx="14" fill="${c.card}" stroke="${c.line}" stroke-width="1.5"${extra}/>`;
+  const badge = (x, y, icon) => `<circle cx="${x}" cy="${y}" r="20" fill="${c.raised}"/>${icon(x, y)}`;
+  const toggle = (x, y) => `<rect x="${x}" y="${y - 11}" width="40" height="22" rx="11" fill="${c.ok}"/><circle cx="${x + 29}" cy="${y}" r="8" fill="${c.card}"/>`;
+  const bluetooth = (x, y) => stroke(`M${x - 6} ${y - 6} l12 12 l-6 6 v-24 l6 6 l-12 12`, c.accent);
+  const cloud = (x, y) => stroke(`M${x - 7} ${y + 7} a5 5 0 0 1 0 -10 a7 7 0 0 1 13 -1 a5.5 5.5 0 0 1 1 11 Z`, c.accent);
+  const clock = (x, y) => `<circle cx="${x}" cy="${y}" r="10" fill="none" stroke="${c.warn}" stroke-width="2"/>` + stroke(`M${x} ${y - 5} V${y} L${x + 4} ${y + 3}`, c.warn);
+  const file = (x, y) => stroke(`M${x - 7} ${y - 10} h9 l5 5 v15 h-14 Z M${x + 2} ${y - 10} v5 h5`, c.accent);
+  const screen = (x, y) => stroke(`M${x - 11} ${y - 9} h22 v14 h-22 Z M${x - 5} ${y + 9} h10`, c.accent);
+  const icons = [(x, y) => leaf(x, y, c.ok), (x, y) => moon(x, y, c.bad), file, screen];
+  const tip = (x, y) => stroke(`M${x - 9} ${y - 5} L${x - 3} ${y} L${x - 9} ${y + 5}`, c.dim);
+  const rows = [[w.ble, bluetooth, 112], [w.cloud, cloud, 192]].map(([p, icon, y]) => badge(72, y, icon) + pair(106, y, p) + toggle(272, y)).join('');
+  const out = w.out.map((o, i) => {
+    const y = 32 + i * 81, m = y + 32.5;
+    return card(632, y, 296, 65) + badge(668, m, icons[i]) + pair(702, m, o) + tip(632, m);
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${w.label}">
+<rect width="${W}" height="${H}" rx="20" fill="${c.bg}"/>
+${card(32, 32, 300, 208)}${text(52, 66, w.sources, 15, c.dim, 600)}${rows}<path d="M52 152 H312" stroke="${c.line}"/>
+${card(32, 264, 300, 76, ' stroke-dasharray="5 5"')}${badge(72, 302, clock)}${pair(106, 302, w.schedule)}
+${stroke('M332 136 H388', c.dim)}${tip(392, 136)}
+${stroke('M332 302 H352 Q362 302 362 292 V246 Q362 236 372 236 H388', c.dim)}${tip(392, 236)}
+${stroke('M568 186 H598 M628 64.5 H608 Q598 64.5 598 74.5 V297.5 Q598 307.5 608 307.5 H628 M598 145.5 H628 M598 226.5 H628', c.dim)}
+<rect x="392" y="96" width="176" height="180" rx="16" fill="${c.card}" stroke="${c.accent}" stroke-width="2"/>
+<g transform="translate(480 138) scale(1.9) translate(-480 -138)">${bolt(480, 138, c.warn)}</g>
+${text(480, 196, 'Bluetti Watcher', 19, c.text, 700, 'middle')}${text(480, 222, w.pc, 14, c.dim, 400, 'middle')}${text(480, 246, w.none, 14, c.dim, 400, 'middle')}
+${out}
+</svg>
+`;
+}
+
 for (const [theme, c] of Object.entries(THEMES)) {
   writeFileSync(join(OUT, `hero-${theme}.svg`), hero(c));
   writeFileSync(join(OUT, `flow-${theme}.svg`), flow(c));
+  for (const [lang, w] of Object.entries(HOW)) writeFileSync(join(OUT, `how-${lang}-${theme}.svg`), how(c, w));
 }
-console.log('draw.mjs: wrote hero-{light,dark}.svg, flow-{light,dark}.svg');
+console.log('draw.mjs: wrote hero-{light,dark}.svg, flow-{light,dark}.svg, how-{en,uk}-{light,dark}.svg');

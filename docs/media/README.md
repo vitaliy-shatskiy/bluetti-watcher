@@ -1,9 +1,8 @@
 # README media
 
 Every image the READMEs show is made by a script here, on invented demo data, in the dashboard's palette
-(`src/BluettiWatcher/Web/station.html`). The SVGs carry no words, so `README.md` and `README.uk.md` share them; the
-explainer has words and is rendered once per language. The "How it works" diagram is a Mermaid block in the README.
-Redraw an asset only when what it shows changed.
+(`src/BluettiWatcher/Web/station.html`). The hero and flow SVGs carry no words, so `README.md` and `README.uk.md` share
+them; the how SVGs and the explainer have words and are made once per language. Redraw an asset only when what it shows changed.
 
 ## Regenerate
 
@@ -12,7 +11,7 @@ installed Google Chrome; the video scripts need `ffmpeg` on PATH. Every script w
 
 | Asset | Shows | Command |
 |---|---|---|
-| `hero-light.svg`, `hero-dark.svg`, `flow-light.svg`, `flow-dark.svg` | Animated hero; battery through one cut at the default thresholds | `node draw.mjs` (or `npm run draw`; no packages) |
+| `hero-light.svg`, `hero-dark.svg`, `flow-light.svg`, `flow-dark.svg`, `how-{en,uk}-{light,dark}.svg` | Animated hero; battery through one cut at the default thresholds; sources, program and what it does, per README language | `node draw.mjs` (or `npm run draw`; no packages) |
 | `demo.webp`, `demo.mp4` | The real dashboard through a simulated cut | `node record-demo.mjs` (or `npm run demo`) |
 | `screen-uk.png`, `screen-mobile.png`, `setup.png`, `setup-uk.png` | The real dashboard, framed: Ukrainian desktop, English phone; the first-run setup card with one found station, per README language | `node capture-screens.mjs` |
 | `../social-preview.png` | The link card of the repository, uploaded by hand in its Settings | `node social.mjs` |
