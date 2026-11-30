@@ -70,13 +70,15 @@ internal static class TrayIconRenderer
         int y0 = 1 + Math.Max(0, (areaH - 5 * scale) / 2);
         uint ink = key.Stale ? StaleDigit : Digit;
         for (int i = 0; i < text.Length; i++)
-        {
-            byte[] glyph = Glyphs[text[i] == '?' ? 10 : text[i] - '0'];
-            for (int row = 0; row < 5; row++)
-                for (int col = 0; col < 3; col++)
-                    if ((glyph[row] >> (2 - col) & 1) == 1) Fill(px, size, x0 + (i * 4 + col) * scale, y0 + row * scale, scale, scale, ink);
-        }
+            DrawGlyph(px, size, Glyphs[text[i] == '?' ? 10 : text[i] - '0'], x0 + i * 4 * scale, y0, scale, ink);
         return px;
+    }
+
+    private static void DrawGlyph(uint[] px, int size, byte[] glyph, int left, int top, int scale, uint ink)
+    {
+        for (int row = 0; row < 5; row++)
+            for (int col = 0; col < 3; col++)
+                if ((glyph[row] >> (2 - col) & 1) == 1) Fill(px, size, left + col * scale, top + row * scale, scale, scale, ink);
     }
 
     private static void Fill(uint[] px, int size, int x, int y, int w, int h, uint color)

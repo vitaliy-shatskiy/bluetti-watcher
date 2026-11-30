@@ -26,6 +26,8 @@ internal sealed class CommandPairModule : IActionModule, IRecallsWrites
     public const int MaxTimeoutSec = 600;
     private const string Prefix = "command/";
     private const string Suffix = "/entered";
+    private const string EnterField = "enter";
+    private const string LeaveField = "leave";
 
     private readonly FrozenDictionary<string, CommandSpec> _commands;
     private readonly IProcessRunner _runner;
@@ -59,7 +61,7 @@ internal sealed class CommandPairModule : IActionModule, IRecallsWrites
 
     public Task<ModuleAvailability> AvailableAsync(CancellationToken ct) => Task.FromResult(_commands.Count > 0
         ? ModuleAvailability.Yes
-        : ModuleAvailability.No("no commands are defined in config.json (modes.commands)"));
+        : ModuleAvailability.No("no commands are defined in config.json (modes.commands)", PageCodes.ModeNoCommands));
 
     public Task<IReadOnlyDictionary<string, IReadOnlyList<DiscoveredItem>>> DiscoverAsync(CancellationToken ct)
     {
@@ -73,7 +75,7 @@ internal sealed class CommandPairModule : IActionModule, IRecallsWrites
     {
         var problems = new List<string>();
         JsonFields.CheckNames([JsonFields.Str(settings["name"])], "command pair", problems);
-        foreach (string side in (string[])["enter", "leave"])
+        foreach (string side in (string[])[EnterField, LeaveField])
         {
             if (JsonFields.Str(settings[side]) is not { } command) problems.Add($"{side} must be the name of a configured command (empty = none)");
             else if (command.Length > 0 && !_commands.ContainsKey(command)) problems.Add($"{side} '{command}' is not a configured command (config.json modes.commands)");
@@ -87,8 +89,8 @@ internal sealed class CommandPairModule : IActionModule, IRecallsWrites
         var target = new JsonObject
         {
             ["entered"] = true,
-            ["enter"] = JsonFields.Str(settings["enter"]) ?? "",
-            ["leave"] = JsonFields.Str(settings["leave"]) ?? "",
+            [EnterField] = JsonFields.Str(settings[EnterField]) ?? "",
+            [LeaveField] = JsonFields.Str(settings[LeaveField]) ?? "",
         };
         return [new ResourceIntent(Prefix + name + Suffix, target)];
     }
@@ -112,7 +114,7 @@ internal sealed class CommandPairModule : IActionModule, IRecallsWrites
         if (want)
         {
             if (intent.Target is not JsonObject enter) return ApplyResult.Failed($"command pair '{name}': entering needs the pair's command names");
-            string? error = await RunAsync(name, "enter", enter["enter"], ct);
+            string? error = await RunAsync(name, EnterField, enter[EnterField], ct);
             if (error is not null) return ApplyResult.Failed(error);
             lock (_lock) _entered[intent.Key] = (JsonObject)enter.DeepClone();
             return ApplyResult.Written(JsonValue.Create(true));
@@ -120,7 +122,7 @@ internal sealed class CommandPairModule : IActionModule, IRecallsWrites
 
         // Leaving: the names given with the target win, else the ones kept when the pair was entered.
         var source = intent.Target as JsonObject ?? pair!; // pair is non-null here: (pair is not null) != want, want is false
-        string? leaveError = await RunAsync(name, "leave", source["leave"], ct);
+        string? leaveError = await RunAsync(name, LeaveField, source[LeaveField], ct);
         if (leaveError is not null) return ApplyResult.Failed(leaveError);
         lock (_lock) _entered.Remove(intent.Key);
         return ApplyResult.Written(JsonValue.Create(false));

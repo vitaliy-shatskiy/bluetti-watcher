@@ -1,102 +1,6 @@
-using System.Globalization;
 using BluettiWatcher.Storage;
 
 namespace BluettiWatcher.Runtime;
-
-/// <summary>A run of readings off mains with a SOC: indexes into the rows, both ends included.</summary>
-internal readonly record struct Cut(int Start, int End);
-
-/// <summary>A clean discharge between two SOC steps: the points dropped, the hours between the steps, the Wh the load drew.</summary>
-internal readonly record struct Stretch(double Drop, double Hours, double OutWh);
-
-/// <summary>
-/// The station's loss model in SOC points: drain(P) = <see cref="Idle"/> + <see cref="PerWh"/> x P points an hour, P the
-/// output in W. In watts: battery power = P0 + (1 + k) x P, P0 = Idle x capacity / 100, 1 + k = PerWh x capacity / 100.
-/// Capacity and k are not told apart by SOC drops (only their ratio is), so the model keeps the ratio and reads P0 and k
-/// at the configured capacity. <see cref="CleanHours"/>: the clean discharge it was fitted on, 0 = the prior alone.
-/// </summary>
-internal readonly record struct LossFit(double Idle, double PerWh, double CleanHours)
-{
-    /// <summary>SOC points an hour at <paramref name="load"/> W.</summary>
-    public double Drain(double load) => Idle + PerWh * Math.Max(0, load);
-
-    /// <summary>P0, the idle draw in W at the configured capacity.</summary>
-    public double IdleW(StationConfig c) => Idle * c.CapacityWh / 100;
-
-    /// <summary>k, the proportional loss at the configured capacity.</summary>
-    public double K(StationConfig c) => PerWh * c.CapacityWh / 100 - 1;
-}
-
-/// <summary>
-/// What eco mode does to the load, learned from the cuts that saw it come on: <see cref="Ratio"/> = the load after eco
-/// over the load before it (shrunk toward 1), <see cref="Share"/> = the share of cuts that got eco (shrunk toward 0),
-/// <see cref="DelaySec"/> = the median time from a cut's first reading to eco on, <see cref="MaxDelaySec"/> = the latest
-/// seen (eco not on by then is not coming). <see cref="None"/>, no eco history, changes nothing.
-/// </summary>
-internal readonly record struct EcoProfile(double Ratio, double Share, long DelaySec, long MaxDelaySec)
-{
-    public static readonly EcoProfile None = new(1, 0, 0, 0);
-
-    /// <summary>The ratio's bounds as eco's: a mode that more than doubles the load, or cuts it by over 90 %, is not eco.</summary>
-    public const double MinRatio = 0.1, MaxRatio = 2;
-
-    /// <summary>The expected load factor once eco is due: the ratio, weighed by the chance that eco comes.</summary>
-    public double Factor => 1 + Share * (Ratio - 1);
-
-    /// <summary>
-    /// Within the bounds <see cref="DischargeModel.Learn"/> can produce: a ratio within <see cref="MinRatio"/>-<see cref="MaxRatio"/>,
-    /// a share from 0 to under 1 (the prior's cuts keep it under), delays in order. The factor then stays above 0.
-    /// </summary>
-    public bool Sound => double.IsFinite(Ratio) && Ratio >= MinRatio && Ratio <= MaxRatio && double.IsFinite(Share) && Share >= 0 && Share < 1
-        && DelaySec >= 0 && MaxDelaySec >= DelaySec;
-}
-
-/// <summary>Where a forecast stands in its cut: the time of the cut's first reading, and whether eco has come on in it.</summary>
-internal readonly record struct CutState(long StartAt, bool EcoSeen);
-
-/// <summary>
-/// The battery model as fitted from the station's history: the loss model, the eco profile, and the P10-P90 of the
-/// drain error (SOC points an hour, real minus forecast) over held-out cuts at the longest horizon with enough of them;
-/// null bounds = too few. Kept in the meta table as "idle;perWh;cleanHours;errLo;errHi;fittedAt", then with an eco
-/// profile ";ratio;share;delaySec;maxDelaySec" (invariant culture, empty = none).
-/// </summary>
-internal sealed record FittedRuntime(LossFit Fit, double? ErrLo, double? ErrHi, long FittedAt, EcoProfile? Eco = null)
-{
-    public string Format()
-    {
-        static string N(double? v) => v is { } x ? x.ToString("R", CultureInfo.InvariantCulture) : "";
-        string s = string.Join(';', N(Fit.Idle), N(Fit.PerWh), N(Fit.CleanHours), N(ErrLo), N(ErrHi), FittedAt.ToString(CultureInfo.InvariantCulture));
-        return Eco is { } e
-            ? string.Join(';', s, N(e.Ratio), N(e.Share), e.DelaySec.ToString(CultureInfo.InvariantCulture), e.MaxDelaySec.ToString(CultureInfo.InvariantCulture))
-            : s;
-    }
-
-    /// <summary>
-    /// A stored model, or null when it is missing, damaged (no fit time included), or outside the physical bounds for this
-    /// config. The first six fields are the model; anything after them that is not a sound eco profile of four fields is
-    /// dropped alone and the model stands without it.
-    /// </summary>
-    public static FittedRuntime? Parse(string? raw, StationConfig c)
-    {
-        var p = (raw ?? "").Split(';');
-        if (p.Length < 6) return null;
-        static double? D(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : null;
-        if (D(p[0]) is not { } idle || D(p[1]) is not { } perWh || D(p[2]) is not { } hours
-            || !long.TryParse(p[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out long at) || at <= 0) return null;
-        var fit = new LossFit(idle, perWh, hours);
-        double? lo = D(p[3]), hi = D(p[4]);
-        if (lo is null != hi is null || lo > hi) (lo, hi) = (null, null);
-        EcoProfile? eco = null;
-        if (p.Length == 10 && D(p[6]) is { } ratio && D(p[7]) is { } share
-            && long.TryParse(p[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out long delay)
-            && long.TryParse(p[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out long maxDelay)
-            && new EcoProfile(ratio, share, delay, maxDelay) is { Sound: true } e) eco = e;
-        return DischargeModel.Physical(fit, c) && hours >= 0 ? new(fit, lo, hi, at, eco) : null;
-    }
-}
-
-/// <summary>A forecast error: predicted minus real SOC <see cref="Horizon"/> minutes ahead, made <see cref="Early"/> = in a cut's first 30 minutes.</summary>
-internal readonly record struct Residual(int CutIndex, int Horizon, bool Early, double Error);
 
 /// <summary>
 /// Battery-time pieces fitted from the station's own history (design.md §7 Battery time): the cuts, the clean discharge
@@ -145,9 +49,7 @@ internal static class DischargeModel
             var r = rows[i];
             if (r.Mains >= 0.5)
             {
-                if (start < 0) continue;
-                if (mainsFrom < 0) mainsFrom = r.At;
-                if (r.At - mainsFrom >= c.MainsBackSec)
+                if (start >= 0 && MainsEndsCut(r, ref mainsFrom, c))
                 {
                     cuts.Add(new(start, last));
                     start = -1;
@@ -156,21 +58,30 @@ internal static class DischargeModel
             }
             if (!Off(r)) continue;
             mainsFrom = -1;
-            if (start >= 0)
+            if (start >= 0 && SplitsCut(rows[last], r, c))
             {
-                var p = rows[last];
-                long gap = r.At - p.At;
-                if (gap <= 0 || gap > SplitGapSec || (gap > c.MaxGapSec && r.Soc > p.Soc))
-                {
-                    cuts.Add(new(start, last));
-                    start = -1;
-                }
+                cuts.Add(new(start, last));
+                start = -1;
             }
             if (start < 0) start = i;
             last = i;
         }
         if (start >= 0) cuts.Add(new(start, last));
         return cuts;
+    }
+
+    /// <summary>A reading on mains inside a cut: the mains run starts at its first reading and ends the cut once it spans <c>mainsBackSec</c>.</summary>
+    private static bool MainsEndsCut(HistoryRow r, ref long mainsFrom, StationConfig c)
+    {
+        if (mainsFrom < 0) mainsFrom = r.At;
+        return r.At - mainsFrom >= c.MainsBackSec;
+    }
+
+    /// <summary>The reading <paramref name="r"/> off mains after <paramref name="p"/> starts a new cut (see <see cref="Cuts"/>).</summary>
+    private static bool SplitsCut(HistoryRow p, HistoryRow r, StationConfig c)
+    {
+        long gap = r.At - p.At;
+        return gap <= 0 || gap > SplitGapSec || (gap > c.MaxGapSec && r.Soc > p.Soc);
     }
 
     /// <summary>
@@ -191,7 +102,7 @@ internal static class DischargeModel
             if (!Off(p)) { from = -1; continue; }
             double step = p.Soc!.Value - r.Soc!.Value;
             long dt = r.At - p.At;
-            if (dt <= 0 || dt > c.MaxGapSec || r.InDc > 0 || p.InDc > 0 || step < 0 || step > c.SocJumpFloor)
+            if (BreaksStretch(p, r, step, dt, c))
             {
                 from = -1;
                 continue;
@@ -199,9 +110,9 @@ internal static class DischargeModel
             if (from >= 0) wh += Load(p) * dt / 3600.0;
             if (step <= 0) continue;
             if (from < 0) { from = i; wh = 0; continue; }
-            double drop = rows[from].Soc!.Value - r.Soc!.Value;
+            double drop = rows[from].Soc!.Value - r.Soc.Value;
             long span = r.At - rows[from].At;
-            if (drop >= c.RateMinDrop && span >= c.RateMinSpanMin * 60L)
+            if (ClosesStretch(drop, span, c))
             {
                 into.Add(new(drop, span / 3600.0, wh));
                 from = i;
@@ -209,6 +120,14 @@ internal static class DischargeModel
             }
         }
     }
+
+    /// <summary>A step that drops the stretch in progress: a gap, DC input, a SOC rise or a jump (see <see cref="Stretches"/>).</summary>
+    private static bool BreaksStretch(HistoryRow p, HistoryRow r, double step, long dt, StationConfig c) =>
+        dt <= 0 || dt > c.MaxGapSec || r.InDc > 0 || p.InDc > 0 || step < 0 || step > c.SocJumpFloor;
+
+    /// <summary>A stretch is closed at the first step that has dropped <c>RateMinDrop</c> points over <c>RateMinSpanMin</c> minutes.</summary>
+    private static bool ClosesStretch(double drop, long span, StationConfig c) =>
+        drop >= c.RateMinDrop && span >= c.RateMinSpanMin * 60L;
 
     /// <summary>The prior: no idle draw, the configured efficiency for every load.</summary>
     public static LossFit Prior(StationConfig c) =>
@@ -226,12 +145,11 @@ internal static class DischargeModel
     {
         var prior = Prior(c);
         double hours = 0, wh = 0;
-        foreach (var s in stretches)
-            if (s.Hours > 0 && double.IsFinite(s.Drop) && double.IsFinite(s.OutWh))
-            {
-                hours += s.Hours;
-                wh += s.OutWh;
-            }
+        foreach (var s in stretches.Where(Usable))
+        {
+            hours += s.Hours;
+            wh += s.OutWh;
+        }
         if (!(hours > 0) || !(wh > 0)) return prior;
         double mean = wh / hours;
         double shh = 0, she = 0, see = 0, shy = 0, sey = 0;
@@ -244,17 +162,26 @@ internal static class DischargeModel
             shy += pieces * h * y;
             sey += pieces * e * y;
         }
-        foreach (var s in stretches)
-            if (s.Hours > 0 && double.IsFinite(s.Drop) && double.IsFinite(s.OutWh))
-            {
-                Add(s.Hours, s.OutWh, s.Drop);
-                count++;
-            }
+        foreach (var s in stretches.Where(Usable))
+        {
+            Add(s.Hours, s.OutWh, s.Drop);
+            count++;
+        }
         if (priorHours > 0)
         {
             double h = hours / count;   // the mean clean stretch
             foreach (double f in (double[])[0.5, 1.5]) Add(h, f * mean * h, prior.Drain(f * mean) * h, priorHours / 2 / h);
         }
+        var (idle, perWh) = Solve(shh, she, see, shy, sey);
+        var fit = new LossFit(idle, perWh, hours);
+        return Physical(fit, c) ? fit : prior;
+    }
+
+    private static bool Usable(Stretch s) => s.Hours > 0 && double.IsFinite(s.Drop) && double.IsFinite(s.OutWh);
+
+    /// <summary>The least squares from the sums; Idle below 0 (or no solution) = Idle 0 and PerWh alone.</summary>
+    private static (double Idle, double PerWh) Solve(double shh, double she, double see, double shy, double sey)
+    {
         double det = shh * see - she * she;
         double idle, perWh;
         if (det > 1e-9 * shh * see)
@@ -264,8 +191,7 @@ internal static class DischargeModel
         }
         else (idle, perWh) = (-1, 0);
         if (!(idle >= 0)) (idle, perWh) = (0, see > 0 ? sey / see : double.NaN);
-        var fit = new LossFit(idle, perWh, hours);
-        return Physical(fit, c) ? fit : prior;
+        return (idle, perWh);
     }
 
     /// <summary>The physical bounds: no negative idle draw, 0 &lt;= k &lt; 1 at the configured capacity.</summary>
@@ -314,17 +240,9 @@ internal static class DischargeModel
                 continue;
             }
             delays.Add(Math.Max(0, e - start));
-            double pre = 0, post = 0;
-            int nPre = 0, nPost = 0;
-            for (int i = cut.Start; i <= cut.End; i++)
+            if (LoadRatio(rows, cut, e) is { } ratio)
             {
-                if (!Off(rows[i])) continue;
-                if (rows[i].At < e) { pre += Load(rows[i]); nPre++; }
-                else if (rows[i].At > e && rows[i].At <= e + EcoRatioWindowSec) { post += Load(rows[i]); nPost++; }
-            }
-            if (nPre > 0 && nPost > 0 && pre > 0 && post > 0)
-            {
-                logSum += Math.Log(post / nPost / (pre / nPre));
+                logSum += Math.Log(ratio);
                 ratios++;
             }
         }
@@ -334,6 +252,20 @@ internal static class DischargeModel
         int eligible = delays.Count + plainLengths.Count(l => l >= delay);
         var profile = new EcoProfile(Math.Exp(logSum / (ratios + EcoPriorCuts)), delays.Count / (eligible + EcoPriorCuts), delay, maxDelay);
         return profile.Sound ? profile : EcoProfile.None;
+    }
+
+    /// <summary>The cut's mean load in <see cref="EcoRatioWindowSec"/> after eco on <paramref name="e"/> over the mean load before; null without both.</summary>
+    private static double? LoadRatio(IReadOnlyList<HistoryRow> rows, Cut cut, long e)
+    {
+        double pre = 0, post = 0;
+        int nPre = 0, nPost = 0;
+        for (int i = cut.Start; i <= cut.End; i++)
+        {
+            if (!Off(rows[i])) continue;
+            if (rows[i].At < e) { pre += Load(rows[i]); nPre++; }
+            else if (rows[i].At > e && rows[i].At <= e + EcoRatioWindowSec) { post += Load(rows[i]); nPost++; }
+        }
+        return nPre > 0 && nPost > 0 && pre > 0 && post > 0 ? post / nPost / (pre / nPre) : null;
     }
 
     /// <summary>
@@ -418,14 +350,21 @@ internal static class DischargeModel
                 r => errors[r.Horizon].Add(r.Error * 60 / r.Horizon));
             foreach (int h in Horizons) if (errors[h].Count > before[h]) cutsSeen[h]++;
         }
+        var band = Interval(errors, cutsSeen);
+        return new(fit, band?.Lo, band?.Hi, nowSec, ecoAll);
+    }
+
+    /// <summary>The 10 % and 90 % residuals at the longest horizon with enough of them from enough cuts; null when none has.</summary>
+    private static (double Lo, double Hi)? Interval(Dictionary<int, List<double>> errors, Dictionary<int, int> cutsSeen)
+    {
         for (int h = Horizons.Length - 1; h >= 0; h--)
         {
             var e = errors[Horizons[h]];
             if (e.Count < MinResiduals || cutsSeen[Horizons[h]] < MinCuts) continue;
             e.Sort();
-            return new(fit, Quantile(e, 0.1), Quantile(e, 0.9), nowSec, ecoAll);
+            return (Quantile(e, 0.1), Quantile(e, 0.9));
         }
-        return new(fit, null, null, nowSec, ecoAll);
+        return null;
     }
 
     /// <summary>The <paramref name="q"/> quantile of sorted values, linear between neighbours.</summary>
@@ -449,36 +388,45 @@ internal static class DischargeModel
         for (int ci = 0; ci < cuts.Count; ci++)
         {
             var cut = cuts[ci];
-            long t0 = rows[cut.Start].At;
-            // breaks[k]: the readings on mains and the SOC rises from the cut's start up to row k
-            var breaks = new int[cut.End - cut.Start + 1];
-            double? prev = null;
-            for (int k = cut.Start, n = 0; k <= cut.End; k++)
+            var breaks = Breaks(rows, cut);
+            foreach (int h in Horizons) ReplayHorizon(rows, cut, ci, h, breaks, drain, sink);
+        }
+    }
+
+    /// <summary>breaks[k]: the readings on mains and the SOC rises from the cut's start up to row k.</summary>
+    private static int[] Breaks(IReadOnlyList<HistoryRow> rows, Cut cut)
+    {
+        var breaks = new int[cut.End - cut.Start + 1];
+        double? prev = null;
+        for (int k = cut.Start, n = 0; k <= cut.End; k++)
+        {
+            if (!Off(rows[k])) { if (rows[k].Mains >= 0.5) n++; }
+            else
             {
-                if (!Off(rows[k])) { if (rows[k].Mains >= 0.5) n++; }
-                else
-                {
-                    if (rows[k].Soc > prev) n++;
-                    prev = rows[k].Soc;
-                }
-                breaks[k - cut.Start] = n;
+                if (rows[k].Soc > prev) n++;
+                prev = rows[k].Soc;
             }
-            foreach (int h in Horizons)
-            {
-                int j = cut.Start;
-                for (int i = cut.Start; i <= cut.End; i++)
-                {
-                    if (!Off(rows[i])) continue;
-                    long want = rows[i].At + h * 60L;
-                    if (j < i) j = i;
-                    while (j < cut.End && rows[j].At < want - TargetEarlySec) j++;
-                    if (rows[j].At < want - TargetEarlySec) break;   // the cut ends before the horizon
-                    if (rows[j].At > want + TargetLateSec || !Off(rows[j]) || breaks[j - cut.Start] != breaks[i - cut.Start]) continue;
-                    if (drain(i, cut, h) is not { } d || !double.IsFinite(d)) continue;
-                    double predicted = Math.Max(0, rows[i].Soc!.Value - d * h / 60.0);
-                    sink(new(ci, h, rows[i].At - t0 < EarlyMin * 60L, predicted - rows[j].Soc!.Value));
-                }
-            }
+            breaks[k - cut.Start] = n;
+        }
+        return breaks;
+    }
+
+    /// <summary>One horizon of <see cref="Replay"/> over cut <paramref name="ci"/>.</summary>
+    private static void ReplayHorizon(IReadOnlyList<HistoryRow> rows, Cut cut, int ci, int h, int[] breaks, Func<int, Cut, int, double?> drain, Action<Residual> sink)
+    {
+        long t0 = rows[cut.Start].At;
+        int j = cut.Start;
+        for (int i = cut.Start; i <= cut.End; i++)
+        {
+            if (!Off(rows[i])) continue;
+            long want = rows[i].At + h * 60L;
+            j = Math.Max(j, i);
+            while (j < cut.End && rows[j].At < want - TargetEarlySec) j++;
+            if (rows[j].At < want - TargetEarlySec) break;   // the cut ends before the horizon
+            if (rows[j].At > want + TargetLateSec || !Off(rows[j]) || breaks[j - cut.Start] != breaks[i - cut.Start]) continue;
+            if (drain(i, cut, h) is not { } d || !double.IsFinite(d)) continue;
+            double predicted = Math.Max(0, rows[i].Soc!.Value - d * h / 60.0);
+            sink(new(ci, h, rows[i].At - t0 < EarlyMin * 60L, predicted - rows[j].Soc!.Value));
         }
     }
 }

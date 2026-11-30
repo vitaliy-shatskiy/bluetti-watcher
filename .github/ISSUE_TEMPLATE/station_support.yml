@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Only the AC200PL is tested. The other 28 models (IoT V1 and V2, listed in the README) are read
-        over Bluetooth with `type` set in config.json; an encrypted station or any other model only through the cloud fallback.
+        over Bluetooth; an encrypted station or any other model only through the BLUETTI cloud.
         A report either way helps others with the same station. Remove the station's Bluetooth address (MAC) from
         anything you paste.
   - type: input
@@ -19,14 +19,14 @@ body:
   - type: input
     id: type
     attributes:
-      label: The `type` value in config.json
+      label: The model the setup card found or you picked (or `type` in config.json)
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Bluetti Watcher version
-      placeholder: 1.1.0
+      placeholder: 2.0.0
     validations:
       required: true
   - type: dropdown

@@ -76,7 +76,7 @@ internal static class OpenRgbPackets
     {
         var r = new Reader(payload);
         r.Skip(4);
-        int n = r.U16();
+        int n = r.ReadU16();
         var names = new List<string>(n);
         for (int i = 0; i < n; i++) names.Add(r.Str());
         return names;
@@ -89,30 +89,30 @@ internal static class OpenRgbPackets
         r.Skip(4 + 4);                                     // data size, device type
         string name = r.Str();
         for (int i = 0; i < 5; i++) r.Str();               // vendor, description, version, serial, location
-        int modes = r.U16();
+        int modes = r.ReadU16();
         r.Skip(4);                                         // active mode
         for (int m = 0; m < modes; m++)
         {
             r.Str();
             r.Skip(12 * 4);                                // value, flags, speed min/max, brightness min/max, colours min/max, speed, brightness, direction, colour mode
-            r.Skip(4 * r.U16());                           // mode colours
+            r.Skip(4 * r.ReadU16());                       // mode colours
         }
-        int zones = r.U16();
+        int zones = r.ReadU16();
         for (int z = 0; z < zones; z++)
         {
             r.Str();
             r.Skip(4 + (3 * 4));                           // type, LEDs min/max/count
-            r.Skip(r.U16());                               // matrix map, its size in bytes
+            r.Skip(r.ReadU16());                           // matrix map, its size in bytes
         }
-        int leds = r.U16();
+        int leds = r.ReadU16();
         for (int l = 0; l < leds; l++)
         {
             r.Str();
             r.Skip(4);                                     // LED value
         }
-        int colors = r.U16();
+        int colors = r.ReadU16();
         var list = new uint[colors];
-        for (int c = 0; c < colors; c++) list[c] = r.U32();
+        for (int c = 0; c < colors; c++) list[c] = r.ReadU32();
         return new OpenRgbDevice(index, name, list);
     }
 
@@ -127,14 +127,14 @@ internal static class OpenRgbPackets
             _pos += n;
         }
 
-        public ushort U16()
+        public ushort ReadU16()
         {
             int at = _pos;
             Skip(2);
             return BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at));
         }
 
-        public uint U32()
+        public uint ReadU32()
         {
             int at = _pos;
             Skip(4);
@@ -143,7 +143,7 @@ internal static class OpenRgbPackets
 
         public string Str()
         {
-            int len = U16();
+            int len = ReadU16();
             int at = _pos;
             Skip(len);
             return Encoding.UTF8.GetString(data, at, len).TrimEnd('\0');

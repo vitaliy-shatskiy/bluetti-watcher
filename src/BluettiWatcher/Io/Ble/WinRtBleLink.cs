@@ -1,106 +1,10 @@
 using System.Globalization;
 using System.Threading.Channels;
 using Windows.Devices.Bluetooth;
-using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Storage.Streams;
 
 namespace BluettiWatcher.Io.Ble;
-
-/// <summary>
-/// Opens the station through the Windows Bluetooth LE stack (WinRT GATT). No pairing, no protection level, no encryption:
-/// a plain GATT connection, the notification subscription on ff01 (its client configuration descriptor) and read
-/// requests on ff02.
-/// </summary>
-internal sealed class WinRtBleConnector : IBleConnector
-{
-    /// <summary>The station answers on this characteristic (notifications).</summary>
-    internal static readonly Guid NotifyUuid = new("0000ff01-0000-1000-8000-00805f9b34fb");
-    /// <summary>Read requests go to this characteristic.</summary>
-    internal static readonly Guid WriteUuid = new("0000ff02-0000-1000-8000-00805f9b34fb");
-    /// <summary>Windows often reports a sleeping link Unreachable once; a few tries within the poll's budget.</summary>
-    private const int ServiceAttempts = 3;
-    /// <summary>Well inside readerTimeoutSec (30 s by default): the open after it still has time.</summary>
-    internal static readonly TimeSpan ScanCap = TimeSpan.FromSeconds(8);
-
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope",
-        Justification = "The link is disposed in finally unless handed over in BleOpen; the reader disposes it (await using).")]
-    public async Task<BleOpen> OpenAsync(ulong address, Action<string> stage, CancellationToken ct)
-    {
-        bool scanned = false;
-        var (device, notFound) = await FindAsync(
-            async c =>
-            {
-                stage(scanned ? "finding the device after the scan" : "finding the device");
-                return await BluetoothLEDevice.FromBluetoothAddressAsync(address).AsTask(c);
-            },
-            (cap, c) =>
-            {
-                scanned = true;
-                stage("scanning for its advertisement");
-                return ScanAsync(address, cap, c);
-            }, ct);
-        if (device is null) return new BleOpen(null, notFound);
-        WinRtBleLink? link = null;
-        try
-        {
-            link = new WinRtBleLink(device);
-            string? failure = await link.InitAsync(ServiceAttempts, stage, ct);
-            if (failure is not null) return new BleOpen(null, failure);
-            var open = new BleOpen(link, null);
-            link = null;   // handed over: the reader disposes it
-            return open;
-        }
-        finally
-        {
-            if (link is not null) await link.DisposeAsync();
-        }
-    }
-
-    /// <summary>
-    /// Windows answers null for an unpaired device it has not seen advertise since boot, and nothing else makes it look:
-    /// on null, a short scan for the address, then one more open.
-    /// </summary>
-    internal static async Task<(T? Device, string? NotFound)> FindAsync<T>(Func<CancellationToken, Task<T?>> open,
-        Func<TimeSpan, CancellationToken, Task<bool>> scan, CancellationToken ct) where T : class
-    {
-        if (await open(ct) is { } device) return (device, null);
-        bool seen = await scan(ScanCap, ct);
-        if (await open(ct) is { } found) return (found, null);
-        return (null, seen
-            ? string.Create(CultureInfo.InvariantCulture, $"the station was not found at its address (an {ScanCap.TotalSeconds:0} s scan saw it, Windows still did not open it)")
-            : string.Create(CultureInfo.InvariantCulture, $"the station was not found at its address (not seen in an {ScanCap.TotalSeconds:0} s scan)"));
-    }
-
-    /// <summary>True as soon as the address advertises; false at the cap or when Windows stops the scan (radio off).</summary>
-    private static async Task<bool> ScanAsync(ulong address, TimeSpan cap, CancellationToken ct)
-    {
-        var seen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var watcher = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
-        void OnReceived(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
-        {
-            if (args.BluetoothAddress == address) seen.TrySetResult(true);
-        }
-        void OnStopped(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementWatcherStoppedEventArgs args) => seen.TrySetResult(false);
-        watcher.Received += OnReceived;
-        watcher.Stopped += OnStopped;
-        try
-        {
-            watcher.Start();
-            return await seen.Task.WaitAsync(cap, ct);
-        }
-        catch (TimeoutException)
-        {
-            return false;
-        }
-        finally
-        {
-            watcher.Received -= OnReceived;
-            watcher.Stopped -= OnStopped;
-            watcher.Stop();
-        }
-    }
-}
 
 internal sealed class WinRtBleLink(BluetoothLEDevice device) : IBleLink
 {

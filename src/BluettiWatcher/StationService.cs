@@ -6,14 +6,12 @@ using BluettiWatcher.Storage;
 
 namespace BluettiWatcher;
 
-internal sealed record ModeChange(bool Ok, int Status, string Message, ManualMode Manual, ManualMode? Pending);
-
 /// <summary>
 /// One poll: a reading, a stored row, the decision, its actions. The state is saved before anything is switched; an
 /// action's success is added to it afterwards. Every failing command backs off (<see cref="Backoff"/>) and each failure is
 /// an event the page shows. The config's <c>actions</c> run on entering a state (<see cref="StateActions"/>), never awaited.
 /// </summary>
-internal sealed class StationService(StationConfig config, IStationReader reader, IPowerModeActions actions, IHibernator hibernator,
+internal sealed partial class StationService(StationConfig config, IStationReader reader, IPowerModeActions actions, IHibernator hibernator,
     IFlagReader flagReader, StationStore store, TimeProvider time, Action<string> log, WakeKeeper? wake = null, StateActions? onState = null) : IDisposable
 {
     /// <summary>A time people read, in the PC's local zone (the time provider's).</summary>
@@ -105,7 +103,7 @@ internal sealed class StationService(StationConfig config, IStationReader reader
         s.RebasedAt is not null && s.RebaseConfirmedSec < config.RebaseHibernateConfirmSec;
 
     /// <summary>Runs <paramref name="run"/> unless its backoff is closed; null = not run (backing off).</summary>
-    private async Task<ActionResult?> Gated(string key, DateTimeOffset now, Func<Task<ActionResult>> run)
+    private async Task<ActionResult?> GatedAsync(string key, DateTimeOffset now, Func<Task<ActionResult>> run)
     {
         if (!_backoff.Open(key, now)) return null;
         var r = await run();
@@ -136,13 +134,29 @@ internal sealed class StationService(StationConfig config, IStationReader reader
     {
         if (reading is null || config.RateWindowMin <= 0) return null;
         long nowSec = now.ToUnixTimeSeconds();
-        try { return RuntimeEstimator.DrainPerHour(reading, store.History(nowSec - config.RateWindowMin * 60L, nowSec + 1, 1), nowSec, config); }
+        try { return RuntimeEstimator.DrainPerHour(reading, store.History(DrainFrom(nowSec), nowSec + 1, 1), nowSec, config); }
         catch (Exception e) when (e is System.Data.Common.DbException or InvalidOperationException)
         {
             log($"drain: history read failed - {e.GetType().Name}: {e.Message}; the configured levels apply");
             return null;
         }
     }
+
+    /// <summary>station.db meta: the Unix second of the last station change (design.md §4 Station identity).</summary>
+    public const string StationChangedKey = "stationChangedAt";
+
+    private long _stationChangedAt = long.TryParse(store.GetMeta(StationChangedKey), NumberStyles.Integer, CultureInfo.InvariantCulture, out long at) ? at : 0;
+
+    /// <summary>The station changed: from now on the measured drain reads no history of the old one, after a restart too.</summary>
+    public void StationChanged()
+    {
+        long at = time.GetUtcNow().ToUnixTimeSeconds();
+        store.SetMeta(StationChangedKey, at.ToString(CultureInfo.InvariantCulture));
+        Interlocked.Exchange(ref _stationChangedAt, at);
+    }
+
+    /// <summary>Where the drain's history window starts: <see cref="StationConfig.RateWindowMin"/> back, never before the last station change.</summary>
+    internal long DrainFrom(long nowSec) => Math.Max(nowSec - config.RateWindowMin * 60L, Interlocked.Read(ref _stationChangedAt));
 
     /// <summary>The levels of the last accepted reading: the configured ones raised by its measured drain.</summary>
     public Thresholds Thresholds => StationDecision.Effective(config, _drain);
@@ -177,124 +191,56 @@ internal sealed class StationService(StationConfig config, IStationReader reader
         }
     }
 
+    /// <summary>True while the first run waits for the setup card (<see cref="SourceModule.NeedsSetup"/>): no poll reads; null = never.</summary>
+    public Func<bool>? NeedsSetup { get; set; }
+
+    private int Dropped()
+    {
+        log("reading dropped: the reading sources or the station changed while it was read");
+        Volatile.Write(ref _pollWanted, true);
+        return config.PollSec;
+    }
+
     /// <summary>One poll. Returns the delay in seconds before the next one.</summary>
     public async Task<int> PollAsync(CancellationToken ct)
     {
+        // Every source switched off: no read, no decision, no row (design.md §4 No station).
+        if (config.SourcesOff)
+        {
+            await SourcesOffAsync(ct);
+            return config.PollSec;
+        }
+        // A first run whose cloud account holds no device of the model looked for: nothing to read until the setup card names one.
+        if (NeedsSetup?.Invoke() == true) return config.PollSec;
+        long generation = config.ChoiceGeneration;
         var reading = await reader.ReadAsync(ct);
         var now = time.GetLocalNow();   // the reading's time: when it arrived, before any lock
+        // A switch or the station changed while it was read: the answer belongs to the old choice, never stored nor a miss.
+        if (config.ChoiceGeneration != generation) return Dropped();
+        // This read found that the account holds no such device: no miss, no silence (design.md §4 First-run setup).
+        if (reading is null && NeedsSetup?.Invoke() == true)
+        {
+            log("no station set and the cloud account holds none of the model looked for: waiting for the page's setup");
+            return config.PollSec;
+        }
         await _gate.WaitAsync(ct);
         long heldSince = time.GetTimestamp();
         try
         {
+            // Again under the gate: a change saved while this poll waited for a mode change belongs to it as well.
+            if (config.ChoiceGeneration != generation) return Dropped();
             _lastPollAt = now;
             // This decision applies whatever Auto the page asked a reading for: the request is spent.
             Volatile.Write(ref _autoAwaitsReading, false);
             Volatile.Write(ref _pollWanted, false);
             _flag = await flagReader.ReadOffPoolAsync(now);
             Interlocked.Increment(ref _planEpoch);
-            double? drain = Drain(reading, now);
-            var d = StationDecision.Decide(reading, _state, _flag?.View ?? FlagView.Unreadable, now, config, drain);
-            var status = reading is null ? ReadingStatus.Missed : d.Rejected.Length > 0 ? ReadingStatus.Rejected : ReadingStatus.Accepted;
-            store.AddReading(now, reading, status, d.Rejected);
-            string? sourceBefore = _last?.Source;
-            if (status == ReadingStatus.Accepted) { _last = reading; _lastAt = now; _drain = drain; }
-            bool cutBefore = _state.Cut || _state.CutBeforeGap;
-            bool silentBefore = _state.Silent;
-            // Taken from the state before the decision: a gap that resets the decision's state does not re-fire the alert.
-            // An accepted reading only, as for everything else the decision trusts (accepted = not null, a null one is missed).
-            var (gridHigh, gridAlert) = GridVoltageAlarm.Step(_state.GridVoltHigh, status == ReadingStatus.Accepted ? reading!.GridVolt : null);
-            bool gridRearmed = _state.GridVoltHigh && !gridHigh;
-            _state = d.State;
-            _state.GridVoltHigh = gridHigh;
-            store.SaveState(_state);
-            // Mains back confirmed: the cut is over, so the next cut's entries start their commands again.
-            if (cutBefore && !_state.Cut && !_state.CutBeforeGap) onState?.CutEnded();
-
-            // Spec 3.1 AC6: every cloud reading is logged with its source, and the first Bluetooth one after it.
-            if (status == ReadingStatus.Rejected) log($"reading rejected{From(reading)}: {d.Rejected} (miss {_state.Misses})");
-            else if (status == ReadingStatus.Accepted && (FromCloud(reading!.Source) || FromCloud(sourceBefore)))
-                log($"reading accepted{From(reading)}: battery {Fmt(reading.Soc!.Value)} %");
-            // A miss is logged at the first, at the turn to silent and every 15th after; each one is a row (an event) all the same.
-            else if (status == ReadingStatus.Missed && (_state.Misses <= 1 || _state.Silent != silentBefore || _state.Misses % MissLogEvery == 0)) log($"no answer from the station (miss {_state.Misses}){(_state.Silent ? " - station silent" : "")}");
-
-            if (gridAlert)
-            {
-                string high = $"grid input {Fmt(reading!.GridVolt!.Value)} V, above {Fmt(GridVoltageAlarm.HighAt)} V";
-                store.AddEvent(now, StateActions.GridHigh, high);
-                log(high);
-                onState?.Fire(StateActions.GridHigh);
-            }
-            else if (gridRearmed) log($"grid input {Fmt(reading!.GridVolt!.Value)} V, under {Fmt(GridVoltageAlarm.RearmBelow)} V: the high-voltage alert re-armed");
-            if (status == ReadingStatus.Accepted) StationAlarmEvents(reading!.Extras, now);
-
-            foreach (var a in d.Actions)
-            {
-                switch (a)
-                {
-                    case StationAction.EcoOn or StationAction.MainsBack when Modes is not null:
-                        ModesTransition(a, now);
-                        break;
-                    case StationAction.EcoOn:
-                        var eco = await Gated("eco-on", now, () => actions.StationEcoAsync(ct));
-                        if (eco is { Ok: true })
-                        {
-                            store.AddEvent(now, "eco-on", eco.CommandLine);
-                            onState?.Enter(StateActions.Eco);
-                        }
-                        break;
-                    case StationAction.EmergencyOn:
-                        var em = await Gated("emergency-on", now, () => actions.StationEmergencyAsync(ct));
-                        if (em is { Ok: true }) { store.AddEvent(now, "emergency-on", em.CommandLine); Complete(a, now); onState?.Enter(StateActions.Emergency); }
-                        break;
-                    case StationAction.MainsBack:
-                        var off = await Gated("mains-back", now, () => actions.LiftAsync(ct));
-                        if (off is { Ok: true }) { store.AddEvent(now, "mains-back", off.CommandLine); Complete(a, now); onState?.Enter(StateActions.Normal); }
-                        break;
-                    case StationAction.Stop:
-                        store.AddEvent(now, "stop", $"battery {Fmt(reading!.Soc!.Value)} % - the flag says critical");
-                        onState?.Enter(StateActions.Stop);
-                        break;
-                    case StationAction.HibernateWarning:
-                        onState?.Enter(StateActions.HibernateWarn);
-                        store.AddEvent(now, "hibernate-warning", $"battery {Fmt(reading!.Soc!.Value)} % - " + (RebaseMayDelay(_state)
-                            ? $"the baseline moved at {Clock(_state.RebasedAt!.Value)}: the PC hibernates only after {Minutes(config.RebaseHibernateConfirmSec)} at or under {Fmt(config.HibernateAt)} %"
-                            : $"the PC hibernates at {Fmt(config.HibernateAt)} %"));
-                        break;
-                    case StationAction.HibernateDelayed:
-                        string text = $"battery {Fmt(reading!.Soc!.Value)} % - hibernate held back: the baseline moved at {Clock(_state.RebasedAt!.Value)}; "
-                            + $"allowed from {Clock(_state.HibernateDelayedUntil!.Value)} if the battery stays at or under {Fmt(config.HibernateAt)} %";
-                        store.AddEvent(now, "hibernate-delayed", text);
-                        log(text);
-                        break;
-                    case StationAction.ModeDropped:
-                        // The decision dropped the page choice and left the reason in the state, saved above.
-                        store.AddEvent(now, "mode-dropped", _state.ModeError);
-                        log($"mode: {_state.ModeError}");
-                        break;
-                    default:
-                        break;   // Hibernate: below, after the battery write, behind its guard
-                }
-            }
+            var (d, status) = DecideAndRecord(reading, now);
+            await RunActionsAsync(d, reading, now, ct);
 
             await StepModesAsync(now, ct);
-
-            // The reading goes into the flag after the mode and before a hibernation: the level is what sessions hear.
-            // Best effort: a failure is an event and backs off; no level waits for it.
-            if (d.Battery is { } b && BatteryWritePolicy.ShouldWrite(_battery, b, now, config))
-            {
-                var r = await Gated("battery", now, () => actions.BatteryAsync(b, config.HibernateAt, ct));
-                if (r is { Ok: true }) _battery = new BatteryWritten(b.Soc, b.Level, b.Mains, now);
-            }
-
-            (Reading Reading, bool Accepted)? fresh = null;
-            if (d.Actions.Contains(StationAction.Hibernate) && _backoff.Open("hibernate", now)) fresh = await HibernateAsync(d, ct);
-            // The wake: off on mains; after the timer woke the PC, the hibernation again on battery at or under the level or
-            // with no reading (spec 4.1e). A fresh reading the hibernation above took supersedes the poll's: one on mains
-            // that refused it is never followed by a hibernation on the older reading.
-            // A fresh reading that was rejected says nothing: the poll's own (accepted) reading stands.
-            var (heard, accepted) = fresh is { Accepted: true } f ? (f.Reading, true) : (reading, status == ReadingStatus.Accepted);
-            if (wake is not null && await wake.AfterPollAsync(now, heard, accepted, ct) is var step and not WakeStep.None
-                && _backoff.Open("hibernate", now)) await RehibernateAsync(step, ct);
+            await WriteBatteryAsync(d, now, ct);
+            await HibernateOrWakeAsync(d, reading, status, now, ct);
             return d.DelaySec;
         }
         finally
@@ -302,6 +248,34 @@ internal sealed class StationService(StationConfig config, IStationReader reader
             Signal();
             ReleaseGate(heldSince, "the poll");
         }
+    }
+
+    /// <summary>
+    /// Every source switched off (design.md §4 No station): the decision's state is reset (a cut, a silence and the misses
+    /// cleared; the page's mode kept), the last reading is forgotten and an armed wake task is disarmed. Nothing hibernates,
+    /// switches eco or max, or steps the Auto rules: none of that runs without a poll. Idempotent; called when the last
+    /// switch goes off and at each poll while all stay off.
+    /// </summary>
+    public async Task SourcesOffAsync(CancellationToken ct)
+    {
+        if (!config.SourcesOff) return;
+        await _gate.WaitAsync(ct);
+        long heldSince = time.GetTimestamp();
+        try
+        {
+            var s = _state;
+            bool cut = s.Cut || s.CutBeforeGap;
+            if (cut || s.Silent || s.Misses > 0 || s.Level != Level.Ok || _last is not null)
+            {
+                _state = new StationState { Manual = s.Manual, ManualAt = s.ManualAt, ModePending = s.ModePending, ModeError = s.ModeError };
+                store.SaveState(_state);
+                (_last, _lastAt, _drain, _battery) = (null, null, null, null);
+                if (cut) onState?.CutEnded();
+                log($"every reading source is switched off: the decision state is reset{(cut ? " (the cut is cleared)" : "")}");
+            }
+            if (wake is not null) await wake.SourcesOffAsync(time.GetLocalNow(), ct);
+        }
+        finally { ReleaseGate(heldSince, "sources off"); }
     }
 
     /// <summary>
@@ -321,13 +295,13 @@ internal sealed class StationService(StationConfig config, IStationReader reader
             now = time.GetLocalNow();
             why = HibernateGuard.AfterRead(d, fresh, now, config);
             string rejected = fresh is null ? "" : StationDecision.Check(fresh, d.State, now, config);
-            store.AddReading(now, fresh, fresh is null ? ReadingStatus.Missed : rejected.Length > 0 ? ReadingStatus.Rejected : ReadingStatus.Accepted, rejected);
+            store.AddReading(now, fresh, StatusOf(fresh, rejected), rejected);
         }
         (Reading, bool)? taken = fresh is null ? null : (fresh, StationDecision.Check(fresh, d.State, now, config).Length == 0);
-        if (why is not null) { store.AddEvent(now, "hibernate-refused", why); log($"hibernate: refused - {why}"); return taken; }
+        if (why is not null) { store.AddEvent(now, RefusedKey, why); log($"hibernate: refused - {why}"); return taken; }
         // The wake first: once shutdown runs nothing after it may. A wake that cannot be armed never holds this back.
         if (wake is not null) await wake.BeforeHibernateAsync(now, fresh!.Soc, ct);
-        store.AddEvent(now, "hibernate", $"battery {Fmt(fresh!.Soc!.Value)} %, on battery");
+        store.AddEvent(now, HibernateKey, $"battery {Fmt(fresh!.Soc!.Value)} %, on battery");
         await RunHibernateAsync(now, ct);
         return taken;
     }
@@ -342,7 +316,7 @@ internal sealed class StationService(StationConfig config, IStationReader reader
         }
         if (!_backoff.Open(RefusedKey, now)) return true;
         var next = _backoff.Failed(RefusedKey, now);
-        store.AddEvent(now, "hibernate-refused", $"{why} - said again {Clock(next)}");
+        store.AddEvent(now, RefusedKey, $"{why} - said again {Clock(next)}");
         log($"hibernate: refused - {why}");
         return true;
     }
@@ -364,10 +338,10 @@ internal sealed class StationService(StationConfig config, IStationReader reader
             var fresh = await reader.ReadAsync(ct);
             now = time.GetLocalNow();
             string rejected = fresh is null ? "" : StationDecision.Check(fresh, _state, now, config);
-            store.AddReading(now, fresh, fresh is null ? ReadingStatus.Missed : rejected.Length > 0 ? ReadingStatus.Rejected : ReadingStatus.Accepted, rejected);
+            store.AddReading(now, fresh, StatusOf(fresh, rejected), rejected);
             if (HibernateGuard.Fresh(fresh, _state, now, config) is { } refused)
             {
-                store.AddEvent(now, "hibernate-refused", $"{refused} (after the wake timer)");
+                store.AddEvent(now, RefusedKey, $"{refused} (after the wake timer)");
                 log($"hibernate: refused after the wake timer - {refused}");
                 if (fresh is not null && rejected.Length == 0) await wake!.AfterPollAsync(now, fresh, true, ct);   // mains on ends what the wake owed
                 return;
@@ -375,13 +349,15 @@ internal sealed class StationService(StationConfig config, IStationReader reader
             soc = fresh!.Soc;
         }
         await wake!.BeforeHibernateAsync(now, soc, ct);
-        string why = step == WakeStep.LowOnBattery
-            ? $"battery {Fmt(soc!.Value)} %, on battery, after the wake timer woke the PC"
-            : $"no reading for {Minutes((int)wake.ReadWithin.TotalSeconds)} after the wake timer woke the PC";
-        store.AddEvent(now, "hibernate", why);
+        string why = RehibernateWhy(step, soc, wake.ReadWithin);
+        store.AddEvent(now, HibernateKey, why);
         log($"hibernate: {why}");
         await RunHibernateAsync(now, ct);
     }
+
+    private static string RehibernateWhy(WakeStep step, double? soc, TimeSpan readWithin) => step == WakeStep.LowOnBattery
+        ? $"battery {Fmt(soc!.Value)} %, on battery, after the wake timer woke the PC"
+        : $"no reading for {Minutes((int)readWithin.TotalSeconds)} after the wake timer woke the PC";
 
     private async Task RunHibernateAsync(DateTimeOffset now, CancellationToken ct)
     {
@@ -389,7 +365,7 @@ internal sealed class StationService(StationConfig config, IStationReader reader
         Complete(StationAction.Hibernate, now);   // saved before the call: the PC may be gone before anything after it runs
         if (await hibernator.HibernateAsync(ct))
         {
-            _backoff.Succeeded("hibernate");
+            _backoff.Succeeded(HibernateKey);
             wake?.Hibernated(now);
             return;
         }
@@ -398,13 +374,15 @@ internal sealed class StationService(StationConfig config, IStationReader reader
         if (config.DryRun)
         {
             // Not a failure, but backed off like one: no fresh reading and no event at the poll rate.
-            var next = _backoff.Failed("hibernate", now);
+            var next = _backoff.Failed(HibernateKey, now);
             store.AddEvent(now, "hibernate-skipped", $"dry run - next try {Clock(next)}");
         }
-        else Failed("hibernate", now, "shutdown /h");
+        else Failed(HibernateKey, now, "shutdown /h");
     }
 
     private const string RefusedKey = "hibernate-refused";
+    private const string HibernateKey = "hibernate";
+    private const string ModeLiftKey = "mode-lift";
     private const int MissLogEvery = 15;
 
     /// <summary>
@@ -471,28 +449,20 @@ internal sealed class StationService(StationConfig config, IStationReader reader
             var flag = await flagReader.ReadOffPoolAsync(now);
             if (EmergencyHolds(flag))
             {
-                if (_state.Manual == mode && mode != ManualMode.Auto) _state = StationDecision.SetManual(_state, ManualMode.Auto, now);
-                _state.ModePending = null;
-                _state.ModeError = mode switch { ManualMode.Max => MaxHeldBack, ManualMode.Eco => EcoHeldBack, _ => AutoLiftHeldBack };
-                store.SaveState(_state);
-                store.AddEvent(now, "mode-refused", _state.ModeError);
+                DropHeldChoice(mode, now);
                 return;
             }
             // Unknown refuses: with the flag unreadable nobody knows whether an emergency is on, so nothing is lifted. The
             // lift stays pending and is tried again with the normal backoff.
             if (mode != ManualMode.Eco && flag is null)
             {
-                if (!_backoff.Open("mode-lift", now)) { BackingOff(mode, "mode-lift"); return; }
-                _state.ModeError = $"{mode}: {FlagUnreadable}";
-                _modeFailure["mode-lift"] = FlagUnreadable;
-                store.SaveState(_state);
-                Failed("mode-lift", now, FlagUnreadable);
+                RefuseLiftUnreadable(mode, now);
                 return;
             }
-            string key = mode == ManualMode.Eco ? "mode-eco" : "mode-lift";
+            string key = mode == ManualMode.Eco ? "mode-eco" : ModeLiftKey;
             ActionResult? r = mode == ManualMode.Eco
-                ? await Gated(key, now, () => actions.StationEcoAsync(ct))
-                : await Gated(key, now, () => actions.LiftAsync(ct));
+                ? await GatedAsync(key, now, () => actions.StationEcoAsync(ct))
+                : await GatedAsync(key, now, () => actions.LiftAsync(ct));
             if (r is null) { BackingOff(mode, key); return; }
             if (!r.Ok && !r.DryRun) { _modeFailure[key] = r.LastLine; _state.ModeError = $"{mode}: {r.LastLine}"; store.SaveState(_state); return; }
             _modeFailure.Remove(key);
@@ -510,6 +480,26 @@ internal sealed class StationService(StationConfig config, IStationReader reader
             Signal();
             ReleaseGate(heldSince, "the mode change");
         }
+    }
+
+    /// <summary>An emergency holds: the page choice is dropped with its reason. Under the gate.</summary>
+    private void DropHeldChoice(ManualMode mode, DateTimeOffset now)
+    {
+        if (_state.Manual == mode && mode != ManualMode.Auto) _state = StationDecision.SetManual(_state, ManualMode.Auto, now);
+        _state.ModePending = null;
+        _state.ModeError = mode switch { ManualMode.Max => MaxHeldBack, ManualMode.Eco => EcoHeldBack, _ => AutoLiftHeldBack };
+        store.SaveState(_state);
+        store.AddEvent(now, "mode-refused", _state.ModeError);
+    }
+
+    /// <summary>A lift with the flag unreadable: refused, kept pending and retried with the backoff. Under the gate.</summary>
+    private void RefuseLiftUnreadable(ManualMode mode, DateTimeOffset now)
+    {
+        if (!_backoff.Open(ModeLiftKey, now)) { BackingOff(mode, ModeLiftKey); return; }
+        _state.ModeError = $"{mode}: {FlagUnreadable}";
+        _modeFailure[ModeLiftKey] = FlagUnreadable;
+        store.SaveState(_state);
+        Failed(ModeLiftKey, now, FlagUnreadable);
     }
 
     private static string Lower(ManualMode mode) => mode.ToString().ToLowerInvariant();
@@ -531,13 +521,14 @@ internal sealed class StationService(StationConfig config, IStationReader reader
     /// </summary>
     public async Task RunPressesAsync(CancellationToken ct)
     {
-        while (true)
+        while (!ct.IsCancellationRequested)
         {
             await _press.WaitAsync(ct);
             Interlocked.Increment(ref _planEpoch);
             try { await ApplyPendingAsync(ct); }
             catch (Exception e) when (e is not OperationCanceledException) { log($"mode change failed: {e.GetType().Name}: {e.Message}"); }
         }
+        ct.ThrowIfCancellationRequested();   // ends as the wait above would: cancelled, never a normal return
     }
 
     /// <summary>The last failure of each mode command, for a press made while its backoff is closed.</summary>
@@ -578,64 +569,10 @@ internal sealed class StationService(StationConfig config, IStationReader reader
     public const string FlagUnreadable = "the power-mode flag is unreadable - nothing lifted";
 
     /// <summary>An emergency is on (the flag says so) or the station's emergency level is reached in this cut.</summary>
-    public bool EmergencyHolds(PowerModeFlag? flag) => flag?.Mode == "emergency" || StationEmergency;
+    public bool EmergencyHolds(PowerModeFlag? flag) => string.Equals(flag?.Mode, "emergency", StringComparison.Ordinal) || StationEmergency;
 
     /// <summary>The station's emergency level is reached in the cut that is on now.</summary>
     private bool StationEmergency => _state.Cut && _state.Reached[(int)LevelStep.Emergency];
-
-    // ---- power modes v2 (modes.engine = v2) ---------------------------------------------------------------------------
-
-    /// <summary>The modes engine; null = the legacy switch path (eco / off commands, the page's Auto / Eco / Max).</summary>
-    public BluettiWatcher.Modes.ModesEngine? Modes { get; init; }
-
-    /// <summary>
-    /// Hibernation is off: the modes' autoHibernate setting, or the <c>no-hibernate</c> file on the legacy switch path (the
-    /// modes carry that file into the setting at start and rename it).
-    /// </summary>
-    private bool HibernateOff => Modes is null ? File.Exists(KillSwitch) : !Modes.AutoHibernate;
-
-    /// <summary>
-    /// Under v2 the station's eco and mains-back run no switch command (the modes own the plan and the flag word) and no
-    /// <c>actions.eco</c> / <c>actions.normal</c> line: those are the built-in Eco's command pair, run on entering and leaving it.
-    /// </summary>
-    private void ModesTransition(StationAction a, DateTimeOffset now)
-    {
-        bool eco = a == StationAction.EcoOn;
-        store.AddEvent(now, eco ? "eco-on" : "mains-back", ModesV2Detail);
-        if (!eco) Complete(a, now);
-    }
-
-    /// <summary>The detail of a station eco-on / mains-back under v2: the tray stays silent on it, the mode change notifies.</summary>
-    public const string ModesV2Detail = "modes v2: the Auto rules choose the mode";
-
-    /// <summary>The start of the next planned outage (the DTEK module's schedule); null or unset = unknown, so cutWithin rules match nothing.</summary>
-    public Func<DateTimeOffset?>? NextCut { get; set; }
-
-    private DateTimeOffset? ReadNextCut()
-    {
-        try { return NextCut?.Invoke(); }
-        catch (Exception e) when (e is not OperationCanceledException) { log($"modes: next cut unknown: {e.GetType().Name}: {e.Message}"); return null; }
-    }
-
-    /// <summary>Minutes until the next planned outage: 0 while a cut is on, null when no outage is known.</summary>
-    internal static double? MinutesToCut(bool cutOn, DateTimeOffset? nextStart, DateTimeOffset now) =>
-        cutOn ? 0 : nextStart is { } at ? Math.Max(0, (at - now).TotalMinutes) : null;
-
-    /// <summary>The modes' poll: the Auto rules see mains, battery and the outage schedule as this poll left them. A failure never stops the poll.</summary>
-    private async Task StepModesAsync(DateTimeOffset now, CancellationToken ct)
-    {
-        if (Modes is null) return;
-        (bool? on, TimeSpan? since) = _state switch
-        {
-            { Grid: Grid.Off, OffSince: { } off } => (false, now - off),
-            { Grid: Grid.On, OnSince: { } back } => (true, now - back),
-            _ => ((bool?)null, (TimeSpan?)null),
-        };
-        var input = new BluettiWatcher.Modes.SelectorInput(on, since, _state.LastSoc, MinutesToCut(_state.Cut, ReadNextCut(), now), now);
-        // The station's own emergency, from the decision state: a flag word left by an emergency that is over is the modes' to replace.
-        try { await Modes.StepAsync(input, StationEmergency, ct); }
-        catch (Exception e) when (e is not OperationCanceledException) { log($"modes: step failed: {e.GetType().Name}: {e.Message}"); }
-    }
 
     public void Compact()
     {

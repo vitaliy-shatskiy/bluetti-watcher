@@ -15,8 +15,9 @@ internal sealed class ProfileImporter(IProcessRunner runner, TimeProvider time) 
     {
         if (!File.Exists(inspectorExe)) return $"NVIDIA Profile Inspector is not at {inspectorExe}";
         var r = await RunAsync(inspectorExe, ["-silentImport", "-replaceImport", nipFile], ct);
-        return r is null ? "NVIDIA Profile Inspector could not start" : r.TimedOut ? "NVIDIA Profile Inspector timed out"
-            : r.ExitCode == 0 ? null : $"NVIDIA Profile Inspector failed: {ProcessText.Last(r)}";
+        if (r is null) return "NVIDIA Profile Inspector could not start";
+        if (r.TimedOut) return "NVIDIA Profile Inspector timed out";
+        return r.ExitCode == 0 ? null : $"NVIDIA Profile Inspector failed: {ProcessText.Last(r)}";
     }
 
     public async Task<ProfileExport> ExportAsync(string inspectorExe, string exportsFolder, CancellationToken ct)

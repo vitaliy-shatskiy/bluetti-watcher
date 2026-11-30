@@ -298,9 +298,9 @@ public sealed partial class PageI18nTests
         Assert.Equal(("PUT", "/api/modes/eco", "1"), (req.GetProperty("method").GetString(), req.GetProperty("url").GetString(), req.GetProperty("station").GetString()));
         Assert.Equal("""{"id":"eco","name":"","flagWord":"eco","actions":[{"typeId":"test.plan","enabled":true,"enforce":false,"settings":{"plan":"gone-guid"}}]}""", req.GetProperty("body").GetString());
         Assert.True(r.GetProperty("open").GetBoolean());
-        Assert.Equal("""["true","not one of the plans","not one of the plans"]""", r.GetProperty("plan").GetRawText());
-        Assert.Equal("1 to 64 characters", r.GetProperty("name").GetString());
-        Assert.Equal("flag: odd", r.GetProperty("rest").GetString());   // a problem with no field of its own is said at the top
+        Assert.Equal("""["true","errPick","errPick"]""", r.GetProperty("plan").GetRawText());
+        Assert.Equal("""errLen{"a":1,"b":64}""", r.GetProperty("name").GetString());
+        Assert.Equal("errOther", r.GetProperty("rest").GetString());   // a problem with no field of its own is said at the top
         Assert.Equal("""["modesFix"]""", r.GetProperty("msg").GetRawText());
     }
 
@@ -438,7 +438,7 @@ public sealed partial class PageI18nTests
         Assert.Equal("""["modesDeleteAsk{\"n\":\"Quiet\"}","modesDeleteAsk{\"n\":\"Quiet\"}"]""", r.GetProperty("asks").GetRawText());
         var req = r.GetProperty("req");
         Assert.Equal(("DELETE", "/api/modes/quiet", "1"), (req.GetProperty("method").GetString(), req.GetProperty("url").GetString(), req.GetProperty("station").GetString()));
-        Assert.Equal("""{"kind":"bad","text":"modesNotSaved{\"e\":\"a rule chooses quiet: change the rules first\"}"}""", r.GetProperty("msg").GetRawText());
+        Assert.Equal("""{"kind":"bad","text":"modesDelRefused{\"n\":\"Quiet\"}","raw":"a rule chooses quiet: change the rules first"}""", r.GetProperty("msg").GetRawText());
     }
 
     [Fact]
@@ -497,8 +497,8 @@ public sealed partial class PageI18nTests
         Assert.Equal(("PUT", "/api/modes/rules", "1"), (req.GetProperty("method").GetString(), req.GetProperty("url").GetString(), req.GetProperty("station").GetString()));
         Assert.Equal("""[{"condition":{"kind":"socBelow","percent":15.5,"hysteresis":2},"modeId":"normal"},{"condition":{"kind":"timeWindow","from":"22:30","to":"07:00"},"modeId":"quiet"}]""",
             req.GetProperty("body").GetString());
-        Assert.Equal("no mode normal", r.GetProperty("modeErr").GetString());
-        Assert.Equal("from, to: HH:mm", r.GetProperty("rowErr").GetString());
+        Assert.Equal("""errNoMode{"v":"normal"}""", r.GetProperty("modeErr").GetString());
+        Assert.Equal("errTime", r.GetProperty("rowErr").GetString());
         Assert.Equal(1, r.GetProperty("rowOf").GetInt32());   // said inside its own row
         Assert.True(r.GetProperty("saveOn").GetBoolean());    // the edit is kept for another try
         Assert.Equal("modesFix", r.GetProperty("msg").GetString());
@@ -527,6 +527,27 @@ public sealed partial class PageI18nTests
         Assert.False(r.GetProperty("list").GetBoolean());   // no rule builder for the usual two rules
         Assert.True(r.GetProperty("more").GetBoolean());    // the full list behind «More rules»
         Assert.Contains("uMin", r.GetProperty("text").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Number_stepper_is_as_tall_as_its_buttons_and_its_field_holds_three_digits_with_no_padding_of_its_own()
+    {
+        string page = Page().Replace("\r\n", "\n", StringComparison.Ordinal);
+        string Rule(string selector)
+        {
+            int at = page.IndexOf("\n" + selector + "{", StringComparison.Ordinal);
+            Assert.True(at >= 0, selector);
+            int open = at + selector.Length + 1;
+            return page[(open + 1)..page.IndexOf('}', open, StringComparison.Ordinal)];
+        }
+        // the general .mp input rule's padding and the row's stretch made the stepper about 48 px tall next to 14 px text
+        Assert.Contains("height:26px", Rule(".mp .step"), StringComparison.Ordinal);
+        Assert.Contains("align-self:center", Rule(".mp .step"), StringComparison.Ordinal);
+        string field = Rule(".mp span.step input[type=text]");
+        Assert.Contains("padding:0", field, StringComparison.Ordinal);
+        Assert.Contains("height:100%", field, StringComparison.Ordinal);
+        Assert.Contains("width:calc(3ch + 8px)", field, StringComparison.Ordinal);
+        Assert.Contains("height:100%", Rule(".mp .step button"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -562,6 +583,27 @@ public sealed partial class PageI18nTests
         Assert.DoesNotContain("UTC", r.GetProperty("why").GetString(), StringComparison.Ordinal);
         Assert.DoesNotContain("C:", r.GetProperty("why").GetString(), StringComparison.Ordinal);
         Assert.Equal("modesEmergencymodesProblem", r.GetProperty("second").GetString());
+    }
+
+    [Fact]
+    public void An_action_that_cannot_run_for_a_reason_the_user_can_fix_says_that_reason_not_does_not_work_on_this_PC()
+    {
+        var r = RunPanel("""
+            // the page has words for why_no_commands only
+            t = (k, p) => (k === 'why_no_commands' ? 'no commands' : p ? k + JSON.stringify(p) : k);
+            const line = (a) => { const e = mpFailLine('Commands', a); return [e.className, e.textContent]; };
+            console.log(JSON.stringify({
+              coded: line({ status: 'unsupported', detail: 'no commands are defined in config.json (modes.commands)', code: 'no-commands' }),
+              absent: line({ status: 'unsupported', detail: 'nvidia-smi not found' }),
+              unknown: line({ status: 'unsupported', detail: 'x', code: 'some-new-code' }) }));
+            """);
+        Assert.Equal("""["warn","fail_unsupported_why{\"a\":\"Commands\",\"r\":\"no commands\"}"]""", r.GetProperty("coded").GetRawText());
+        // a true absence, or a code this page has no words for, keeps the platform line
+        Assert.Equal("""["warn","fail_unsupported{\"a\":\"Commands\",\"r\":\"whyLog\"}"]""", r.GetProperty("absent").GetRawText());
+        Assert.Equal("""["warn","fail_unsupported{\"a\":\"Commands\",\"r\":\"whyLog\"}"]""", r.GetProperty("unknown").GetRawText());
+        var (en, uk) = Dictionaries(Page().Replace("\r\n", "\n", StringComparison.Ordinal));
+        foreach (string k in new[] { "fail_unsupported_why", "why_" + PageCodes.ModeNoCommands.Replace('-', '_') })
+            Assert.True(en.Contains(k) && uk.Contains(k), k);
     }
 
     [Fact]
@@ -617,7 +659,7 @@ public sealed partial class PageI18nTests
         var req = r.GetProperty("req");
         Assert.Equal(("PUT", "/api/settings/hibernate", "1", """{"autoHibernate":false}"""),
             (req.GetProperty("method").GetString(), req.GetProperty("url").GetString(), req.GetProperty("station").GetString(), req.GetProperty("body").GetString()));
-        Assert.Equal("""[true,"modesNotSaved{\"e\":\"modes.json not saved: disk full\"}"]""", r.GetProperty("refused").GetRawText());
+        Assert.Equal("""[true,"modesNotStored"]""", r.GetProperty("refused").GetRawText());
         Assert.Equal("""[false,"modesHibOff"]""", r.GetProperty("after").GetRawText());
     }
 

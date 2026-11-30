@@ -9,9 +9,15 @@ internal static class TrayText
     /// <summary>The shell's tooltip holds 127 characters.</summary>
     public const int TooltipMax = 127;
 
+    /// <summary>The tooltip's lines while every reading source is switched off.</summary>
+    public const string SourcesOffLine = "Every reading source is off";
+    public const string NoStationLine = "No station data";
+
     public static string Tooltip(TraySnapshot s, TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(s);
+        // One fact per line; no battery, input or watts: nothing is read.
+        if (s.SourcesOff) return string.Join('\n', SourcesOffLine, NoStationLine, $"Mode: {s.Mode}");
         var lines = new List<string>(4);
         string charge = s.Soc is { } soc ? $"Battery {TrayIconRenderer.Text(soc)} %" : "Battery ?";
         if (s.Stale)

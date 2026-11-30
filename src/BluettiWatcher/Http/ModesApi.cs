@@ -28,12 +28,12 @@ internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpa
     private Task<HttpResponse>? _catalogueRefresh;   // the one rebuild behind the answers, while it runs
 
     public static bool Owns(string path) =>
-        path == "/api/modes" || path.StartsWith("/api/modes/", StringComparison.Ordinal) || path == "/api/settings/hibernate";
+        string.Equals(path, "/api/modes", StringComparison.Ordinal) || path.StartsWith("/api/modes/", StringComparison.Ordinal) || string.Equals(path, "/api/settings/hibernate", StringComparison.Ordinal);
 
     public async Task<HttpResponse> HandleAsync(HttpRequest r, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(r);
-        if (r.Method != "GET" && RequestGuard.WriteRefusal(r, config.Port) is { } why) return HttpResponse.Text(403, "forbidden: " + why);
+        if (!string.Equals(r.Method, "GET", StringComparison.Ordinal) && RequestGuard.WriteRefusal(r, config.Port) is { } why) return HttpResponse.Forbidden(why);
         try
         {
             return (r.Method, r.Path) switch
@@ -47,7 +47,7 @@ internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpa
                 ("PUT", "/api/settings/hibernate") => await AnswerAsync(engine.SetAutoHibernateAsync(Flag(r, "autoHibernate"), ct), ct),
                 ("PUT", var p) when ModeId(p) is { } id => await PutAsync(r, id, ct),
                 ("DELETE", var p) when ModeId(p) is { } id => await AnswerAsync(engine.DeleteModeAsync(id, ct), ct),
-                (_, "/api/modes/catalogue" or "/api/modes/journal") => HttpResponse.Text(405, "GET only"),
+                (_, "/api/modes/catalogue" or "/api/modes/journal") => HttpResponse.MethodNotAllowed("GET"),
                 _ => HttpResponse.Text(404, "not found"),
             };
         }
@@ -174,7 +174,7 @@ internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpa
         {
             using var bounded = new CancellationTokenSource(DiscoverWait);
             ModuleAvailability available;
-            IReadOnlyDictionary<string, IReadOnlyList<DiscoveredItem>> lists = new Dictionary<string, IReadOnlyList<DiscoveredItem>>();
+            IReadOnlyDictionary<string, IReadOnlyList<DiscoveredItem>> lists = new Dictionary<string, IReadOnlyList<DiscoveredItem>>(StringComparer.Ordinal);
             try
             {
                 available = await m.AvailableAsync(bounded.Token);

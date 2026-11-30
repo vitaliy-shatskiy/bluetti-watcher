@@ -35,6 +35,10 @@ internal static class PowerModeHook
     private const int MaxSweep = 50;
     private const int MaxStat = 100;
     private const long BatteryFreshMs = 15 * 60 * 1000L;
+    private const string Normal = "normal";
+    private const string Emergency = "emergency";
+    private const string Ok = "ok";
+    private const string Eco = "eco";
     private static readonly string[] Levels = ["ok", "low", "critical", "hibernating"];
 
     private sealed record Battery(double Soc, string Level, bool? Mains, double? HibernateAt, long Ms);
@@ -95,26 +99,33 @@ internal static class PowerModeHook
         var flag = untrusted ? null : ReadFlag(file, w.NowMs());
         if (flag is null)
         {
-            if (evt != "SessionStart") return "";
+            if (!string.Equals(evt, "SessionStart", StringComparison.Ordinal)) return "";
             string line = $"power mode: flag file unreadable ({file}) - treated as normal, tell the user";
             return Say(evt, line, line);
         }
-        bool emergency = VoiceOf(flag, w.NowMs()) != "normal";   // emergency, eco, or a battery level: something with rules to say
-        if (evt == "SubagentStart") return emergency ? Say(evt, EmergencyText(flag, w), null) : "";
+        bool emergency = !string.Equals(VoiceOf(flag, w.NowMs()), Normal, StringComparison.Ordinal);   // emergency, eco, or a battery level: something with rules to say
+        if (string.Equals(evt, "SubagentStart", StringComparison.Ordinal)) return emergency ? Say(evt, EmergencyText(flag, w), null) : "";
         string? key = SessionKey(JsCompat.Get(payload, "session_id"));
-        if (evt == "SessionStart")
+        if (string.Equals(evt, "SessionStart", StringComparison.Ordinal))
         {
             Sweep(w);
             if (key is not null) WriteState(w, key, flag);
             return emergency ? Say(evt, EmergencyText(flag, w), EmergencyHead(flag, w)) : "";
         }
         if (key is null) return "";   // no record possible: speaking would repeat on every prompt
+        return OnPrompt(evt, key, flag, emergency, w);
+    }
+
+    /// <summary>UserPromptSubmit with a session key: speaks only when the flag differs from what the session last heard.</summary>
+    private static string OnPrompt(string evt, string key, Flag flag, bool emergency, HookWorld w)
+    {
         var prev = ReadState(w, key);
-        if (prev is not null && prev.Mode == flag.Mode && prev.Since == flag.Since && prev.Level == LevelOf(flag, w.NowMs())) return "";
+        if (prev is not null && string.Equals(prev.Mode, flag.Mode, StringComparison.Ordinal) && string.Equals(prev.Since, flag.Since, StringComparison.Ordinal)
+            && string.Equals(prev.Level, LevelOf(flag, w.NowMs()), StringComparison.Ordinal)) return "";
         WriteState(w, key, flag);
         if (emergency) return Say(evt, EmergencyText(flag, w), EmergencyHead(flag, w));
-        if (prev is not null && prev.Mode != "normal") return Say(evt, NormalLine(flag, prev.Mode, w), NormalLine(flag, prev.Mode, w));
-        if (prev is not null && prev.Level != "ok") return Say(evt, NormalLine(flag, "emergency", w), NormalLine(flag, "emergency", w));   // the battery level was the only thing said
+        if (prev is not null && !string.Equals(prev.Mode, Normal, StringComparison.Ordinal)) return Say(evt, NormalLine(flag, prev.Mode, w), NormalLine(flag, prev.Mode, w));
+        if (prev is not null && !string.Equals(prev.Level, Ok, StringComparison.Ordinal)) return Say(evt, NormalLine(flag, Emergency, w), NormalLine(flag, Emergency, w));   // the battery level was the only thing said
         return "";
     }
 
@@ -151,11 +162,8 @@ internal static class PowerModeHook
     {
         try
         {
-            foreach (var e in new DirectoryInfo(parent).EnumerateFileSystemInfos())
-            {
-                if (string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) return (e.Attributes & FileAttributes.ReparsePoint) != 0;
-            }
-            return false;
+            var entry = new DirectoryInfo(parent).EnumerateFileSystemInfos().FirstOrDefault(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+            return entry is not null && entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
@@ -171,7 +179,7 @@ internal static class PowerModeHook
     /// <summary>The flag; a missing file is normal with no since; null = the file is there and cannot be trusted.</summary>
     private static Flag? ReadFlag(string file, long now)
     {
-        if (!Path.Exists(file)) return new Flag("normal", "", null, false, null);
+        if (!Path.Exists(file)) return new Flag(Normal, "", null, false, null);
         try
         {
             string text = JsCompat.Utf8.GetString(File.ReadAllBytes(file));
@@ -179,23 +187,14 @@ internal static class PowerModeHook
             using var doc = JsCompat.Parse(text);
             var j = doc.RootElement;
             string? mode = JsCompat.Str(JsCompat.Get(j, "mode"));
-            if (mode is not ("emergency" or "normal" or "eco")) return null;
+            if (mode is not (Emergency or Normal or Eco)) return null;
             string since = JsCompat.ToJsString(JsCompat.Get(j, "since"));
             if (JsCompat.ParseSince(since) is not { } ms) return null;
-            bool station = JsCompat.Str(JsCompat.Get(j, "source")) == "station";
+            bool station = string.Equals(JsCompat.Str(JsCompat.Get(j, "source")), "station", StringComparison.Ordinal);
             var battery = ReadBattery(JsCompat.Get(j, "battery"));
-            // eco carries `until`: past it the flag reads as normal since that instant. The station's eco has none.
-            if (mode == "eco")
-            {
-                var untilValue = JsCompat.Get(j, "until");
-                if (station && untilValue is null) return new Flag("eco", since, ms, station, battery);
-                string until = JsCompat.ToJsString(untilValue);
-                if (JsCompat.ParseSince(until) is not { } untilMs) return null;
-                if (now >= untilMs) return new Flag("normal", until, untilMs, false, battery);
-                return new Flag("eco", since, ms, station, battery, UntilMs: untilMs);
-            }
+            if (string.Equals(mode, Eco, StringComparison.Ordinal)) return EcoFlag(j, since, ms, station, battery, now);
             // The user's eco the station's emergency replaced: its end time is still named while on battery.
-            long? replacedUntil = mode == "emergency" && JsCompat.Get(j, "replaced") is { ValueKind: JsonValueKind.Object } replaced
+            long? replacedUntil = string.Equals(mode, Emergency, StringComparison.Ordinal) && JsCompat.Get(j, "replaced") is { ValueKind: JsonValueKind.Object } replaced
                 ? JsCompat.ParseSince(JsCompat.ToJsString(JsCompat.Get(replaced, "until")))
                 : null;
             return new Flag(mode, since, ms, station, battery, ReplacedUntilMs: replacedUntil);
@@ -204,6 +203,20 @@ internal static class PowerModeHook
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// An eco flag: eco carries <c>until</c>, past it the flag reads as normal since that instant; the station's eco has
+    /// none. Null = a bad <c>until</c>.
+    /// </summary>
+    private static Flag? EcoFlag(JsonElement j, string since, long ms, bool station, Battery? battery, long now)
+    {
+        var untilValue = JsCompat.Get(j, "until");
+        if (station && untilValue is null) return new Flag(Eco, since, ms, station, battery);
+        string until = JsCompat.ToJsString(untilValue);
+        if (JsCompat.ParseSince(until) is not { } untilMs) return null;
+        if (now >= untilMs) return new Flag(Normal, until, untilMs, false, battery);
+        return new Flag(Eco, since, ms, station, battery, UntilMs: untilMs);
     }
 
     /// <summary>The station's battery as the poller wrote it; null when absent or malformed.</summary>
@@ -224,12 +237,12 @@ internal static class PowerModeHook
         flag.Battery is { } b && Math.Abs(now - b.Ms) <= BatteryFreshMs ? b : null;
 
     /// <summary>Mains on: no battery level is heard, whatever the reading says - STOP and hibernate are for a cut only.</summary>
-    private static string LevelOf(Flag flag, long now) => FreshBattery(flag, now) is { } b && b.Mains != true ? b.Level : "ok";
+    private static string LevelOf(Flag flag, long now) => FreshBattery(flag, now) is { } b && b.Mains != true ? b.Level : Ok;
 
     /// <summary>What the session must hear: the battery level outranks the mode (low = emergency, critical = stop, hibernating = hibernate).</summary>
     private static string VoiceOf(Flag flag, long now) => LevelOf(flag, now) switch
     {
-        "low" => "emergency",
+        "low" => Emergency,
         "critical" => "stop",
         "hibernating" => "hibernate",
         _ => flag.Mode,
@@ -239,7 +252,7 @@ internal static class PowerModeHook
     {
         string name = voice switch
         {
-            "eco" => "power-mode.eco.rules.md",
+            Eco => "power-mode.eco.rules.md",
             "stop" => "power-mode.stop.rules.md",
             "hibernate" => "power-mode.hibernate.rules.md",
             _ => "power-mode.rules.md",
@@ -258,15 +271,15 @@ internal static class PowerModeHook
         long now = w.NowMs();
         string voice = VoiceOf(flag, now);
         var b = FreshBattery(flag, now);
-        if (voice == "hibernate") return $"power mode: {Pct(b!)}{MainsOff(b!)} - the PC hibernates {(b!.HibernateAt is { } at ? $"at {JsCompat.Hundredths(at)} %" : "soon")}: save now";
-        if (voice == "stop") return $"power mode: STOP - {Pct(b!)}{MainsOff(b!)}";
-        if (flag.Mode == "eco" && voice == "eco")
+        if (string.Equals(voice, "hibernate", StringComparison.Ordinal)) return $"power mode: {Pct(b!)}{MainsOff(b!)} - the PC hibernates {(b!.HibernateAt is { } at ? $"at {JsCompat.Hundredths(at)} %" : "soon")}: save now";
+        if (string.Equals(voice, "stop", StringComparison.Ordinal)) return $"power mode: STOP - {Pct(b!)}{MainsOff(b!)}";
+        if (string.Equals(flag.Mode, Eco, StringComparison.Ordinal) && string.Equals(voice, Eco, StringComparison.Ordinal))
         {
             return flag.UntilMs is { } until
                 ? $"power mode: ECO since {Local(flag.Ms, w)} until {JsCompat.LocalTime(until, w.Zone)}"
                 : $"power mode: ECO since {Local(flag.Ms, w)} while mains is off";
         }
-        if (flag.Mode == "emergency")
+        if (string.Equals(flag.Mode, Emergency, StringComparison.Ordinal))
         {
             string over = flag.ReplacedUntilMs is { } r && r != 0 && r > now ? $" (over the user's eco until {JsCompat.LocalTime(r, w.Zone)})" : "";
             return $"power mode: EMERGENCY since {Local(flag.Ms, w)}{over}";
@@ -277,7 +290,7 @@ internal static class PowerModeHook
     private static string Local(long? ms, HookWorld w) => JsCompat.LocalTime(ms!.Value, w.Zone);
 
     private static string NormalLine(Flag flag, string was, HookWorld w) =>
-        $"power mode: normal{(flag.Ms is { } ms ? $" since {JsCompat.LocalTime(ms, w.Zone)}" : "")} - the {(was == "eco" ? "eco" : "emergency")} rules are lifted";
+        $"power mode: normal{(flag.Ms is { } ms ? $" since {JsCompat.LocalTime(ms, w.Zone)}" : "")} - the {(string.Equals(was, Eco, StringComparison.Ordinal) ? Eco : Emergency)} rules are lifted";
 
     private static string EmergencyText(Flag flag, HookWorld w)
     {
@@ -286,7 +299,7 @@ internal static class PowerModeHook
         string rules = ReadRules(voice, w);
         var b = FreshBattery(flag, now);
         // The eco and emergency rules get the station's reading as one more line; the STOP and hibernate heads carry it.
-        string mains = b is not null && b.Mains == false && voice is "eco" or "emergency" ? $"\n- Mains is off, {Pct(b)}." : "";
+        string mains = b is not null && b.Mains == false && voice is Eco or Emergency ? $"\n- Mains is off, {Pct(b)}." : "";
         return rules.Length > 0 ? $"{EmergencyHead(flag, w)}\n{rules}{mains}" : $"{EmergencyHead(flag, w)}{mains}";
     }
 
@@ -346,7 +359,7 @@ internal static class PowerModeHook
         try
         {
             names = [.. new DirectoryInfo(dir).EnumerateFileSystemInfos()
-                .Where(e => IsStateName(e.Name) && (e.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                .Where(e => IsStateName(e.Name) && !e.Attributes.HasFlag(FileAttributes.Directory) && !e.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 .Select(e => e.Name)];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -386,7 +399,7 @@ internal static class PowerModeHook
             var j = doc.RootElement;
             if (JsCompat.Str(JsCompat.Get(j, "mode")) is not { } mode) return null;
             string? level = JsCompat.Str(JsCompat.Get(j, "level"));
-            return new State(mode, JsCompat.Str(JsCompat.Get(j, "since")), level is not null && Array.IndexOf(Levels, level) > 0 ? level : "ok");
+            return new State(mode, JsCompat.Str(JsCompat.Get(j, "since")), level is not null && Array.IndexOf(Levels, level) > 0 ? level : Ok);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -403,7 +416,7 @@ internal static class PowerModeHook
             Directory.CreateDirectory(StateDir(w));
             string level = LevelOf(flag, w.NowMs());
             string json = $"{{\"mode\":{JsCompat.Quote(flag.Mode)},\"since\":{JsCompat.Quote(flag.Since)}"
-                + (level == "ok" ? "" : $",\"level\":{JsCompat.Quote(level)}") + "}";
+                + (string.Equals(level, Ok, StringComparison.Ordinal) ? "" :$",\"level\":{JsCompat.Quote(level)}") + "}";
             File.WriteAllBytes(tmp, JsCompat.Utf8.GetBytes(json));
             File.Move(tmp, file, overwrite: true);
         }

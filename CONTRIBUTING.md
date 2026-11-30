@@ -13,9 +13,9 @@ C:\bw-out\BluettiWatcher.exe --dry-run --data-dir C:\bw-data --port 18941 --flag
 
 - `publish.ps1` writes `publish.log` beside the output. Exit 0 published, 1 failed (last log lines printed), 2 could
   not run.
-- `--dry-run` decides and logs; it never hibernates and logs `dry run, would run: ...` instead of a power-mode command.
-  Put a `config.json` with `mac` in the data directory first ([configuration.md](docs/configuration.md)). A separate
-  `--port` and `--flag` keep a dev run off an installed service's page and flag.
+- `--dry-run` decides and logs (`dry run, would ...`); it runs no command, mode action or hibernation. With no `mac` in
+  the data directory's `config.json` the page's setup card finds the station. A separate `--port`, `--flag` and
+  `--data-dir` keep a dev run off an installed service's page, flag and data.
 
 ## Tests
 
@@ -51,6 +51,22 @@ dotnet test --solution bluetti-watcher.slnx -c Release --filter-class "*.CloudRe
 `tools/bench.ps1` measures the exe's footprint (startup, memory, threads, idle CPU, API latency, response and file
 sizes) against its budgets, on a test port with scratch data. Run it on a quiet machine; it is not part of CI.
 
+## Adding a reading source
+
+A reading source (another battery, a local API) is code in this repository: the exe is NativeAOT and loads no plugins.
+
+1. Write an `IStationReader` (`src/BluettiWatcher/Io/IStationReader.cs`): one read only, `null` when the source does not
+   answer. Read only: no write or control call, as the station and the cloud.
+2. Add one `SourceModule` (`src/BluettiWatcher/Io/SourceModule.cs`) to `SourceModule.List`, the one list Program.cs
+   builds: a lower-case id (the switch's and the reading's name), its place in the polling order, its switch (a
+   `StationConfig` value when the page saved no switches) and its `SourceModule.Problem` (code and text; null when it
+   can poll).
+   `FallbackReader` walks the enabled modules with no problem in that order; `GET /api/reading-sources` and the page's
+   switch list it from the same list.
+3. Copy the tests: `SourceModulesTests` (the list and the fallback's answers), `SourceSwitchApiTests` (the switch saved
+   and applied at the next poll) and `NoStationModeTests` (every source off).
+4. Name the source in [docs/design.md](docs/design.md) §4 and its problem codes in [docs/api.md](docs/api.md).
+
 ## Style
 
 - `Directory.Build.props` turns on every analyzer and code style in the build and treats warnings as errors;
@@ -61,6 +77,7 @@ sizes) against its budgets, on a test port with scratch data. Run it on a quiet 
   [docs/configuration.md](docs/configuration.md) or [docs/api.md](docs/api.md); a register change updates
   [docs/bluetti-protocol.md](docs/bluetti-protocol.md).
 - A change to the quick start or the reaction table updates both `README.md` and `README.uk.md`.
+- A feature added, renamed or altered updates its row in [docs/features.md](docs/features.md).
 - A user-visible change gets a line under `## [Unreleased]` in `CHANGELOG.md`.
 - README images are made by scripts: [docs/media/README.md](docs/media/README.md).
 

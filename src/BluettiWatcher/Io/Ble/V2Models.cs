@@ -30,27 +30,6 @@ using System.Text;
 
 namespace BluettiWatcher.Io.Ble;
 
-/// <summary>How a V2 field's registers decode (the library's field classes that the V2 read maps use).</summary>
-internal enum V2Kind
-{
-    /// <summary>UIntField: one big-endian u16; with a multiplier other than 1, round(raw x multiplier, 2).</summary>
-    UInt,
-    /// <summary>DecimalField: (raw / 10^scale) x multiplier.</summary>
-    Decimal,
-    /// <summary>BoolField: 0 false, 1 true, anything else the library's None.</summary>
-    Bool,
-    /// <summary>SwapStringField: the bytes of each register swapped, then ASCII with trailing NULs dropped.</summary>
-    SwapAscii,
-    /// <summary>SerialNumberField: word0 + word1 &lt;&lt; 16 + word2 &lt;&lt; 32 + word3 &lt;&lt; 48, 4 registers.</summary>
-    SerialNumber,
-}
-
-/// <summary>
-/// One V2 read field: the library's FieldName member, its first register, its size and its decoding. The multiplier is
-/// the fraction <see cref="Multiplier"/> / <see cref="Divisor"/> (the library's 0.1 and 1/60 are 1/10 and 1/60).
-/// </summary>
-internal sealed record V2Field(string Name, int Address, V2Kind Kind, int Size = 1, int Scale = 0, int Multiplier = 1, int Divisor = 1, int? Min = null, int? Max = null);
-
 /// <summary>
 /// The IoT protocol V2 stations of the library and the fields they read. The V2 frame is the V1 frame (the library builds
 /// both with registers/ReadableRegisters.py); only the register map differs. Only read fields under register
@@ -60,6 +39,9 @@ internal sealed record V2Field(string Name, int Address, V2Kind Kind, int Size =
 /// </summary>
 internal static class V2Models
 {
+    private const string AcInputVoltage = "AC_INPUT_VOLTAGE";
+    private const string AcOutputFrequency = "AC_OUTPUT_FREQUENCY";
+
     /// <summary>The first control register of the V2 stations (AC switch 2011): no V2 read reaches it.</summary>
     public const int ControlRegisterFloor = ModbusRead.ControlRegisterFloor;
 
@@ -80,15 +62,15 @@ internal static class V2Models
     private static V2Field UInt(string name, int address) => new(name, address, V2Kind.UInt);
 
     private static readonly V2Field TimeRemaining = Dec("TIME_REMAINING", 104);
-    private static readonly V2Field AcInVoltageDec = Dec("AC_INPUT_VOLTAGE", 1314);
+    private static readonly V2Field AcInVoltageDec = Dec(AcInputVoltage, 1314);
     /// <summary>UIntField(AC_INPUT_VOLTAGE, 1314, 0.1) of the AC180 and AC70P.</summary>
-    private static readonly V2Field AcInVoltageTenth = new("AC_INPUT_VOLTAGE", 1314, V2Kind.UInt, Divisor: 10);
+    private static readonly V2Field AcInVoltageTenth = new(AcInputVoltage, 1314, V2Kind.UInt, Divisor: 10);
 
     /// <summary>The DC input, AC input and AC output details of the AC70, AC180T and Handsfree 1 (all DecimalField, scale 1).</summary>
     private static V2Field[] Details(V2Field acInVoltage) =>
     [
         Dec("DC_INPUT_VOLTAGE", 1213), Dec("DC_INPUT_CURRENT", 1214), Dec("AC_INPUT_FREQUENCY", 1300), acInVoltage,
-        Dec("AC_INPUT_CURRENT", 1315), Dec("AC_OUTPUT_FREQUENCY", 1500), Dec("AC_OUTPUT_VOLTAGE", 1511),
+        Dec("AC_INPUT_CURRENT", 1315), Dec(AcOutputFrequency, 1500), Dec("AC_OUTPUT_VOLTAGE", 1511),
     ];
 
     /// <summary>EL10 and EL100V2: TIME_REMAINING is DecimalField(104, scale 0, multiplier 1/60).</summary>
@@ -117,8 +99,8 @@ internal static class V2Models
         ["AC2A"] = Model([.. Power, Dec("POWER_GENERATION", 154), new("AC_OUTPUT_ON", 1509, V2Kind.Bool)]),
         ["AC2P"] = Model([.. Power, Dec("POWER_GENERATION", 154)]),
         ["AC50B"] = Model(TimeRemaining, DcOut, AcOut, AcIn),
-        ["AC60"] = Model([.. Power, UInt("AC_INPUT_VOLTAGE", 1314)]),
-        ["AC60P"] = Model([.. Power, UInt("AC_INPUT_VOLTAGE", 1314)]),
+        ["AC60"] = Model([.. Power, UInt(AcInputVoltage, 1314)]),
+        ["AC60P"] = Model([.. Power, UInt(AcInputVoltage, 1314)]),
         ["AC70"] = Model([TimeRemaining, .. Power, .. Details(AcInVoltageDec)]),
         ["AC70P"] = Model([.. Power, .. Details(AcInVoltageTenth)]),
         ["AC180"] = Model([.. Power, .. Details(AcInVoltageTenth)]),
@@ -129,11 +111,11 @@ internal static class V2Models
         ["EL30V2"] = Model([new("TIME_REMAINING", 104, V2Kind.Decimal, Scale: 4, Multiplier: 167), .. Power, AcInVoltageDec]),
         ["EL100V2"] = Model(El),
         ["EP600"] = Model([Dec("POWER_GENERATION", 1202), .. Pv, .. Meter(1, 1228), .. Meter(2, 1236), .. Meter(3, 1244), Dec("GRID_FREQUENCY", 1300),
-            .. Grid(1, 1313), .. Grid(2, 1319), .. Grid(3, 1325), Dec("AC_OUTPUT_FREQUENCY", 1500), .. AcPhase(1, 1510), .. AcPhase(2, 1517), .. AcPhase(3, 1524)]),
-        ["EP760"] = Model([.. Pv, .. Meter(1, 1228), Dec("GRID_FREQUENCY", 1300), .. Grid(1, 1313), Dec("AC_OUTPUT_FREQUENCY", 1500), .. AcPhase(1, 1510)]),
+            .. Grid(1, 1313), .. Grid(2, 1319), .. Grid(3, 1325), Dec(AcOutputFrequency, 1500), .. AcPhase(1, 1510), .. AcPhase(2, 1517), .. AcPhase(3, 1524)]),
+        ["EP760"] = Model([.. Pv, .. Meter(1, 1228), Dec("GRID_FREQUENCY", 1300), .. Grid(1, 1313), Dec(AcOutputFrequency, 1500), .. AcPhase(1, 1510)]),
         ["EP800"] = Model(),
         ["EP2000"] = Model([.. Pv, Dec("GRID_FREQUENCY", 1300), Dec("GRID_P1_VOLTAGE", 1314), Dec("GRID_P2_VOLTAGE", 1320), Dec("GRID_P3_VOLTAGE", 1326),
-            Dec("AC_OUTPUT_FREQUENCY", 1500), Dec("AC_P1_VOLTAGE", 1511), Dec("AC_P2_VOLTAGE", 1518), Dec("AC_P3_VOLTAGE", 1525)]),
+            Dec(AcOutputFrequency, 1500), Dec("AC_P1_VOLTAGE", 1511), Dec("AC_P2_VOLTAGE", 1518), Dec("AC_P3_VOLTAGE", 1525)]),
         ["Handsfree 1"] = Model([TimeRemaining, .. Power, .. Details(AcInVoltageDec)]),
         ["PR30V2"] = Model([.. Power, AcInVoltageDec]),
         ["PR100V2"] = Model([.. Power, AcInVoltageDec]),
@@ -201,10 +183,7 @@ internal static class V2Models
         switch (f.Kind)
         {
             case V2Kind.UInt:
-                int raw = Word(data, 0);
-                // UIntField: round(raw * multiplier, 2) only when the multiplier is not 1.
-                double value = f.Multiplier == 1 && f.Divisor == 1 ? raw : Math.Round((double)raw * f.Multiplier / f.Divisor, 2, MidpointRounding.ToEven);
-                return (f.Min is { } min && value < min) || (f.Max is { } max && value > max) ? null : new FieldValue(value, null);
+                return ParseUInt(f, data);
             case V2Kind.Decimal:
                 // One rounding: the exact quotient the library's Decimal gives, to the nearest double.
                 return new FieldValue((double)((long)Word(data, 0) * f.Multiplier) / (f.Divisor * Pow10[f.Scale]), null);
@@ -212,22 +191,41 @@ internal static class V2Models
                 int b = Word(data, 0);
                 return new FieldValue(b is 0 or 1 ? b : null, null);
             case V2Kind.SwapAscii:
-                var swapped = new byte[data.Length];
-                for (int i = 0; i + 1 < data.Length; i += 2)
-                {
-                    swapped[i] = data[i + 1];
-                    swapped[i + 1] = data[i];
-                }
-                var bytes = swapped.AsSpan().TrimEnd((byte)0);
-                var sb = new StringBuilder(bytes.Length);
-                foreach (byte c in bytes) if (c < 0x80) sb.Append((char)c);   // decode("ascii", errors="ignore")
-                return new FieldValue(null, sb.ToString());
+                return new FieldValue(null, SwapAscii(data));
             case V2Kind.SerialNumber:
-                ulong sn = 0;
-                for (int i = 0; i < 4; i++) sn += (ulong)Word(data, i) << (16 * i);
-                return new FieldValue(null, sn.ToString(CultureInfo.InvariantCulture));
+                return new FieldValue(null, SerialNumber(data));
             default:
                 throw new ArgumentOutOfRangeException(nameof(f), f.Kind, "unknown field kind");
         }
+    }
+
+    private static FieldValue? ParseUInt(V2Field f, ReadOnlySpan<byte> data)
+    {
+        int raw = Word(data, 0);
+        // UIntField: round(raw * multiplier, 2) only when the multiplier is not 1.
+        double value = f.Multiplier == 1 && f.Divisor == 1 ? raw : Math.Round((double)raw * f.Multiplier / f.Divisor, 2, MidpointRounding.ToEven);
+        return (f.Min is { } min && value < min) || (f.Max is { } max && value > max) ? null : new FieldValue(value, null);
+    }
+
+    /// <summary>The bytes of each register swapped, trailing zeros cut, non-ASCII bytes dropped.</summary>
+    private static string SwapAscii(ReadOnlySpan<byte> data)
+    {
+        var swapped = new byte[data.Length];
+        for (int i = 0; i + 1 < data.Length; i += 2)
+        {
+            swapped[i] = data[i + 1];
+            swapped[i + 1] = data[i];
+        }
+        var bytes = swapped.AsSpan().TrimEnd((byte)0);
+        var sb = new StringBuilder(bytes.Length);
+        foreach (byte c in bytes) if (c < 0x80) sb.Append((char)c);   // decode("ascii", errors="ignore")
+        return sb.ToString();
+    }
+
+    private static string SerialNumber(ReadOnlySpan<byte> data)
+    {
+        ulong sn = 0;
+        for (int i = 0; i < 4; i++) sn += (ulong)Word(data, i) << (16 * i);
+        return sn.ToString(CultureInfo.InvariantCulture);
     }
 }

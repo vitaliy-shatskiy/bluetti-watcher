@@ -5,20 +5,6 @@ using System.Text.RegularExpressions;
 
 namespace BluettiWatcher.PowerMode;
 
-/// <summary>Ends a power-mode command with an exit code from any depth (the script's <c>exit</c>).</summary>
-internal sealed class PowerModeExit : Exception
-{
-    public PowerModeExit() : this(2) { }
-
-    public PowerModeExit(string message) : base(message) => Code = 2;
-
-    public PowerModeExit(string message, Exception innerException) : base(message, innerException) => Code = 2;
-
-    public PowerModeExit(int code) : base($"exit {code.ToString(CultureInfo.InvariantCulture)}") => Code = code;
-
-    public int Code { get; }
-}
-
 /// <summary>
 /// The power-mode switch, in the exe: what power-mode.ps1, power-mode-end.ps1 and power-mode-flag.ps1 did, with the same
 /// verbs, flags, exit codes, output lines, flag-file bytes, mutex and scheduled tasks. power-mode/README.md is the user's guide.
@@ -48,7 +34,14 @@ internal sealed partial class PowerModeSwitch : IDisposable
         foreach (var (k, v) in env) _env[k] = v;
         _write = output.WriteLine;
         ExePath = exePath ?? EndTaskExe(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BluettiWatcher.exe"));
+        // Test seam, read once here with the rest of the environment: a hold between the battery write's read and its write,
+        // so a test can prove another writer waits for the lock.
+        string hold = Env("POWER_MODE_TEST_HOLD_MS");
+        _testHoldMs = RegexTimeout.Matches(ShortNumberPattern(), hold) ? int.Parse(hold, Inv) : null;
     }
+
+    /// <summary>POWER_MODE_TEST_HOLD_MS as the command was started with it · null = no hold.</summary>
+    private readonly int? _testHoldMs;
 
     /// <summary>The service twin's file name: the same exe with the GUI subsystem, written by install.ps1 beside BluettiWatcher.exe.</summary>
     internal const string ServiceExeName = "BluettiWatcherService.exe";
@@ -103,13 +96,13 @@ internal sealed partial class PowerModeSwitch : IDisposable
 
     // ---- the live names (power-mode-flag.ps1, top) -----------------------------------------------------------------
 
-    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex PrefixPattern();
 
-    [GeneratedRegex(@"^(Local|Global)\\[A-Za-z0-9_.-]{1,100}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(Local|Global)\\[A-Za-z0-9_.-]{1,100}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex MutexPattern();
 
-    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout.MatchTimeoutMs)]
     private static partial Regex ReaderPattern();
 
     /// <summary>Reads and checks POWER_MODE_MUTEX, _TASK_PREFIX and _EXTRA_READERS; a name that is not plain throws.</summary>
@@ -117,16 +110,13 @@ internal sealed partial class PowerModeSwitch : IDisposable
     {
         MutexName = Env("POWER_MODE_MUTEX") is { Length: > 0 } m ? m : "Local\\BluettiWatcherPowerMode";
         TaskPrefix = Env("POWER_MODE_TASK_PREFIX") is { Length: > 0 } p ? p : "BluettiWatcherEco";
-        if (!PrefixPattern().IsMatch(TaskPrefix))
+        if (!RegexTimeout.Matches(PrefixPattern(), TaskPrefix))
             throw new InvalidOperationException($"POWER_MODE_TASK_PREFIX '{TaskPrefix}' is not 1-100 letters, digits, '_', '.' or '-', the first a letter, digit or '_'");
-        if (!MutexPattern().IsMatch(MutexName))
+        if (!RegexTimeout.Matches(MutexPattern(), MutexName))
             throw new InvalidOperationException($"POWER_MODE_MUTEX '{MutexName}' is not Local\\ or Global\\ plus 1-100 letters, digits, '_', '.' or '-'");
         ExtraReaders = [.. Env("POWER_MODE_EXTRA_READERS").Split(',').Select(r => r.Trim()).Where(r => r.Length > 0)];
-        foreach (var reader in ExtraReaders)
-        {
-            if (!ReaderPattern().IsMatch(reader))
-                throw new InvalidOperationException($"POWER_MODE_EXTRA_READERS '{reader}' is not 1-64 letters, digits, spaces, '_', '.' or '-', the first a letter, digit or '_'");
-        }
+        if (ExtraReaders.FirstOrDefault(r => !RegexTimeout.Matches(ReaderPattern(), r)) is { } reader)
+            throw new InvalidOperationException($"POWER_MODE_EXTRA_READERS '{reader}' is not 1-64 letters, digits, spaces, '_', '.' or '-', the first a letter, digit or '_'");
     }
 
     /// <summary>The configured flag (POWER_MODE_FILE, else %ProgramData%\BluettiWatcher\power-mode.json), full path.</summary>
@@ -154,7 +144,7 @@ internal sealed partial class PowerModeSwitch : IDisposable
     /// <summary>The SID of an account name. POWER_MODE_TEST_FAULT=translate (with POWER_MODE_TEST=1) is the test seam: the lookup fails as one out of reach of its domain controller does.</summary>
     private string AccountSid(string name)
     {
-        if (Env("POWER_MODE_TEST") == "1" && Env("POWER_MODE_TEST_FAULT") == "translate") throw new System.ComponentModel.Win32Exception(1722);
+        if (string.Equals(Env("POWER_MODE_TEST"), "1", StringComparison.Ordinal) && string.Equals(Env("POWER_MODE_TEST_FAULT"), "translate", StringComparison.Ordinal)) throw new System.ComponentModel.Win32Exception(1722);
         return ((SecurityIdentifier)new NTAccount(name).Translate(typeof(SecurityIdentifier))).Value;
     }
 
@@ -162,7 +152,7 @@ internal sealed partial class PowerModeSwitch : IDisposable
     private static void Skip(Exception e) => System.Diagnostics.Debug.WriteLine(e.Message);
 
     /// <summary>The user the flag folder belongs to: the one running this. POWER_MODE_ME_SID (with POWER_MODE_TEST=1) is the test seam: someone else.</summary>
-    private string MeSid() => Env("POWER_MODE_TEST") == "1" && Env("POWER_MODE_ME_SID") is { Length: > 0 } seam ? seam : WindowsIdentity.GetCurrent().User?.Value ?? "";
+    private string MeSid() => string.Equals(Env("POWER_MODE_TEST"), "1", StringComparison.Ordinal) && Env("POWER_MODE_ME_SID") is { Length: > 0 } seam ? seam : WindowsIdentity.GetCurrent().User?.Value ?? "";
 
     // ---- time ---------------------------------------------------------------------------------------------------------
 

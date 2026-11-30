@@ -1,8 +1,5 @@
 namespace BluettiWatcher.Modes.Modules;
 
-/// <summary>A running app with a visible window: its executable name (<c>notepad.exe</c>) and the window title.</summary>
-internal sealed record RunningApp(string ExeName, string Title);
-
 /// <summary>
 /// The user's processes in this session, by executable name (<c>name.exe</c>, case-insensitive). Nothing here starts a
 /// process; other sessions' processes are never counted or touched.

@@ -1,7 +1,7 @@
 [
   {
     "name": "hibernate guard: a fresh reading on mains no longer refuses",
-    "file": "src/BluettiWatcher/Decision/Guards.cs",
+    "file": "src/BluettiWatcher/Decision/HibernateGuard.cs",
     "from": "if (StationDecision.GridOf(fresh) != Grid.Off) return \"not on battery\";",
     "to": "if (StationDecision.GridOf(fresh) == Grid.Off && fresh.Soc < 0) return \"not on battery\";"
   },
@@ -49,7 +49,7 @@
   },
   {
     "name": "dtek watcher hint: what was counted against another dtekWatcher.group is kept",
-    "file": "src/BluettiWatcher/DtekWatcher/DtekModel.cs",
+    "file": "src/BluettiWatcher/DtekWatcher/DtekHint.cs",
     "from": "group is not null && saved is not null && saved.Group == group ? saved",
     "to": "group is not null && saved is not null ? saved"
   },

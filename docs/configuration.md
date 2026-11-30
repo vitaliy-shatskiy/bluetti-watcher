@@ -1,7 +1,7 @@
 # Configuration
 
-Every key of `config.json` and `notifications.json`, with its type, default and meaning. The rules these values feed
-are in [design.md](design.md); the HTTP routes are in [api.md](api.md).
+Every key of `config.json` and `notifications.json`. The rules these values feed are in [design.md](design.md); the HTTP
+routes are in [api.md](api.md).
 
 ## config.json
 
@@ -17,14 +17,10 @@ are in [design.md](design.md); the HTTP routes are in [api.md](api.md).
 
 ### Example
 
-The minimum is the station's address:
-
-```json
-{ "mac": "AA:BB:CC:DD:EE:FF" }
-```
-
-Without `mac` the service starts, serves the page and reports the missing key in `/api/health` `problem`, and polls
-nothing (unless the cloud alone reads the station, see [Cloud fallback](#cloud-fallback)).
+No key is required. Without `mac` and `station.json` the service serves the page, names the missing station in
+`/api/health` `problem` (`sources: setup`) and polls nothing, unless a cloud sign-in lets the cloud alone read the
+station. The page's setup card finds the station by a Bluetooth scan, or takes a model of the signed-in cloud account,
+and saves it to `station.json`.
 
 A fuller file. Every value shown is the default except `mac`, `capacityWh`, `actions`, `modes.commands` and the
 `dtekWatcher` values, which are examples:
@@ -79,9 +75,9 @@ A fuller file. Every value shown is the default except `mac`, `capacityWh`, `act
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `mac` | string | none | The station's Bluetooth address, `AA:BB:CC:DD:EE:FF` (the BLUETTI app or Windows Bluetooth settings show it). Not needed when the cloud alone reads the station. An address that does not parse is reported in `/api/health` `problem`. |
+| `mac` | string | none | The station's Bluetooth address, `AA:BB:CC:DD:EE:FF` (the BLUETTI app or Windows Bluetooth settings show it). Not needed when the cloud alone reads the station, or when a station is saved on the page (`station.json` wins over `mac` and `type`). An address that does not parse is reported in `/api/health` `problem`. |
 | `type` | string | `AC200PL` | The model as BLUETTI names it; also matched against the cloud's device model. Bluetooth reads the 29 models listed in [bluetti-protocol.md](bluetti-protocol.md). Any other name is read through the cloud alone while the cloud is on; otherwise it is reported in `/api/health` `problem` and nothing is polled. |
-| `capacityWh` | int | 2304 | Battery capacity, Wh, for the battery-time formula. `install.ps1 -CapacityWh` writes it into a new config. |
+| `capacityWh` | int | 2304 | Battery capacity, Wh, for the battery-time formula. `install.ps1 -CapacityWh` writes it into a new config; without it the default stays. |
 | `efficiency` | number | 0.85 | Inverter efficiency for the battery-time formula until a learned value exists. |
 
 ### Polling and readings
@@ -137,7 +133,7 @@ A fuller file. Every value shown is the default except `mac`, `capacityWh`, `act
 | `powerModeTimeoutSec` | int | 60 | Clamped to 1-600. Time limit of each power-mode command and wake-task command; a command over it is killed and counts as failed. |
 | `actionTimeoutSec` | int | 30 | Clamped to 1-600. Time limit of each `actions` entry. |
 | `actions` | object | none | Commands run on a state or alert, below. |
-| `dryRun` | bool | false | Log every power-mode command, action and hibernation instead of running it (also `--dry-run`). |
+| `dryRun` | bool | false | Test mode (also `--dry-run`): every power-mode command, mode action, `actions` command, wake and hibernation is logged instead of run, and nothing decided is kept for a later real run ([design.md](design.md#6-battery-levels-and-hibernate), kill switch). |
 | `modes.engine` | string | `v2` | `v2`: user-defined power modes with Auto rules, managed on the page or through the [API](api.md#power-modes-modesengine--v2); they are stored in `modes.json`, not here. `legacy`: the fixed eco and the page's Auto / Eco / Max. Any other value = `legacy`, named in the log. |
 | `modes.commands` | object | `{}` | Named commands the `command.pair` action may run: `{ "<name>": { "exe", "args", "timeoutSec" } }`. Only this file defines them; a mode, the page and the API pick a name, never an executable or an argument. |
 | `modes.commands.<name>.exe` | string | `""` | The executable. An entry with an empty `exe` is ignored. |
@@ -185,8 +181,8 @@ See [design.md](design.md#4-cloud-fallback).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `readingSource` | string or null | null | `auto`: Bluetooth first, the cloud when it misses · `bluetooth`: never the cloud · `cloud`: never Bluetooth (no `mac` needed). null = `auto`, or `bluetooth` when `cloudEnabled` is `false`. A choice saved on the page (`reading-source.json`) wins over this key until it is cleared. |
-| `cloudEnabled` | bool or null | null | Read under the `auto` source only: null = on while the token file exists · `true` on · `false` off. |
+| `readingSource` | string or null | null | `auto`: Bluetooth first, the cloud when it misses; `bluetooth`: never the cloud; `cloud`: never Bluetooth (no `mac` needed). null = `auto`, or `bluetooth` when `cloudEnabled` is `false`. A choice saved on the page (`reading-source.json`: the old single choice, or the per-source switches, where every source may be off) wins over this key until it is cleared. |
+| `cloudEnabled` | bool or null | null | Read under the `auto` source only: null = on while the token file exists; `true` on; `false` off. |
 | `cloudTokenPath` | string or null | null | The token file; null = `cloud-token.json` in the data directory. Written by the page's sign-in or `--cloud-login`. |
 | `staleLoadW` | number | 100 | A cloud reading off mains at or above this AC load, W, whose SOC has not moved for `staleAfterMin` is stale (a miss). |
 | `staleAfterMin` | int | 30 | Minutes for that check; 0 or less = no check. |
@@ -205,7 +201,7 @@ See [design.md](design.md#4-cloud-fallback).
 | `tray` | bool | true | The notification-area icon and the Windows notifications; shown only in an interactive session. `false` or `--no-tray` = neither. Which notifications show: [notifications.json](#notifications-notificationsjson). |
 | `trimWorkingSet` | bool | true | After each poll the process's pages leave its working set (Task Manager "Memory" drops; commit does not change). `false` keeps them. |
 
-### DTEK module (`dtekWatcher`)
+### Outage schedule (`dtekWatcher`)
 
 Off by default; while off it makes no request. `"dtekWatcher": null` = off. A value out of range turns the module off
 with the reason on the page; the service runs on. See
@@ -213,10 +209,10 @@ with the reason on the page; the service runs on. See
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | bool | false | Turns the module on. |
-| `datasetUrl` | string | `https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json` | The primary schedule source; plain https on the default port, no user info. |
+| `enabled` | bool | false | Turns the module on. A schedule URL saved on the page turns it on too. |
+| `datasetUrl` | string | `https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json` | The primary schedule source; plain https on the default port, no user info. Either the DTEK dataset (`fact` and `lastUpdated`) or a root array of days by queue number (format B, such as `https://be-svitlo.oe.if.ua/schedule-by-queue?queue=4.1`; queue `4.1` is `GPV4.1`). A URL saved on the page (`outage-source.json`) wins until it is cleared; a changed URL drops the schedule held and its history. |
 | `staleAfterMin` | int | 90 | The schedule is stale when its newest collection is older than this. |
-| `minCutMin` | int | 15 | 0-1440. A cut shorter than this many minutes counts in no DTEK statistic (the usual lateness, the queue search, the manual queue's hint); it stays in the chart and the cut history. 0 = every cut counts. |
+| `minCutMin` | int | 15 | 0-1440. A cut shorter than this many minutes counts in no schedule statistic (the usual lateness, the queue search, the manual queue's hint); it stays in the chart and the cut history. 0 = every cut counts. |
 | `queues` | string[] | null | The house's queues, such as `GPV1.1`. Without them (and without `site`) the module cannot tell which queue is yours. |
 | `group` | string, string[] or null | null | The queue to follow, a hint real cuts can refute. An array = a set whose planned outage is the union: at most 4 queues. |
 | `site` | bool | false | Opt-in. `true` = the distributor's website is also read the way a browser does: plan edits arrive sooner, and with `city`, `street` and `house` it names the house's queues and current outage. Use of the site is subject to its own terms. |
@@ -256,7 +252,9 @@ Not configuration files; listed so they are not edited by hand by mistake.
 |---|---|---|
 | `modes.json` | the power-modes API | Modes, Auto rules, selection, `autoHibernate`. Change it through the [API](api.md#power-modes-modesengine--v2). |
 | `modes-journal.jsonl` | the power-modes engine | What each mode wrote and what it must restore. |
-| `reading-source.json` | `POST /api/reading-source` | The page's reading-source choice. |
+| `reading-source.json` | `PUT /api/reading-sources/{id}`, `POST /api/reading-source` | The page's source switches `{"enabled": ["bluetooth", "cloud"]}` (possibly empty: no station), or the old single choice `{"readingSource": "auto"}`. |
+| `station.json` | `PUT /api/setup/station` | The station picked on the page, `{"address", "model"}`; `address` is `""` for a model picked from the cloud account; wins over `mac` and `type`. Deleting it (`DELETE /api/setup/station`) returns to config.json. |
+| `outage-source.json` | `PUT /api/settings/outage-schedule` | The schedule URL saved on the page; wins over `dtekWatcher.datasetUrl` and turns the module on. Deleting it returns to config.json. |
 | `cloud-token.json` | the cloud sign-in | The BLUETTI cloud token (default `cloudTokenPath`). |
 | `no-hibernate` | you | An empty file: no hibernation. `legacy` engine: read on every poll; `v2`: carried into `autoHibernate` false at start and renamed `no-hibernate.migrated`. |
 | `station.db`, `service.log` | the service | Readings, events and state; the log. |
@@ -293,8 +291,8 @@ BluettiWatcher.exe --help | -h | /? | --version
   policy and needs an elevated shell.
 - `--help` and `--version` print and exit 0, and win over every other word on the line.
 - A flag that takes a value refuses a missing value or one that starts with `--`; an unknown flag or word exits 2.
-- Exit codes: 0 stopped, printed or token saved · 1 the cloud login failed · 2 could not run (bad arguments, a config
-  that does not parse, another instance past `lockWaitSec`, the port taken) · 3 Windows' SQLite missing or older than
+- Exit codes: 0 stopped, printed or token saved; 1 the cloud login failed; 2 could not run (bad arguments, a config
+  that does not parse, another instance past `lockWaitSec`, the port taken); 3 Windows' SQLite missing or older than
   3.24.0.
 - The exe has no console of its own: it prints into the terminal it was started from. PowerShell does not wait for it,
   so pipe it to read the exit code: `& .\BluettiWatcher.exe --help | Out-Host`.

@@ -12,6 +12,7 @@ namespace BluettiWatcher.Modes.Modules;
 internal sealed class ScheduledTaskModule(ITaskScheduler tasks, IAdminBroker broker) : IActionModule, IBrokerTargets
 {
     public const string Id = "scheduledTask.state";
+    private const string TasksField = "tasks";
     private const string Prefix = "task/";
     private const string Suffix = "/enabled";
 
@@ -28,7 +29,7 @@ internal sealed class ScheduledTaskModule(ITaskScheduler tasks, IAdminBroker bro
              "tasks.path":{"widget":"select","list":"tasks","label":"Task"},
              "tasks.enabled":{"widget":"checkbox","label":"Enabled while the mode is active"}}
             """),
-        ["tasks"], RestorationClass.Reversible, NeedsAdmin: false,
+        [TasksField], RestorationClass.Reversible, NeedsAdmin: false,
         JsonFields.Parse("""{"tasks":[]}"""));
 
     public async Task<ModuleAvailability> AvailableAsync(CancellationToken ct) =>
@@ -37,14 +38,14 @@ internal sealed class ScheduledTaskModule(ITaskScheduler tasks, IAdminBroker bro
     public async Task<IReadOnlyDictionary<string, IReadOnlyList<DiscoveredItem>>> DiscoverAsync(CancellationToken ct)
     {
         var lists = new Dictionary<string, IReadOnlyList<DiscoveredItem>>(StringComparer.Ordinal);
-        if (await tasks.ListAsync(ct) is { } all) lists["tasks"] = [.. all.Select(p => new DiscoveredItem(p, p))];
+        if (await tasks.ListAsync(ct) is { } all) lists[TasksField] = [.. all.Select(p => new DiscoveredItem(p, p))];
         return lists;
     }
 
     public IReadOnlyList<string> Validate(JsonObject settings)
     {
         var problems = new List<string>();
-        if (settings["tasks"] is not JsonArray list) { problems.Add("tasks must be a list"); return problems; }
+        if (settings[TasksField] is not JsonArray list) { problems.Add("tasks must be a list"); return problems; }
         if (list.Any(n => n is not JsonObject)) problems.Add("every task entry must be an object");
         var entries = JsonFields.Objects(list).ToList();
         JsonFields.CheckNames(entries.Select(e => JsonFields.Str(e["path"])), "task", problems);
@@ -59,11 +60,11 @@ internal sealed class ScheduledTaskModule(ITaskScheduler tasks, IAdminBroker bro
 
     /// <summary>A task the user may not change (an administrator's or SYSTEM's) is changed by the broker: it needs its policy entry.</summary>
     public IReadOnlyList<BrokerTarget> BrokerTargets(JsonObject settings) =>
-        [.. JsonFields.Objects(settings["tasks"]).Select(e => JsonFields.Str(e["path"])).OfType<string>().Where(p => p.Length > 0)
+        [.. JsonFields.Objects(settings[TasksField]).Select(e => JsonFields.Str(e["path"])).OfType<string>().Where(p => p.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase).Select(p => new BrokerTarget(BrokerTargetKind.Task, p))];
 
     public IReadOnlyList<ResourceIntent> Expand(JsonObject settings) =>
-        [.. JsonFields.Objects(settings["tasks"])
+        [.. JsonFields.Objects(settings[TasksField])
             .Select(e => (Path: JsonFields.Str(e["path"]), Enabled: JsonFields.Bool(e["enabled"])))
             .Where(t => t.Path is { Length: > 0 } p && !p.Contains('/', StringComparison.Ordinal) && t.Enabled is not null)
             .Select(t => new ResourceIntent(Prefix + t.Path + Suffix, JsonValue.Create(t.Enabled)))];
@@ -91,8 +92,7 @@ internal sealed class ScheduledTaskModule(ITaskScheduler tasks, IAdminBroker bro
         }
         var after = await tasks.ReadEnabledAsync(path, ct);
         if (!after.Ok) return ApplyResult.Failed($"task '{path}' could not be read back: {after.Error}");
-        return JsonFields.Bool(after.Value) == want
-            ? ApplyResult.Written(JsonValue.Create(want))
-            : ApplyResult.Failed($"task '{path}' reads {(want ? "disabled" : "enabled")} after the change");
+        if (JsonFields.Bool(after.Value) == want) return ApplyResult.Written(JsonValue.Create(want));
+        return ApplyResult.Failed($"task '{path}' reads {(want ? "disabled" : "enabled")} after the change");
     }
 }

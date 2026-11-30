@@ -48,6 +48,12 @@ internal static class DtekParser
             if (!marker) marker = BlockMarkers.Any(m => line.Contains(m, StringComparison.Ordinal));
             if (csrf is not null && fact is not null) break;
         }
+        return PageOf(csrf, fact, marker, any);
+    }
+
+    /// <summary>What the lines kept from the page make of it: the schedule, or why it is blocked or of another format.</summary>
+    private static DtekPageResult PageOf(string? csrf, string? fact, bool marker, bool any)
+    {
         if (fact is null)
         {
             // The site's own page carries the token even when the schedule moved; a challenge page carries neither.
@@ -81,14 +87,21 @@ internal static class DtekParser
         at++;
         while (at < line.Length && char.IsWhiteSpace(line[at])) at++;
         if (at >= line.Length || line[at] != '{') return null;
+        return ClosedObject(line, at);
+    }
+
+    /// <summary>The object that opens at <paramref name="at"/>, up to its closing brace; null when it does not close on the line.</summary>
+    private static ReadOnlyMemory<char>? ClosedObject(string line, int at)
+    {
         int depth = 0;
-        bool inString = false;
+        bool inString = false, escaped = false;
         for (int i = at; i < line.Length; i++)
         {
             char c = line[i];
-            if (inString)
+            if (escaped) escaped = false;   // the character after a backslash in a string is passed over
+            else if (inString)
             {
-                if (c == '\\') i++;
+                if (c == '\\') escaped = true;
                 else if (c == '"') inString = false;
             }
             else if (c == '"') inString = true;
@@ -122,18 +135,7 @@ internal static class DtekParser
             foreach (var day in data.EnumerateObject())
             {
                 if (schedule.Days.Count >= DtekTime.MaxDays) return null;
-                if (!long.TryParse(day.Name, NumberStyles.None, CultureInfo.InvariantCulture, out long start) || day.Value.ValueKind != JsonValueKind.Object) return null;
-                var d = new DtekDay { Start = start };
-                foreach (var queue in day.Value.EnumerateObject())
-                {
-                    if (queue.Value.ValueKind != JsonValueKind.Object || d.Queues.Count >= MaxQueues || !IsQueue(queue.Name)) return null;
-                    foreach (var hour in queue.Value.EnumerateObject())
-                    {
-                        if (!int.TryParse(hour.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int n) || n is < 1 or > 24) return null;
-                    }
-                    d.Queues[queue.Name] = Cells(queue.Value);
-                }
-                if (d.Queues.Count == 0) return null;
+                if (FactDay(day) is not { } d) return null;
                 schedule.Days.Add(d);
             }
             if (schedule.Days.Count == 0) return null;
@@ -141,6 +143,30 @@ internal static class DtekParser
             return schedule;
         }
         catch (InvalidOperationException) { return null; }   // a name or a value that is no valid text
+    }
+
+    /// <summary>One day of <c>fact.data</c>; null when its key, a queue name or an hour is out of bounds, or it has no queue.</summary>
+    private static DtekDay? FactDay(JsonProperty day)
+    {
+        if (!long.TryParse(day.Name, NumberStyles.None, CultureInfo.InvariantCulture, out long start) || day.Value.ValueKind != JsonValueKind.Object) return null;
+        var d = new DtekDay { Start = start };
+        foreach (var queue in day.Value.EnumerateObject())
+        {
+            if (queue.Value.ValueKind != JsonValueKind.Object || d.Queues.Count >= MaxQueues || !IsQueue(queue.Name)) return null;
+            if (!HoursSound(queue.Value)) return null;
+            d.Queues[queue.Name] = Cells(queue.Value);
+        }
+        return d.Queues.Count == 0 ? null : d;
+    }
+
+    /// <summary>Every key of a queue's object is an hour from 1 to 24.</summary>
+    private static bool HoursSound(JsonElement queue)
+    {
+        foreach (var hour in queue.EnumerateObject())
+        {
+            if (!int.TryParse(hour.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int n) || n is < 1 or > 24) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -155,6 +181,11 @@ internal static class DtekParser
         using (doc)
         {
             var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                try { return Endpoint(root, out string why) is { } days ? new(DtekStatus.Ok, days, etag, false, "") : new(DtekStatus.Format, null, null, false, why); }
+                catch (InvalidOperationException) { return new(DtekStatus.Format, null, null, false, "the answer carries text that is no valid string"); }
+            }
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("fact", out var fact) || ScheduleOf(fact, "dataset") is not { } schedule)
                 return new(DtekStatus.Format, null, null, false, "the dataset has no fact of the expected shape");
             if (!root.TryGetProperty("lastUpdated", out var at) || at.ValueKind != JsonValueKind.String || !at.TryGetDateTimeOffset(out var collected))
@@ -163,6 +194,111 @@ internal static class DtekParser
             return new(DtekStatus.Ok, schedule, etag, false, "");
         }
     }
+
+    /// <summary>
+    /// Format B (design.md §11 rule 14): a root array of days <c>{ eventDate, queues: { "N.M": [{ from, to, status }] },
+    /// createdAt, scheduleApprovedSince }</c>. Queue <c>N.M</c> is <c>GPVN.M</c>; a window with <c>status</c> 1 or none is
+    /// planned off, another status is not an outage. The update time is the latest <c>scheduleApprovedSince</c>, else the
+    /// latest <c>createdAt</c>; the collection time is the read's own (the service sets it). Anything out of bounds = null
+    /// with the reason: nothing of such a body is taken in.
+    /// </summary>
+    private static DtekSchedule? Endpoint(JsonElement root, out string why)
+    {
+        var schedule = new DtekSchedule { Source = "endpoint" };
+        var dates = new HashSet<DateTime>();
+        (string Text, DateTimeOffset At)? approved = null, created = null;
+        foreach (var day in root.EnumerateArray())
+        {
+            if (schedule.Days.Count >= DtekTime.MaxDays) { why = $"over {DtekTime.MaxDays} days"; return null; }
+            if (EndpointDay(day, dates, out why) is not { } d) return null;
+            schedule.Days.Add(d);
+            approved = Latest(approved, day, "scheduleApprovedSince");
+            created = Latest(created, day, "createdAt");
+        }
+        if (schedule.Days.Count == 0) { why = "no days"; return null; }
+        if ((approved ?? created) is { } update) (schedule.Update, schedule.UpdateAt) = (update.Text, update.At);
+        schedule.Days.Sort((a, b) => a.Start.CompareTo(b.Start));
+        why = "";
+        return schedule;
+    }
+
+    /// <summary>One day of format B: its date (new among <paramref name="dates"/>) and its queues; null with the reason when out of bounds.</summary>
+    private static DtekDay? EndpointDay(JsonElement day, HashSet<DateTime> dates, out string why)
+    {
+        if (day.ValueKind != JsonValueKind.Object || !day.TryGetProperty("eventDate", out var ed) || ed.ValueKind != JsonValueKind.String
+            || !DateTime.TryParseExact(ed.GetString(), "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        { why = "a day without an eventDate of the form DD.MM.YYYY"; return null; }
+        // DtekTime.Resolve throws near DateTime's ends, and no day past 01.01.2100 is ever taken in
+        if (new DateTimeOffset(date, TimeSpan.Zero).ToUnixTimeSeconds() is < 0 or >= DtekTime.MaxDayStart)
+        { why = $"eventDate {Clean(ed.GetString(), MaxUpdateText)} out of range"; return null; }
+        if (!dates.Add(date)) { why = $"eventDate {Clean(ed.GetString(), MaxUpdateText)} repeated"; return null; }
+        if (!day.TryGetProperty("queues", out var queues) || queues.ValueKind != JsonValueKind.Object) { why = "a day without queues"; return null; }
+        var d = new DtekDay { Start = DtekTime.Resolve(date, DtekTime.Kyiv, earlier: true).ToUnixTimeSeconds() };
+        if (!EndpointQueues(queues, d, out why)) return null;
+        if (d.Queues.Count == 0) { why = "a day without queues"; return null; }
+        return d;
+    }
+
+    /// <summary>A day's queues of format B into <paramref name="d"/>; false with the reason at the first one out of bounds.</summary>
+    private static bool EndpointQueues(JsonElement queues, DtekDay d, out string why)
+    {
+        why = "";
+        foreach (var queue in queues.EnumerateObject())
+        {
+            string name = queue.Name.StartsWith("GPV", StringComparison.Ordinal) ? queue.Name : "GPV" + queue.Name;
+            if (d.Queues.Count >= MaxQueues) { why = $"over {MaxQueues} queues"; return false; }
+            if (!IsQueue(name)) { why = $"an unknown queue name {Clean(queue.Name, DtekSnapshot.MaxName)}"; return false; }
+            if (d.Queues.ContainsKey(name)) { why = $"two queues named {name}"; return false; }
+            if (OffCells(queue.Value, out why) is not { } cells) return false;
+            d.Queues[name] = cells;
+        }
+        return true;
+    }
+
+    /// <summary>The later of <paramref name="best"/> and the day's <paramref name="key"/> read as Kyiv time; an unreadable value counts for nothing.</summary>
+    private static (string, DateTimeOffset)? Latest((string Text, DateTimeOffset At)? best, JsonElement day, string key)
+    {
+        if (!day.TryGetProperty(key, out var v) || v.ValueKind != JsonValueKind.String) return best;
+        string text = Clean(v.GetString(), MaxUpdateText);
+        return ParseDate(text, DtekTime.Kyiv) is { } at && (best is null || at > best.Value.At) ? (text, at) : best;
+    }
+
+    /// <summary>A queue's windows as 24 cells: half hours on the grid, <c>to</c> after <c>from</c> (<c>00:00</c> = the day's end); null with the reason otherwise.</summary>
+    private static string? OffCells(JsonElement windows, out string why)
+    {
+        if (windows.ValueKind != JsonValueKind.Array) { why = "a queue whose windows are no list"; return null; }
+        var off = new bool[48];
+        foreach (var w in windows.EnumerateArray())
+        {
+            if (!MarkWindow(w, off, out why)) return null;
+        }
+        why = "";
+        return string.Create(24, off, static (span, o) =>
+        {
+            for (int n = 0; n < 24; n++) span[n] = (o[2 * n], o[2 * n + 1]) switch { (true, true) => '0', (true, false) => 'f', (false, true) => 's', _ => '1' };
+        });
+    }
+
+    /// <summary>One window of a queue: its half hours marked off when it is planned off; false with the reason when it is out of bounds.</summary>
+    private static bool MarkWindow(JsonElement w, bool[] off, out string why)
+    {
+        if (w.ValueKind != JsonValueKind.Object) { why = "a window that is no object"; return false; }
+        int status = 1;
+        if (w.TryGetProperty("status", out var s) && (s.ValueKind != JsonValueKind.Number || !s.TryGetInt32(out status))) { why = "a window whose status is no whole number"; return false; }
+        if (HalfHour(w, "from") is not int from || HalfHour(w, "to") is not int to) { why = "a window whose from or to is not HH:MM on the half hour"; return false; }
+        if (to == 0 && from > 0) to = 48;
+        if (to <= from) { why = "a window whose to is not after its from"; return false; }
+        why = "";
+        if (status != 1) return true;
+        for (int i = from; i < to; i++) off[i] = true;
+        return true;
+    }
+
+    /// <summary>"HH:MM" on the half-hour grid as half hours since midnight; null when it is not.</summary>
+    private static int? HalfHour(JsonElement w, string key) =>
+        w.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+        && TimeOnly.TryParseExact(v.GetString(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) && t.Minute % 30 == 0
+            ? t.Hour * 2 + t.Minute / 30 : null;
 
     /// <summary>24 characters, one per hour; an hour that is missing or not a known word is <c>?</c>.</summary>
     private static string Cells(JsonElement hours) => string.Create(24, hours, static (span, h) =>
@@ -174,11 +310,7 @@ internal static class DtekParser
     });
 
     /// <summary>The cell's code without building its string: a value that is no valid text is unknown like any other word.</summary>
-    private static char Code(JsonElement cell)
-    {
-        foreach (var word in Words) if (cell.ValueEquals(word)) return Code(word);
-        return '?';
-    }
+    private static char Code(JsonElement cell) => Code(Array.Find(Words, w => cell.ValueEquals(w)));
 
     private static readonly string[] Words = ["yes", "no", "first", "second", "maybe", "mfirst", "msecond"];
 
@@ -227,28 +359,31 @@ internal static class DtekParser
     /// <summary>Bounded: queue names of the distributor's form only, at most 24; the outage texts cleaned and cut to 120 characters.</summary>
     private static DtekHouseResult HouseOf(JsonElement root, string house)
     {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("result", out var ok) || ok.ValueKind != JsonValueKind.True
+            || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+            return new(DtekStatus.Format, null, "the address answer has no result/data");
+        JsonElement? found = null;
+        foreach (var h in data.EnumerateObject())
         {
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("result", out var ok) || ok.ValueKind != JsonValueKind.True
-                || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
-                return new(DtekStatus.Format, null, "the address answer has no result/data");
-            JsonElement? found = null;
-            foreach (var h in data.EnumerateObject())
-            {
-                if (string.Equals(h.Name.Trim(), house.Trim(), StringComparison.OrdinalIgnoreCase)) { found = h.Value; break; }
-            }
-            if (found is not { ValueKind: JsonValueKind.Object } e) return new(DtekStatus.Format, null, "the configured house is not in the street's answer");
-            var queues = new List<string>();
-            if (e.TryGetProperty("sub_type_reason", out var q) && q.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in q.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { } name && IsQueue(name) && !queues.Contains(name) && queues.Count < MaxQueues) queues.Add(name);
-                }
-            }
-            string Text(string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? Clean(v.GetString(), MaxSiteText) : "";
-            string kind = Text("sub_type");
-            return new(DtekStatus.Ok, new DtekHouse { Queues = [.. queues], Kind = kind.Length > 0 ? kind : Text("type"), StartText = Text("start_date"), EndText = Text("end_date") }, "");
+            if (string.Equals(h.Name.Trim(), house.Trim(), StringComparison.OrdinalIgnoreCase)) { found = h.Value; break; }
         }
+        if (found is not { ValueKind: JsonValueKind.Object } e) return new(DtekStatus.Format, null, "the configured house is not in the street's answer");
+        var queues = SiteQueues(e);
+        string Text(string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? Clean(v.GetString(), MaxSiteText) : "";
+        string kind = Text("sub_type");
+        return new(DtekStatus.Ok, new DtekHouse { Queues = [.. queues], Kind = kind.Length > 0 ? kind : Text("type"), StartText = Text("start_date"), EndText = Text("end_date") }, "");
+    }
+
+    /// <summary>The house's queues the site names: distributor-form names only, no repeats, at most 24.</summary>
+    private static List<string> SiteQueues(JsonElement house)
+    {
+        var queues = new List<string>();
+        if (!house.TryGetProperty("sub_type_reason", out var q) || q.ValueKind != JsonValueKind.Array) return queues;
+        foreach (var item in q.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } name && IsQueue(name) && !queues.Contains(name) && queues.Count < MaxQueues) queues.Add(name);
+        }
+        return queues;
     }
 
     private static readonly string[] DateFormats =

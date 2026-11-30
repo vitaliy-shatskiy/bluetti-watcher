@@ -227,9 +227,9 @@ internal sealed class OpenRgbSdk(string configuredPath, TimeProvider time) : IOp
             {
                 await _stream.WriteAsync(OpenRgbPackets.Packet(device, id, payload), cts.Token);
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
             {
-                throw new TimeoutException($"OpenRGB request {id} could not be sent within {CallBudget.TotalSeconds:0} s");
+                throw new TimeoutException($"OpenRGB request {id} could not be sent within {CallBudget.TotalSeconds:0} s", e);
             }
         }
 
@@ -249,9 +249,9 @@ internal sealed class OpenRgbSdk(string configuredPath, TimeProvider time) : IOp
                     if (got == id) return payload;
                 }
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
             {
-                throw new TimeoutException($"no answer to OpenRGB request {id} within {CallBudget.TotalSeconds:0} s");
+                throw new TimeoutException($"no answer to OpenRGB request {id} within {CallBudget.TotalSeconds:0} s", e);
             }
             catch (EndOfStreamException e)
             {

@@ -47,29 +47,7 @@ internal static class BrokerCommands
         if (!File.Exists(paths.Policy)) return $"no policy at {paths.Policy}: install.ps1 -Broker -Apply (elevated) writes it";
         var policy = BrokerPolicy.Parse(File.ReadAllText(paths.Policy), out string error);
         if (policy is null) return $"the policy {paths.Policy} is not valid ({error}); it was not changed";
-        BrokerPolicy next;
-        switch (kind)
-        {
-            case "service":
-                if (!BrokerPolicy.Matches(BrokerPolicy.ServiceNamePattern(), name)) return $"'{name}' is not a service key name";
-                next = policy.AllowsService(name) ? policy : policy with { Services = [.. policy.Services, name] };
-                break;
-            case "task":
-                if (!BrokerPolicy.Matches(BrokerPolicy.TaskNamePattern(), name)) return $"'{name}' is not a scheduled task's full name";
-                next = policy.ListedTask(name) is not null ? policy : policy with { Tasks = [.. policy.Tasks, name] };
-                break;
-            case "profile":
-                if (!BrokerPolicy.Matches(BrokerPolicy.ProfileNamePattern(), name)) return $"'{name}' is not a .nip file name";
-                if (!File.Exists(Path.Combine(paths.Profiles, name))) return $"put {name} into {paths.Profiles} first";
-                next = policy.AllowsProfile(name) ? policy : policy with { Profiles = [.. policy.Profiles, name] };
-                break;
-            case "inspector":
-                if (!BrokerCore.AdminOnlyLocation(name, paths) || !File.Exists(name)) return $"'{name}' is not an existing exe under Program Files or {paths.Root}";
-                next = policy with { ProfileInspector = Path.GetFullPath(name) };
-                break;
-            default:
-                return $"unknown kind '{kind}': service, task, profile or inspector";
-        }
+        if (Allowed(policy, paths, kind, name, out var next) is { } refused) return refused;
         string tmp = paths.Policy + ".tmp";
         File.WriteAllText(tmp, next.ToJson());
         // A file an elevated admin writes may be owned by that user, whose implicit rights the broker refuses: Administrators own it.
@@ -79,6 +57,41 @@ internal static class BrokerCommands
         info.SetAccessControl(security);
         File.Move(tmp, paths.Policy, overwrite: true);
         done = $"allowed {kind} {name} in {paths.Policy}";
+        return null;
+    }
+
+    /// <summary><paramref name="policy"/> with <paramref name="name"/> allowed as <paramref name="kind"/> · the problem, or null.</summary>
+    private static string? Allowed(BrokerPolicy policy, BrokerPaths paths, string kind, string name, out BrokerPolicy next)
+    {
+        next = policy;
+        switch (kind)
+        {
+            case "service":
+                if (!RegexTimeout.Matches(BrokerPolicy.ServiceNamePattern(), name)) return $"'{name}' is not a service key name";
+                next = policy.AllowsService(name) ? policy : policy with { Services = [.. policy.Services, name] };
+                return null;
+            case "task":
+                if (!RegexTimeout.Matches(BrokerPolicy.TaskNamePattern(), name)) return $"'{name}' is not a scheduled task's full name";
+                next = policy.ListedTask(name) is not null ? policy : policy with { Tasks = [.. policy.Tasks, name] };
+                return null;
+            case "profile":
+                return AllowedProfile(policy, paths, name, out next);
+            case "inspector":
+                if (!BrokerCore.AdminOnlyLocation(name, paths) || !File.Exists(name)) return $"'{name}' is not an existing exe under Program Files or {paths.Root}";
+                next = policy with { ProfileInspector = Path.GetFullPath(name) };
+                return null;
+            default:
+                return $"unknown kind '{kind}': service, task, profile or inspector";
+        }
+    }
+
+    /// <summary>A .nip file already in the profiles folder allowed · the problem, or null.</summary>
+    private static string? AllowedProfile(BrokerPolicy policy, BrokerPaths paths, string name, out BrokerPolicy next)
+    {
+        next = policy;
+        if (!RegexTimeout.Matches(BrokerPolicy.ProfileNamePattern(), name)) return $"'{name}' is not a .nip file name";
+        if (!File.Exists(Path.Combine(paths.Profiles, name))) return $"put {name} into {paths.Profiles} first";
+        next = policy.AllowsProfile(name) ? policy : policy with { Profiles = [.. policy.Profiles, name] };
         return null;
     }
 }

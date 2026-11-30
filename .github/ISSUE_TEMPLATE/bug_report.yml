@@ -12,7 +12,7 @@ body:
     attributes:
       label: Bluetti Watcher version
       description: "`version` from http://127.0.0.1:18940/api/health, or the release zip's name."
-      placeholder: 1.1.0
+      placeholder: 2.0.0
     validations:
       required: true
   - type: input
@@ -27,7 +27,7 @@ body:
     id: model
     attributes:
       label: Station model
-      description: The `type` in config.json and the model printed on the station.
+      description: The model the dashboard names and the one printed on the station.
       placeholder: AC200PL
     validations:
       required: true
@@ -38,7 +38,7 @@ body:
       options:
         - Bluetooth LE only
         - Bluetooth LE with the cloud fallback
-        - Mostly the cloud fallback (Bluetooth does not answer)
+        - The BLUETTI cloud only, or mostly
         - Not sure
     validations:
       required: true

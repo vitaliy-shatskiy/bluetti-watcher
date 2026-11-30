@@ -60,7 +60,7 @@ internal sealed class DisplayOffTimeoutModule(IPowerSchemes schemes) : IActionMo
         })];
     }
 
-    private static PowerSource? SourceOf(string key) => Fields.Where(f => f.Key == key).Select(f => (PowerSource?)f.Source).FirstOrDefault();
+    private static PowerSource? SourceOf(string key) => Fields.Where(f => string.Equals(f.Key, key, StringComparison.Ordinal)).Select(f => (PowerSource?)f.Source).FirstOrDefault();
 
     public Task<ResourceRead> ReadAsync(string resourceKey, CancellationToken ct) =>
         Task.FromResult(SourceOf(resourceKey) is { } source

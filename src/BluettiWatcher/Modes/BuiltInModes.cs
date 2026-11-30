@@ -40,7 +40,7 @@ internal static class BuiltInModes
     {
         ArgumentNullException.ThrowIfNull(config);
         var pm = PowerModeSwitch.ReadConfig(config.FlagFile);
-        string? normalPlan = pm.ReturnPlan == "previous" ? null : pm.ReturnPlan;
+        string? normalPlan = string.Equals(pm.ReturnPlan, "previous", StringComparison.Ordinal) ? null : pm.ReturnPlan;
         bool hibernate = !File.Exists(NoHibernatePath(config));
         string Command(string key) => string.IsNullOrWhiteSpace(config.Actions?.GetValueOrDefault(key)) ? "" : key;
         return Build(normalPlan, pm.GpuCap, config.MainsLostSec, config.MainsBackSec, hibernate, Command(StateActions.Eco), Command(StateActions.Normal));
@@ -57,7 +57,7 @@ internal static class BuiltInModes
     }
 
     /// <summary>A built-in mode as a fresh install has it (the target of re-adding one missing from a stored file).</summary>
-    public static Mode Fresh(string id) => Defaults(0, 0).Modes.First(m => m.Id == id);
+    public static Mode Fresh(string id) => Defaults(0, 0).Modes.First(m => string.Equals(m.Id, id, StringComparison.Ordinal));
 
     private static ModesSettings Build(string? normalPlan, bool gpuCap, int mainsLostSec, int mainsBackSec, bool autoHibernate,
         string enterCommand, string leaveCommand) => new()

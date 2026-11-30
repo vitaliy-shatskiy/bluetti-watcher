@@ -26,7 +26,7 @@ internal static class JsonNumber
     public static bool TryWhole(JsonNode? node, long min, long max, out long value)
     {
         value = 0;
-        if (!TryDouble(node, out double d) || d != Math.Floor(d) || d < min || d > max) return false;
+        if (!TryDouble(node, out double d) || !double.IsInteger(d) || d < min || d > max) return false;
         value = (long)d;
         return true;
     }

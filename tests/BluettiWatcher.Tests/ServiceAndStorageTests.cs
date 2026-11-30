@@ -48,10 +48,13 @@ internal sealed class FakeActions : IPowerModeActions
     public bool FailLift { get; set; }
 
     public TimeSpan Delay { get; set; }
+    /// <summary>Every command waits for it when set: a mode change holding the service's gate.</summary>
+    public TaskCompletionSource? Hold { get; set; }
 
     private async Task<ActionResult> R(string name, bool fail)
     {
         if (Delay > TimeSpan.Zero) await Task.Delay(Delay);
+        if (Hold is { } hold) await hold.Task;
         Calls.Add(name);
         return new ActionResult(!fail, fail ? 2 : 0, name, fail ? "COULD NOT RUN" : "ok");
     }

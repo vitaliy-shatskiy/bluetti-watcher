@@ -55,7 +55,7 @@ internal sealed class PowerPlanModule(IPowerSchemes schemes) : IActionModule
 
     public Task<ResourceRead> ReadAsync(string resourceKey, CancellationToken ct)
     {
-        if (resourceKey != ActivePlanKey) return Task.FromResult(ResourceRead.Failed($"unknown resource {resourceKey}"));
+        if (!string.Equals(resourceKey, ActivePlanKey, StringComparison.Ordinal)) return Task.FromResult(ResourceRead.Failed($"unknown resource {resourceKey}"));
         return Task.FromResult(schemes.ActivePlan() is { } g ? ResourceRead.Of(g.ToString("D")) : ResourceRead.Failed("the active power plan could not be read"));
     }
 
@@ -65,7 +65,7 @@ internal sealed class PowerPlanModule(IPowerSchemes schemes) : IActionModule
     public async Task<ApplyResult> ApplyAsync(ResourceIntent intent, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(intent);
-        if (intent.Key != ActivePlanKey) return ApplyResult.Failed($"unknown resource {intent.Key}");
+        if (!string.Equals(intent.Key, ActivePlanKey, StringComparison.Ordinal)) return ApplyResult.Failed($"unknown resource {intent.Key}");
         if (!Guid.TryParse(JsonNumber.Text(intent.Target), out var plan)) return ApplyResult.Failed($"not a plan GUID: {intent.Target?.ToJsonString()}");
         var plans = schemes.ListPlans();
         if (plans is null) return ApplyResult.Failed("the power plans could not be read");

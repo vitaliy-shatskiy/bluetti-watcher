@@ -3,7 +3,7 @@
 // The page is src/BluettiWatcher/Web/station.html as shipped; only its /api/* answers are demo data (demo-data.mjs).
 // Screenshots at device scale 2, each kept for the wall time until the next one (no lossy screencast). A 904 px
 // viewport is the narrowest desktop layout (the 900 px breakpoint), so the README's width="820" shrinks it by 0.91
-// only: 12 px text shows at 11 px. 890 px tall = the header, the tiles and the chart, the rest of the page cut off.
+// only: 12 px text shows at 11 px. 1230 px tall = the header, the tiles, the outage card and the chart, the rest cut off.
 // Capture starts once the page has drawn: the first frame is the full dashboard.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,8 +13,10 @@ import { ORIGIN, START, CUT_AT, serve } from './demo-data.mjs';
 import { encode, lossless } from './gif.mjs';
 
 const HERE = import.meta.dirname;
-const SIZE = { width: 904, height: 890 };
-const END = CUT_AT + 420; // seven hours into the cut, the charge near the stop level
+const SIZE = { width: 904, height: 1230 };
+// Almost seven hours into the cut, the charge near the stop level; the last step (01:24) stays inside the planned outage
+// (18:30-01:30), so the outage card keeps its forecast to the end.
+const END = CUT_AT + 414;
 
 let minute = 20;
 const dir = mkdtempSync(join(tmpdir(), 'bw-demo-'));
@@ -40,10 +42,11 @@ try {
   await hold(800);
   // Each step: the simulated clock moves, the page polls as it does every minute. Slow around the cut, fast on battery.
   while (minute < END) {
-    minute += minute < CUT_AT - 2 ? 2 : minute < CUT_AT + 6 ? 1 : 12;
+    // 30-minute steps on battery: every step repaints most of the page, so fewer steps keep the animation within budget
+    minute += minute < CUT_AT - 2 ? 2 : minute < CUT_AT + 6 ? 1 : 30;
     await page.clock.setFixedTime(START + minute * 60000);
     await page.evaluate(() => Promise.all([load(true), mpRefresh()]));   // the page's own poll: the reading and the modes view
-    await hold(minute >= CUT_AT && minute <= CUT_AT + 6 ? 900 : 450);
+    await hold(minute >= CUT_AT && minute <= CUT_AT + 6 ? 900 : 700);
   }
   await hold(1800);
   frames.push({ at: Date.now() - t0 });
@@ -57,7 +60,7 @@ for (let i = 0; i < frames.length - 1; i++) list.push(`file '${frames[i].file.re
 list.push(`file '${frames.at(-2).file.replaceAll('\\', '/')}'`);
 writeFileSync(join(dir, 'frames.txt'), list.join('\n'));
 const src = lossless(['-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'), '-fps_mode', 'vfr'], join(dir, 'frames.mkv'));
-const r = encode(src, { out: join(HERE, 'demo'), width: 1640, fps: 12, budget: 5 * 1024 * 1024 });
+const r = encode(src, { out: join(HERE, 'demo'), width: 1640, fps: 6, budget: 1024 * 1024 });   // the README check's budget for an animation
 console.log(`record-demo: ${frames.length - 1} screenshots over ${(frames.at(-1).at / 1000).toFixed(1)} s`);
 rmSync(dir, { recursive: true, force: true });
 if (!r.ok) process.exitCode = 1;

@@ -14,12 +14,14 @@ installed Google Chrome; the video scripts need `ffmpeg` on PATH. Every script w
 |---|---|---|
 | `hero-light.svg`, `hero-dark.svg`, `flow-light.svg`, `flow-dark.svg` | Animated hero; battery through one cut at the default thresholds | `node draw.mjs` (or `npm run draw`; no packages) |
 | `demo.webp`, `demo.mp4` | The real dashboard through a simulated cut | `node record-demo.mjs` (or `npm run demo`) |
-| `screen-uk.png`, `screen-mobile.png` | The real dashboard, framed: Ukrainian desktop, English phone | `node capture-screens.mjs` |
+| `screen-uk.png`, `screen-mobile.png`, `setup.png`, `setup-uk.png` | The real dashboard, framed: Ukrainian desktop, English phone; the first-run setup card with one found station, per README language | `node capture-screens.mjs` |
+| `../social-preview.png` | The link card of the repository, uploaded by hand in its Settings | `node social.mjs` |
 | `explainer/explainer.webp`, `.mp4`, `explainer/explainer-uk.webp`, `.mp4` | A power cut in six steps (`explainer/explainer.html`) | `node explainer/render.mjs` |
 | `../demos/cli.webp`, `../demos/cli.mp4` | `--help`, `power-mode status` on a demo flag, `--version` | From the repo root: `vhs docs/demos/cli.tape; node docs/media/gif.mjs docs/demos/cli-source.gif --out docs/demos/cli --fps 25` (vhs, ttyd and ffmpeg on PATH, the exe installed) |
 
 - `demo-data.mjs` is the demo station both dashboard scripts serve (the readings, the power modes as a fresh install has
-  them with Auto following the cut, the notification switches): every `/api/*` request is answered inside the
+  them with Auto following the cut, the notification switches, the cut as a planned outage of an invented queue, the
+  reading sources, the schedule address, and the setup card's one invented station): every `/api/*` request is answered inside the
   browser, on a port that is not the service's, so nothing reaches a running service.
 - `gif.mjs` turns a lossless video into an animated WebP (or `--format gif`) plus an MP4 within a 5 MB budget
   (`node gif.mjs <video> [--out <path>] [--format webp|gif] [--width 1640] [--fps 12] [--budget-mb 5]`; Node 20+,
@@ -29,6 +31,7 @@ installed Google Chrome; the video scripts need `ffmpeg` on PATH. Every script w
 
 - Capture at device scale 2 and encode at twice the README's display width (`width="820"` -> 1640 px).
 - Keep the smallest text about 11-12 px on screen: capture at a viewport near the display width, never a wide page
-  shrunk. The dashboard runs at 904 x 890, its narrowest desktop layout, cut to the header, tiles and chart.
+  shrunk. The dashboard runs at 904 x 1230, its narrowest desktop layout, cut to the header, tiles, outage card
+  and chart.
 - Feed `gif.mjs` PNG frames or FFV1, never H.264: its 4:2:0 chroma blurs coloured text.
 - The first frame is a complete picture.

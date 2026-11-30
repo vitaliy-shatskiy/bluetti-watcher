@@ -46,21 +46,7 @@ internal sealed class CloudLogin(StationConfig config, HttpMessageHandler handle
     {
         string state = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
         var answer = new TaskCompletionSource<(string? Code, string Why)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<HttpResponse> Catch(HttpRequest r, CancellationToken _)
-        {
-            if (r.Path != CallbackPath) return Task.FromResult(HttpResponse.Text(404, "not found"));
-            if (!r.Query.TryGetValue("state", out var s) || s != state) return Task.FromResult(HttpResponse.Text(400, "this login was not started here"));
-            if (r.Query.TryGetValue("code", out var code) && code.Length > 0)
-            {
-                answer.TrySetResult((code, ""));
-                return Task.FromResult(HttpResponse.Text(200, "Bluetti Watcher: signed in. You can close this tab."));
-            }
-            string error = r.Query.TryGetValue("error", out var e) ? e : "no code";
-            answer.TrySetResult((null, $"the login answered: {error}"));
-            return Task.FromResult(HttpResponse.Text(400, $"Bluetti Watcher: the login failed ({error})."));
-        }
-
-        using var server = new MiniHttpServer(IPAddress.Loopback, 0, Catch, _ => { });
+        using var server = new MiniHttpServer(IPAddress.Loopback, 0, (r, _) => CatchAsync(r, state, answer), _ => { });
         try { server.Start(); }
         catch (System.Net.Sockets.SocketException e)
         {
@@ -102,6 +88,21 @@ internal sealed class CloudLogin(StationConfig config, HttpMessageHandler handle
             await stop.CancelAsync();
             await serving;
         }
+    }
+
+    /// <summary>The one-shot catcher: the browser's return with this login's <paramref name="state"/> hands its code to <paramref name="answer"/>.</summary>
+    private static Task<HttpResponse> CatchAsync(HttpRequest r, string state, TaskCompletionSource<(string? Code, string Why)> answer)
+    {
+        if (!string.Equals(r.Path, CallbackPath, StringComparison.Ordinal)) return Task.FromResult(HttpResponse.Text(404, "not found"));
+        if (!r.Query.TryGetValue("state", out var s) || !string.Equals(s, state, StringComparison.Ordinal)) return Task.FromResult(HttpResponse.Text(400, "this login was not started here"));
+        if (r.Query.TryGetValue("code", out var code) && code.Length > 0)
+        {
+            answer.TrySetResult((code, ""));
+            return Task.FromResult(HttpResponse.Text(200, "Bluetti Watcher: signed in. You can close this tab."));
+        }
+        string error = r.Query.TryGetValue("error", out var e) ? e : "no code";
+        answer.TrySetResult((null, $"the login answered: {error}"));
+        return Task.FromResult(HttpResponse.Text(400, $"Bluetti Watcher: the login failed ({error})."));
     }
 
     /// <summary>The code for a token pair; the reason names the failure's kind only, never a token or the answer's text.</summary>

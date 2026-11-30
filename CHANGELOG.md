@@ -6,6 +6,65 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-30
+
+### Added
+
+- A setup card comes first on the page while nothing can read a station. "Find by Bluetooth" lists the stations nearby,
+  "Pick from my BLUETTI account" lists the stations of your account by model (no Bluetooth needed); one click saves the
+  one you pick. Each failure says what to do, and a saved station with no reading after two minutes says what to check.
+  "Change station" on the Reading source card opens the card again.
+- Reading source card: one switch per source (Bluetooth, BLUETTI cloud) with its state and what keeps it from reading,
+  in place of the Auto, Bluetooth and Cloud buttons. With every source off the service runs without a station:
+  automatic eco and hibernate do not act, and the page says so.
+- Outage schedule: the planned outages of the last 30 days as striped bands on the battery chart; during a cut, the
+  charge expected when mains returns ("The battery lasts until 18:00, about 42% left"); today's and tomorrow's outages
+  as a list, the 24-hour grid under "Details"; a button that checks the schedule now.
+- Outage schedule: its address is set on the Settings card, under "More settings" (an empty field returns to
+  `config.json`). A second format is read: a list of days per queue (for example Prykarpattiaoblenergo,
+  `https://be-svitlo.oe.if.ua/schedule-by-queue?queue=4.1`). A schedule without your queue says so.
+- The charts and the charge ring answer the keyboard and a tap; explanations that were tooltips are text.
+- API (docs/api.md): `/api/reading-sources`, `/api/setup/models`, `/api/setup/scan`, `/api/setup/cloud-devices`,
+  `/api/setup/station`, `/api/settings/outage-schedule` and its `/refresh`. `/api/health` has `sources` (`on`, `off`,
+  `setup`); `dtekWatcher` in `/api/now` has `planned` and `socAtReturn`; `/api/modes` actions may have `code`.
+- Files in the data directory: `station.json` (the station picked on the page, wins over `mac` and `type` in
+  `config.json`) and `outage-source.json` (the schedule address, wins over `dtekWatcher.datasetUrl` and turns the module
+  on). With one deleted, `config.json` applies again.
+- Thanks to sPYfromFranik for the ideas in their fork.
+
+### Changed
+
+- `install.ps1` needs no `-Mac` and no `-CapacityWh`: the setup card finds the station, the capacity defaults to 2304 Wh.
+  With no `mac` and a cloud sign-in, the cloud alone reads the station.
+- The release zip holds only what running and setup need; its links to other documents and images go to GitHub.
+- Downgrade to 1.10.6: it does not read the new `reading-source.json` (logged, `config.json` applies) nor a station
+  picked on the page: put the station's `mac` and `type` into `config.json` first.
+- API: `POST /api/reading-source` saves a choice that leaves nothing to poll instead of refusing it with 409.
+  `readingSource` in `/api/health` and `/api/cloud` may be `off`. In `dtekWatcher`, `source` may be `endpoint` and
+  `queuesSource` `schedule`.
+- Page header: a silent station shows its model, its last reading and for how long it has been silent; a service that
+  stops answering greys the live values and says since when; the dry run reads "Test mode, nothing is switched".
+- Page: one "Load, selected range" card in place of two; "Show all" in the power cuts table, where a cut with no measured
+  end reads "at least"; the chart's legend names the emergency and stop lines; the hibernate row names its level.
+- Page wording: the DTEK Watcher card is "Outage schedule", "As in the settings file" is "Back to the default source";
+  no configuration keys or service text (a copy icon holds the service's own words); one style for dates and numbers.
+
+### Fixed
+
+- `--dry-run` no longer applies or restores the power modes' actions (power plan, GPU limit, services and the rest): it
+  logs what it would do. It leaves nothing a later real run acts on: the modes' settings and journal, the decision
+  state, the wake and the events of what it decided are not written. Readings, cloud history, learned values and the
+  outage schedule still are.
+- Page: with no reading in the last 26 hours the history cards are drawn from the stored history instead of staying
+  empty, and the chart opens on a range that holds the last reading.
+- Power modes: the mode editor and the Auto rules keep the keyboard, the caret and the typed text when the page refreshes
+  or a save is refused; an editor open on a mode deleted on another page stays and says so.
+- Power modes: an action with no command set up says so instead of "does not work on this PC".
+- Page: "service not answering" under the mode buttons goes once the service answers again.
+- Page: the number steppers of Power modes are as tall as their buttons; the energy chart's unit is clear of the bars.
+- Page: "Sign out" of the cloud shows only while a token is held.
+- Phones: at 320 px the page is no longer wider than the screen, and the mode buttons are not cut.
+
 ## [1.10.6] - 2026-11-21
 
 ### Changed
@@ -693,7 +752,11 @@ with `-Apply`. Requirements and details: [README](https://github.com/vitaliy-sha
 
 Source at this tag: [v1.0.0](https://github.com/vitaliy-shatskiy/bluetti-watcher/tree/v1.0.0)
 
-[Unreleased]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.3...HEAD
+[Unreleased]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.6...v2.0.0
+[1.10.6]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.5...v1.10.6
+[1.10.5]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.4...v1.10.5
+[1.10.4]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.3...v1.10.4
 [1.10.3]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.0...v1.10.1

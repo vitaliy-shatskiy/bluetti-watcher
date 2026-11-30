@@ -1,10 +1,5 @@
 namespace BluettiWatcher;
 
-internal enum CliAction { Run, CloudLogin, Hook, Help, Version, Error, PowerMode, Broker, BrokerAllow }
-
-/// <summary>What the command line asks for; <see cref="Message"/> is the argument error for <see cref="CliAction.Error"/>.</summary>
-internal sealed record CliRequest(CliAction Action, string Message = "");
-
 /// <summary>The command line of the exe: which command it is, the usage text, the argument errors.</summary>
 internal static class Cli
 {
@@ -28,7 +23,7 @@ internal static class Cli
           --port <n>             port of the page on 127.0.0.1 (default: 18940)
           --flag <file>          power-mode flag file
           --power-mode <script>  path of power-mode.ps1
-          --dry-run              decide and log, never hibernate
+          --dry-run              decide and log; run no command, mode action or hibernation
           --no-tray              no notification-area icon and no Windows notifications
           --cloud-login          sign in to the BLUETTI cloud (opens the browser, prints no token)
           --version              print the version
@@ -50,13 +45,13 @@ internal static class Cli
     internal static CliRequest Parse(string[] args)
     {
         // The switch takes its own arguments, PowerShell style (power-mode.ps1 forwards them unchanged).
-        if (args.Length > 0 && args[0] == "power-mode") return new CliRequest(CliAction.PowerMode);
+        if (args.Length > 0 && string.Equals(args[0], "power-mode", StringComparison.Ordinal)) return new CliRequest(CliAction.PowerMode);
         // The broker verbs take nothing else: a run of the SYSTEM task, or one policy edit.
-        if (args.Length == 1 && args[0] == "--broker") return new CliRequest(CliAction.Broker);
-        if (args.Length > 0 && args[0] == "--broker-allow") return new CliRequest(CliAction.BrokerAllow);
+        if (args.Length == 1 && string.Equals(args[0], "--broker", StringComparison.Ordinal)) return new CliRequest(CliAction.Broker);
+        if (args.Length > 0 && string.Equals(args[0], "--broker-allow", StringComparison.Ordinal)) return new CliRequest(CliAction.BrokerAllow);
         if (args.Any(HelpTokens.Contains)) return new CliRequest(CliAction.Help);
         // The hook runs on every Claude Code event: whatever follows the word, it runs and exits 0 (an exit 2 blocks a prompt).
-        if (args.Length > 0 && args[0] == "hook") return new CliRequest(CliAction.Hook);
+        if (args.Length > 0 && string.Equals(args[0], "hook", StringComparison.Ordinal)) return new CliRequest(CliAction.Hook);
         try
         {
             var flags = StationConfig.ParseArgs(args);
@@ -113,5 +108,3 @@ internal static class Cli
         return new CliOutcome(null, config);
     }
 }
-
-internal sealed record CliOutcome(int? Exit, StationConfig? Config);

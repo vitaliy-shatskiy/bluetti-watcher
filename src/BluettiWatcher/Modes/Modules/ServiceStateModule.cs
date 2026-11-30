@@ -13,6 +13,7 @@ namespace BluettiWatcher.Modes.Modules;
 internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker broker, TimeProvider time) : IActionModule, IBrokerTargets
 {
     public const string Id = "service.state";
+    private const string ServicesField = "services";
     private const string Prefix = "service/";
     private const string RunningSuffix = "/running";
     private const string StartTypeSuffix = "/startType";
@@ -38,7 +39,7 @@ internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker b
              "services.running":{"widget":"checkbox","label":"Running while the mode is active"},
              "services.startType":{"widget":"select","label":"Start type while the mode is active"}}
             """),
-        ["services"], RestorationClass.Reversible, NeedsAdmin: true,
+        [ServicesField], RestorationClass.Reversible, NeedsAdmin: true,
         JsonFields.Parse("""{"services":[]}"""));
 
     public Task<ModuleAvailability> AvailableAsync(CancellationToken ct) =>
@@ -48,7 +49,7 @@ internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker b
     {
         var lists = new Dictionary<string, IReadOnlyList<DiscoveredItem>>(StringComparer.Ordinal);
         if (services.List() is { } all)
-            lists["services"] = [.. all.OrderBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase)
+            lists[ServicesField] = [.. all.OrderBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .Select(s => new DiscoveredItem(s.Name, $"{s.DisplayName} ({StateWord(s.State)})"))];
         return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<DiscoveredItem>>>(lists);
     }
@@ -56,7 +57,7 @@ internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker b
     public IReadOnlyList<string> Validate(JsonObject settings)
     {
         var problems = new List<string>();
-        if (settings["services"] is not JsonArray list) { problems.Add("services must be a list"); return problems; }
+        if (settings[ServicesField] is not JsonArray list) { problems.Add("services must be a list"); return problems; }
         if (list.Any(n => n is not JsonObject)) problems.Add("every service entry must be an object");
         var entries = JsonFields.Objects(list).ToList();
         JsonFields.CheckNames(entries.Select(e => JsonFields.Str(e["name"])), "service", problems);
@@ -67,13 +68,13 @@ internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker b
 
     /// <summary>Every start, stop and start-type change goes through the broker: each service needs its policy entry.</summary>
     public IReadOnlyList<BrokerTarget> BrokerTargets(JsonObject settings) =>
-        [.. JsonFields.Objects(settings["services"]).Select(e => JsonFields.Str(e["name"])).OfType<string>().Where(n => n.Length > 0)
+        [.. JsonFields.Objects(settings[ServicesField]).Select(e => JsonFields.Str(e["name"])).OfType<string>().Where(n => n.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase).Select(n => new BrokerTarget(BrokerTargetKind.Service, n))];
 
     public IReadOnlyList<ResourceIntent> Expand(JsonObject settings)
     {
         var intents = new List<ResourceIntent>();
-        foreach (var e in JsonFields.Objects(settings["services"]))
+        foreach (var e in JsonFields.Objects(settings[ServicesField]))
         {
             if (JsonFields.Str(e["name"]) is not { Length: > 0 } name || JsonFields.Bool(e["running"]) is not { } running) continue;
             // The start type goes first: a service stopped while still Automatic can be started again by a trigger.
@@ -126,9 +127,9 @@ internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker b
             return Task.FromResult(q.Info is { } i && Settled(i.State) && IsRunning(i.State) == want);
         }, SettleBudget, time, ct);
         if (done) return ApplyResult.Written(JsonValue.Create(want));
-        return ApplyResult.Failed(last is { } s
-            ? $"service '{name}' is {StateWord(s)} {SettleBudget.TotalSeconds:0} s after the {(want ? "start" : "stop")}"
-            : $"service '{name}' could not be read back: {lastError}");
+        if (last is not { } s) return ApplyResult.Failed($"service '{name}' could not be read back: {lastError}");
+        string change = want ? "start" : "stop";
+        return ApplyResult.Failed($"service '{name}' is {StateWord(s)} {SettleBudget.TotalSeconds:0} s after the {change}");
     }
 
     private async Task<ApplyResult> ApplyStartTypeAsync(string name, JsonNode? target, CancellationToken ct)

@@ -17,8 +17,8 @@ internal static class NotificationSettingsApi
     public static HttpResponse HandleTest(HttpRequest r, Action? send, int port)
     {
         ArgumentNullException.ThrowIfNull(r);
-        if (r.Method != "POST") return HttpResponse.Text(405, "POST only");
-        if (RequestGuard.WriteRefusal(r, port) is { } why) return HttpResponse.Text(403, "forbidden: " + why);
+        if (!string.Equals(r.Method, "POST", StringComparison.Ordinal)) return HttpResponse.MethodNotAllowed("POST");
+        if (RequestGuard.WriteRefusal(r, port) is { } why) return HttpResponse.Forbidden(why);
         if (send is null) return HttpResponse.Text(503, "no tray icon: notifications show only while the service runs in the signed-in session with tray on");
         send();
         return HttpResponse.Json(200, """{"sent":true}"""u8.ToArray());
@@ -28,9 +28,9 @@ internal static class NotificationSettingsApi
     {
         ArgumentNullException.ThrowIfNull(r);
         ArgumentNullException.ThrowIfNull(store);
-        if (r.Method == "GET") return HttpResponse.Json(200, NotificationSettingsStore.ToJson(store.Current));
-        if (r.Method != "PUT") return HttpResponse.Text(405, "GET or PUT only");
-        if (RequestGuard.WriteRefusal(r, port) is { } why) return HttpResponse.Text(403, "forbidden: " + why);
+        if (string.Equals(r.Method, "GET", StringComparison.Ordinal)) return HttpResponse.Json(200, NotificationSettingsStore.ToJson(store.Current));
+        if (!string.Equals(r.Method, "PUT", StringComparison.Ordinal)) return HttpResponse.MethodNotAllowed("GET or PUT");
+        if (RequestGuard.WriteRefusal(r, port) is { } why) return HttpResponse.Forbidden(why);
         string? error;
         try
         {

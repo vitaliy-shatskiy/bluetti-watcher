@@ -58,7 +58,7 @@ internal sealed class DtekHttpSource : IDtekSource
         public RefusedException(string message, Exception innerException) : base(message, innerException) { }
     }
 
-    private static bool Same(Uri uri, string host) => uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase);
+    private static bool Same(Uri uri, string host) => string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) && uri.IsDefaultPort && string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The failure as a value; null for the caller's own cancellation, which goes on up.</summary>
     private static (DtekStatus Status, string Detail)? Failure(Exception e, CancellationToken ct) => e switch
@@ -108,13 +108,13 @@ internal sealed class DtekHttpSource : IDtekSource
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(RequestTimeout);
             var uri = _dataset;
-            for (int hop = 0; ; hop++)
+            for (int hop = 0; hop <= MaxRedirects; hop++)
             {
                 var (next, result) = await DatasetHopAsync(uri, etag, timeout.Token);
                 if (result is not null) return result;
-                if (hop >= MaxRedirects) throw new RefusedException("too many redirects");
                 uri = next!;
             }
+            throw new RefusedException("too many redirects");
         }
         catch (Exception e) when (Failure(e, ct) is { } failed) { return new(failed.Status, null, null, false, failed.Detail); }
     }
@@ -161,13 +161,13 @@ internal sealed class DtekHttpSource : IDtekSource
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RequestTimeout);
         var uri = _page;
-        for (int hop = 0; ; hop++)
+        for (int hop = 0; hop <= MaxRedirects; hop++)
         {
             var (next, result) = await PageHopAsync(uri, cookies, timeout.Token);
             if (result is not null) return result;
-            if (hop >= MaxRedirects) throw new RefusedException("too many redirects");
             uri = next!;
         }
+        throw new RefusedException("too many redirects");
     }
 
     /// <summary>One GET: the page as read, or the address a redirect names (already checked to be the own host).</summary>

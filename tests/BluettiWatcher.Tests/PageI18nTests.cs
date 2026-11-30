@@ -6,7 +6,7 @@ namespace BluettiWatcher.Tests;
 /// <summary>The page's language switch: every text key the page uses exists in English and in Ukrainian.</summary>
 public sealed partial class PageI18nTests
 {
-    private static string Page([CallerFilePath] string here = "") =>
+    internal static string Page([CallerFilePath] string here = "") =>
         File.ReadAllText(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "src", "BluettiWatcher", "Web", "station.html")));
 
     [GeneratedRegex(@"^\s+(\w+):\s""", RegexOptions.Multiline)]
@@ -34,7 +34,7 @@ public sealed partial class PageI18nTests
         return (start, uk, end);
     }
 
-    private static (HashSet<string> En, HashSet<string> Uk) Dictionaries(string page)
+    internal static (HashSet<string> En, HashSet<string> Uk) Dictionaries(string page)
     {
         var (start, uk, end) = Blocks(page);
         HashSet<string> Keys(string block) => DictKey().Matches(block).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
@@ -118,8 +118,8 @@ public sealed partial class PageI18nTests
 
     // The labels of the DTEK and cycles rows (a 150 px column) and of the load statistics (110 px), in both languages.
     [Theory]
-    [InlineData(150, "queue,schedule,sources,nextOutage,plannedReturn,battery,expectedReturn,plan,pastCuts,siteSays,cycBase,cycCount,cycAvgLen,cycAvgExtra,cycShare,cycNow")]
-    [InlineData(110, "statBase,statTypical,statAvg,statPeak,statOnTop,statEnergy")]
+    [InlineData(150, "queue,schedule,sources,nextOutage,plannedReturn,battery,expectedReturn,plan,pastCuts,siteSays,cycNow")]
+    [InlineData(110, "statBase,statTypical,statAvg,statPeak,statEnergy")]
     public void Row_labels_fit_their_column_in_both_languages(int column, string keys)
     {
         ArgumentNullException.ThrowIfNull(keys);
@@ -168,7 +168,7 @@ public sealed partial class PageI18nTests
     /// machine's own when null). Returns what the script printed with console.log. An engine that cannot run the script
     /// (a missing API, a script error, a promise left pending) fails the test: nothing is skipped.
     /// </summary>
-    private static string RunScript(string script, string? timeZone = null)
+    internal static string RunScript(string script, string? timeZone = null)
     {
         var printed = new System.Text.StringBuilder();
         using var engine = new Jint.Engine(o =>
@@ -205,7 +205,7 @@ public sealed partial class PageI18nTests
     }
 
     /// <summary>The text of a top-level function of the page, from its first line to the closing brace at column 0.</summary>
-    private static string FunctionText(string page, string name)
+    internal static string FunctionText(string page, string name)
     {
         var m = Regex.Match(page.Replace("\r\n", "\n", StringComparison.Ordinal), $@"^(?:async )?function {name}\(.*?^\}}$", RegexOptions.Multiline | RegexOptions.Singleline);
         Assert.True(m.Success, $"function {name} is not where the test reads it");

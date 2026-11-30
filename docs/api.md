@@ -17,8 +17,12 @@ The service listens on `http://127.0.0.1:<port>/` (`port`, default 18940) and on
 | GET, POST | `/api/return-plan` | Host; POST write | [Return plan](#get-apireturn-plan-post-apireturn-plan) |
 | GET | `/api/cloud` | Host | [Cloud](#cloud-and-reading-source) |
 | POST | `/api/reading-source`, `/api/cloud/sign-in`, `/api/cloud/sign-out` | write | [Cloud](#cloud-and-reading-source) |
+| GET, PUT | `/api/reading-sources`, `/api/reading-sources/{id}` | Host; PUT write | [Reading sources](#reading-sources-and-first-run-setup) |
+| GET, POST, PUT, DELETE | `/api/setup/models`, `/api/setup/scan`, `/api/setup/cloud-devices`, `/api/setup/station` | Host; POST, PUT, DELETE write | [Setup](#reading-sources-and-first-run-setup) |
 | GET, PUT | `/api/settings/notifications` | Host; PUT write | [Notifications](#get-apisettingsnotifications-put-apisettingsnotifications) |
 | POST | `/api/settings/notifications/test` | write | [Test notification](#post-apisettingsnotificationstest) |
+| GET, PUT | `/api/settings/outage-schedule` | Host; PUT write | [Outage schedule source](#get-apisettingsoutage-schedule-put-apisettingsoutage-schedule) |
+| POST | `/api/settings/outage-schedule/refresh` | write | [Outage schedule source](#get-apisettingsoutage-schedule-put-apisettingsoutage-schedule) |
 | GET, POST, PUT, DELETE | `/api/modes`, `/api/modes/...`, `/api/settings/hibernate` | Host; writes write | [Power modes](#power-modes-modesengine--v2) |
 
 ## Request rules
@@ -38,7 +42,7 @@ header without a CORS preflight, and the service never sends CORS headers.
 | Head received within 5 s | connection closed |
 | Body up to 4 KB; 64 KB on `/api/modes*` and `/api/settings/hibernate` | 413 |
 | A repeated `Host`, `Origin`, `X-Station` or `Content-Length` header | 400 |
-| 10 s per connection, from accept to the last byte written; at most 32 connections at a time | connection dropped / queued |
+| 10 s per connection (14 s for `POST /api/setup/scan`), from accept to the last byte written; at most 32 connections at a time | connection dropped / queued |
 | Wrong method | 405 (`GET only`, `POST only`, `GET or PUT only`) |
 | Unknown path | 404 `not found` |
 | A handler failure | 400 (bad input) or 500, logged |
@@ -91,7 +95,7 @@ failed, at most 7 s, and answers at once when none waits. Every wait counts agai
 | `effectiveThresholds` | The same four as the last poll applied them (each at least the configured one, raised by the measured drain), and `drainPerHour` (% per hour; null = the configured levels). |
 | `last` | The last accepted reading, or null (below). |
 | `wake` | The wake timer, or null: `everyMinutes`, `floorPercent`, `armed`, `wakeAt`, `disarmOwed`, `error`. |
-| `dtekWatcher` | The DTEK module (below). |
+| `dtekWatcher` | The outage schedule (below). |
 
 A note is `{ "code", "text", "args": [] }`: `code` is stable for translation, `text` is English.
 
@@ -107,10 +111,10 @@ A note is `{ "code", "text", "args": [] }`: `code` is stable for translation, `t
 |---|---|
 | `state` | `off` · `ok` the schedule in use covers now and is fresh · `stale` it covers now and is older than `staleAfterMin` · `none` no schedule covers now, or the house's queues are unknown. |
 | `note`, `notes` | Text for the page, and notes. |
-| `source` | The schedule in use: `dataset` or `site`. |
+| `source` | The schedule in use: `dataset`, `endpoint` (a dataset URL answering format B) or `site`. |
 | `update`, `collectedAt` | The distributor's own update time (as written), and when the schedule was collected. |
 | `datasetState`, `siteState` | Per source: `ok`, `failed`, `off`; the site also `blocked`. |
-| `queues`, `queuesSource` | The house's queues and where they came from (`config`, `site`, `""`). |
+| `queues`, `queuesSource` | The house's queues and where they came from (`config`, `site`, `schedule` = the only queue of the schedule in use, `""`). |
 | `queue`, `queueSource` | The queue followed (null when none) and how it was found (`config`, `matched`, `single`, `""`). |
 | `queueOrigin`, `queueContradictions` | `manual`, `detected`, `manual-refuted` or `""`; cuts in a row against the manual queue. |
 | `queueSet` | Members of the followed queue. |
@@ -118,6 +122,8 @@ A note is `{ "code", "text", "args": [] }`: `code` is stable for translation, `t
 | `return` | During a cut, the expected return; else null. |
 | `outageKind`, `outageStart`, `outageEnd`, `outageEndAt` | The site's current outage (texts as written; `outageEndAt` a time or null). |
 | `batteryLasts` | During a cut: `yes`, `no`, `unknown`; else null. |
+| `socAtReturn` | During a cut, the whole percent expected at `return`, from the same `hoursLeft` (at least 1 with `yes`, 0 with `no`); null when the return, `hoursLeft` or the charge is unknown. |
+| `planned` | The shown queues' planned-off intervals from the 30-day history and the schedule in use, ending after now minus 30 days, sorted by `start`, overlapping and touching ones merged: `start`, `end`, `queues`. `[]` with no history. |
 | `overdue`, `overdueMin` | The cut outlasted its planned window; whole minutes since its end, or null. |
 | `plannedReturn` | During a cut, the end of the planned window followed; else null. |
 | `batteryUntil` | During a cut, when the battery reaches `hibernateAt` at the current load; else null. |
@@ -162,7 +168,8 @@ made: a select, the tray, an edit; no notification), `mode-drift` and `modes-pro
 | `lastSource` | Source of the last accepted reading: `bluetooth`, `cloud`, `cloud-history` (the cloud history's newest point standing in for a missing live state), or null. |
 | `bluetoothEncrypted` | true once the station opened an encrypted Bluetooth handshake: Bluetooth is not tried again until a restart and the cloud fallback answers. Does not change `ok`. |
 | `bluetoothStalled` | true while an abandoned Bluetooth read is still running: no new Bluetooth read starts and the cloud fallback answers. Does not change `ok`. |
-| `readingSource` | The source in force: `auto`, `bluetooth`, `cloud`. |
+| `readingSource` | The source in force: `auto`, `bluetooth`, `cloud`, or `off` (every source switched off). |
+| `sources` | `on` · `off` (every source switched off: no poll, no alarm; `ok` true, `problem` null, `silent` false) · `setup` (nothing can poll and nothing was switched off, or a first run with no station named whose cloud account holds no station of the model looked for: the page shows its setup card). |
 | `cloud` | `{ "state", "detail", "at", "until" }`: `state` is `off`, `signed-out` (no token), `ok`, `sign-in-needed` (the token refresh was refused) or `error` (the last read failed; `detail` says why). `until` = when the access token runs out, or null without a readable token. Never a token. |
 | `misses` | Misses in a row. |
 | `silent` | true while the station does not answer. |
@@ -211,17 +218,35 @@ The power plan every end of eco sets: `returnPlan` in `power-mode.config.json` b
 
 | Field | Meaning |
 |---|---|
-| `readingSource` | `auto`, `bluetooth`, `cloud`. |
-| `readingSourceFrom` | `page` (`reading-source.json`), `config` (`readingSource`, or `cloudEnabled: false`), `default`. |
+| `readingSource` | `auto`, `bluetooth`, `cloud`, or `off` (every source switched off). |
+| `readingSourceFrom` | `page` (`reading-source.json`, the switches or the old choice), `config` (`readingSource`, or `cloudEnabled: false`), `default`. |
 | `cloud` | As in `/api/health`. |
 | `signIn` | The page's sign-in: `state` `idle`, `waiting` (for the browser), `signed-in`, `failed`; `message` the last line (never a token); `at`. |
 | `authorizeUrl` | Only in the `POST /api/cloud/sign-in` answer: the BLUETTI sign-in address for the page to open. |
 
 | Route | Body | Status |
 |---|---|---|
-| `POST /api/reading-source` | `{"readingSource": "auto" \| "bluetooth" \| "cloud" \| "config"}`; `config` deletes the page's choice | 200 saved, in force from the next poll · 400 another body · 409 with that source nothing would be polled (nothing changed) · 500 not written or not deleted |
+| `POST /api/reading-source` | `{"readingSource": "auto" \| "bluetooth" \| "cloud" \| "config"}`; `config` deletes the page's choice | 200 saved, in force from the next poll; mapped onto the switches (`auto` = Bluetooth, and the cloud where `cloudEnabled` and the token file allow it); a source that cannot poll is saved and names its problem in `GET /api/reading-sources` · 400 another body · 500 not written or not deleted |
 | `POST /api/cloud/sign-in` | none | 202 with `authorizeUrl` (a second call while one waits answers the same address) · 502 the sign-in could not start |
 | `POST /api/cloud/sign-out` | none | 200 a waiting sign-in stopped and the token file deleted · 503 a cloud read holds the reader (try again) · 500 the file could not be deleted |
+
+## Reading sources and first-run setup
+
+([design.md](design.md#reading-sources)). Every write and the scan need the write guard (`X-Station: 1`, 403 without
+it). A refusal is 400 `{ "code", "text" }` (500 `setup-save` when a file could not be written); nothing is saved then.
+Codes: `source-unknown` (no such source id), `station-address` (not `AA:BB:CC:DD:EE:FF`), `station-not-scanned` (not an
+address the last scan returned), `station-model` (not a known model), `station-not-listed` (a model the last cloud
+device list did not hold, or no list asked yet), `setup-body` (not the JSON the route takes).
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/reading-sources` | none | 200 `[{ "id", "enabled", "available", "problem": { "code", "text" } \| null }]` in polling order; `id` `bluetooth`, `cloud`; `problem.code` `no-station` (no station chosen), `no-address` (a station chosen with no Bluetooth address, a cloud pick), `not-readable`, `signed-out`, `sign-in-needed` (the cloud refused the token refresh), `no-device` (no station named and the cloud account holds none of the model looked for); `available` and `problem` say whether the source could be read if it were on, whatever its switch |
+| `PUT /api/reading-sources/{id}` | `{ "enabled": true \| false }` | 200 the list; saved to `reading-source.json`, in force from the next poll; every source off = no station (`/api/health` `sources: off`) |
+| `POST /api/setup/scan` | none | 200 `{ "stations": [{ "address", "name", "model", "rssi" }], "radio": "on" \| "off" \| "none" \| "busy" \| "failed" }` within 12 s; `model` empty when the name does not tell it; only stations are listed; `busy` at once while a Bluetooth read runs; asks within 15 s of an `on` answer get it again |
+| `POST /api/setup/cloud-devices` | none | 200 `{ "models": [string], "state": "ok" \| "signed-out" \| "failed" }`: each model of the signed-in cloud account once, in the account's order (no name, no serial); `signed-out` at once with no cloud call; `failed` with an empty list when the cloud does not answer or refuses (logged); asks within 15 s of an `ok` answer get it again, one after `failed` calls the cloud at once |
+| `PUT /api/setup/station` | `{ "address": "AA:BB:CC:DD:EE:FF", "model": "AC200PL" }`, or `{ "model": "AC180" }` for a station read through the cloud only | 200 `{ "address", "model" }`; saved to `station.json`, the station from the next poll; with no address the model must be one the last `POST /api/setup/cloud-devices` listed (any model the cloud names, Bluetooth or not) and `address` is `""` |
+| `DELETE /api/setup/station` | none | 204; `station.json` deleted, config.json's `mac` and `type` apply again |
+| `GET /api/setup/models` | none | 200 `[string]`: the known model names, for a manual pick |
 
 ## GET /api/settings/notifications, PUT /api/settings/notifications
 
@@ -242,6 +267,39 @@ Invoke-RestMethod -Method Put -Uri http://127.0.0.1:18940/api/settings/notificat
 Shows one "Test notification" whatever the switches say; write guard, no body. 200 `{ "sent": true }` once handed to
 the tray icon · 503 the service shows no tray icon (`tray` off, or not in the signed-in session).
 
+## GET /api/settings/outage-schedule, PUT /api/settings/outage-schedule
+
+The outage schedule's address as the page sets it ([design.md](design.md#11-dtek-module-planned-outages-kyiv-region)
+rules 30 and 31). GET answers with the module on or off:
+
+| Field | Meaning |
+|---|---|
+| `url` | The URL saved on the page (`outage-source.json`); `""` = none, config.json applies. |
+| `effectiveUrl` | The dataset URL in force: `url`, else `dtekWatcher.datasetUrl`. |
+| `enabled` | The module is on. A saved `url` turns it on even with `dtekWatcher.enabled: false`. |
+| `triedAt` | The last dataset read, or null. |
+| `error` | `""` or the class of the last read's failure: `network`, `format`, `failed`. |
+
+PUT `{ "url": "<https URL or empty>" }`, behind the write guard, answers 200 with the GET's shape. `""` removes the
+saved URL. A changed URL drops the schedule in use, its history and the validator, and wakes the loop. Refusals carry
+`{ "code", "text" }`:
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `outage-url-https` | Not an absolute https URL, a port other than the default, or a user part. |
+| 400 | `outage-url-host` | The host is no DNS name (an IP address) or is `localhost` or under `.localhost`. |
+| 400 | `outage-url-long` | Over 2048 characters. |
+| 400 | `outage-url-body` | The body is not `{ "url": string }`. |
+| 500 | `outage-url-save` | The file could not be written; nothing changed. |
+
+POST `/api/settings/outage-schedule/refresh`, behind the write guard, answers 202 `{ "accepted": true }`: a dataset read
+on the loop's next pass, at least 30 s after the last one; asks in between are one. The page polls GET until `triedAt`
+moves, then reads `error`.
+
+```powershell
+Invoke-RestMethod -Method Put -Uri http://127.0.0.1:18940/api/settings/outage-schedule -Headers @{ 'X-Station' = '1' } -ContentType 'application/json' -Body '{"url":"https://example.org/schedule-by-queue?queue=4.1"}'
+```
+
 ## Power modes (`modes.engine` = `v2`)
 
 User-defined modes, the Auto rules and per-action status ([design.md](design.md), Power modes). With
@@ -259,7 +317,8 @@ User-defined modes, the Auto rules and per-action status ([design.md](design.md)
 | `GET /api/modes/catalogue` | | Every action type: `{ "modules": [ { "descriptor", "available", "unavailableReason", "discovery" } ] }`. Built at start; each ask is answered from the last build at once and one rebuild runs behind it (each module gets 3 s), so the next ask sees the machine as it is then. |
 | `GET /api/modes/journal` | `?since=<seq>` | `{ "pageSize": 500, "records": [] }`: journal records after that sequence number, at most 500. |
 
-Writes take the write guard. A change is saved to `modes.json`, reconciled at once and answered with the whole view.
+Writes take the write guard. A change is saved to `modes.json` (a dry run keeps it in memory), reconciled at once and answered with the
+whole view.
 
 | Status | Meaning |
 |---|---|
@@ -281,7 +340,7 @@ View (`GET /api/modes` and every write):
 | `switching` | The mode being entered, or null. |
 | `pending` | true while a change is still running. |
 | `emergency` | true during a battery emergency. |
-| `actions` | Per enabled action of the active mode: `{ "index", "typeId", "status", "detail" }`. |
+| `actions` | Per enabled action of the active mode: `{ "index", "typeId", "status", "detail", "code"? }`; `code` only on an `unsupported` action whose reason the page words: `no-commands` (no command is set up in `modes.commands`). |
 | `restores` | Resources an earlier mode left that are not back yet: `{ "key", "typeId", "status", "detail" }`. |
 | `problems` | Texts; among them each entry of the active mode the admin broker's policy does not list. |
 | `warnings` | Only after `POST /api/modes` or `PUT /api/modes/{id}`: `{ "action", "kind", "name", "command" }` per entry of that mode the broker's policy does not list (`kind` `service`, `task`, `profile`; `command` = the elevated `--broker-allow` to run). |
@@ -316,7 +375,7 @@ A rule (at most 32):
 | `mainsOffFor` | `seconds` (0-86400) | Mains confirmed off at least that long. |
 | `mainsOnFor` | `seconds` (0-86400) | Mains confirmed on at least that long. |
 | `socBelow` | `percent` (0-100), `hysteresis` (points) | The battery is under `percent`. |
-| `cutWithin` | `minutes` (0-1440), `hysteresis` (minutes) | A planned (DTEK) outage starts within `minutes`. |
+| `cutWithin` | `minutes` (0-1440), `hysteresis` (minutes) | A planned outage starts within `minutes`. |
 | `timeWindow` | `from`, `to` (`HH:mm`, local; `to` exclusive; may wrap midnight) | The local time is in the window. |
 
 `hysteresis` keeps a rule in force matching that far past its threshold.

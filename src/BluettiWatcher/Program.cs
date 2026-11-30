@@ -33,17 +33,20 @@ if (single is null) { Log($"DID NOT RUN - another instance still holds this port
 // The flag's mutex is Local\: the service must share the user's interactive session, never session 0.
 if (System.Diagnostics.Process.GetCurrentProcess().SessionId == 0) { Log("DID NOT RUN - session 0: the service runs in the user's interactive session (install.ps1)"); return 2; }
 
+// The page's reading-source choice, saved in the data directory, wins over the config key (design.md §4 Reading source).
+(config.PageSource, config.PageEnabled) = ReadingSourceFile.ReadChoice(config.DataDir, Log);
+// The station picked on the page (station.json) wins over config.json's mac and type (design.md §4 Station identity).
+// Both are read before the lines below name what is missing: a station saved on the page is never logged as missing.
+config.PageStation = StationFile.Read(config.DataDir, Log);
+
 // Without a station address (or a station neither Bluetooth nor the cloud reads) nothing is polled; the page and
 // /api/health still answer and name the problem.
-if (config.ExtraReadersProblem is { } badReaders) Log($"CONFIG - {badReaders}");
-if (config.IgnoredKeysNote is { } ignored) Log($"CONFIG - {ignored}");
-if (config.PollProblem is { } noPoll) Log($"NOT POLLING - {noPoll}");
-else if (config.BluetoothProblem is { } noBluetooth) Log($"CLOUD ONLY - {noBluetooth}");
+ProgramSteps.LogConfigNotes(config, Log);
 
 // SQLite is Windows' own winsqlite3.dll: one too old for the store's upserts is refused here, named in service.log.
 if (SqliteSetup.StartGate(Log) is { } sqliteExit) return sqliteExit;
 
-using var store = new StationStore(Path.Combine(config.DataDir, "station.db"));
+using var store = StationStore.For(config);
 var runner = new ProcessRunner();
 var time = TimeProvider.System;
 if (config.MutexWarning is { } mutexWarning)
@@ -58,8 +61,6 @@ using (var endTaskSwitch = new BluettiWatcher.PowerMode.PowerModeSwitch([.. Blue
 }
 // The wake of a PC hibernated in a cut: armed only with wakeEveryMinutes > 0; turned off at the first reading on mains whatever it says.
 var wake = new WakeKeeper(config, new ScheduledWakeTask(config, runner, Log), store, Log);
-// The page's reading-source choice, saved in the data directory, wins over the config key (design.md §4 Reading source).
-config.PageSource = ReadingSourceFile.Read(config.DataDir, Log);
 // Under the auto source: Bluetooth first; when it misses, the BLUETTI cloud (design.md §4 Cloud fallback), on whenever its token file exists (read at each poll, so a token made while running counts) unless cloudEnabled is false.
 // The source is read at each poll: bluetooth never calls the cloud, cloud never opens Bluetooth.
 using var cloudHttp = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };
@@ -72,22 +73,21 @@ using var historyReader = new CloudHistoryReader(historyHttp);
 using var cloud = BluettiCloudReader.ForService(config, cloudHttp, time, Log, store, historyReader);
 using var backfill = new CloudBackfill(config, historyReader, cloud.HistorySessionAsync, store, time, Log, cloud.ForgetSerial);
 // Bluetooth: the built-in WinRT reader, IoT V1 and V2 models, read only (Io/Ble).
-var bluetooth = new NativeBleReader(config, new WinRtBleConnector(), Log);
+var connector = new WinRtBleConnector();
+var bluetooth = new NativeBleReader(config, connector, Log);
+// The page's first-run scan: one at a time, never beside a Bluetooth read.
+var scan = new StationScan(connector, bluetooth, time, Log);
+// Every reading source, in polling order: the one list (Io/SourceModule.cs); a new source is one more module there.
+var sources = SourceModule.List(config, bluetooth, cloud, cloud.AccountStatus, () => cloud.NoDevice);
 // Power modes v2 (modes.engine = v2): settings and journal in the data directory; the journal is replayed before any write.
-if (!config.Modes.V2On && !string.Equals(config.Modes.Engine, BluettiWatcher.Modes.ModesConfig.Legacy, StringComparison.OrdinalIgnoreCase))
-    Log($"CONFIG - modes.engine \"{config.Modes.Engine}\" is not legacy or v2: legacy is used");
-using var modes = config.Modes.V2On ? new BluettiWatcher.Modes.ModesEngine(config, new BluettiWatcher.Modes.ModuleRegistry(BluettiWatcher.Modes.ModuleCatalog.Production(config, runner, time, Log)),
-    new BluettiWatcher.Modes.ModesStore(config.DataDir), new BluettiWatcher.Modes.ModeJournal(Path.Combine(config.DataDir, BluettiWatcher.Modes.ModeJournal.FileName)),
-    new BluettiWatcher.Modes.SwitchFlagWordWriter(config, Log), time, Log, (kind, detail) => store.AddEvent(time.GetLocalNow(), kind, detail))
-    {
-        // Read, never written: an entry it lacks is said on the page with the elevated --broker-allow command.
-        ReadPolicy = () => BluettiWatcher.Modes.Broker.BrokerPolicy.Read(BluettiWatcher.Modes.Broker.BrokerPaths.Default.Policy),
-    } : null;
+using var modes = ProgramSteps.CreateModes(config, runner, time, store, Log);
 modes?.Start(BluettiWatcher.Io.BootClock.BootAt(time, BluettiWatcher.Io.BootClock.SinceBoot));
-using var service = new StationService(config, new FallbackReader(bluetooth, cloud, () => config.CloudOn, r => StationDecision.Check(r, new StationState(), time.GetUtcNow(), config), Log, () => config.CloudOnly), new PowerModeAdapter(config, runner, Log, new BluettiWatcher.PowerMode.InProcessPowerMode()),
+using var service = new StationService(config, new FallbackReader(sources, r => StationDecision.Check(r, new StationState(), time.GetUtcNow(), config), Log), new PowerModeAdapter(config, runner, Log, new BluettiWatcher.PowerMode.InProcessPowerMode()),
     config.DryRun ? new DryRunHibernator(Log) : new ShutdownHibernator(runner, Log),
     new FlagFileReader(config.FlagFile, Log, config.PowerModeMutex), store, time, Log, wake, new StateActions(config, runner, store, time, Log)) { Modes = modes };
 service.Compact();
+// A first run whose cloud account holds no device of the default model waits for the page's setup card: no read, no miss.
+service.NeedsSetup = () => SourceModule.NeedsSetup(sources);
 
 var started = time.GetLocalNow();
 // The outage schedule: its own task and cadence, never on the poll path; off (no source, no request) unless dtekWatcher.enabled.
@@ -103,7 +103,7 @@ using var signInHttp = new SocketsHttpHandler();
 using var account = new CloudAccount(config, cloud, signInHttp, time, Log, stop.Token);
 // Which notifications show: notifications.json in the data directory, edited through /api/settings/notifications.
 var notificationSettings = new NotificationSettingsStore(Path.Combine(config.DataDir, "notifications.json"), Log);
-BluettiWatcher.Modes.Broker.BrokerStatus BrokerState() => BluettiWatcher.Modes.Broker.BrokerVersion.Check(typeof(StationService).Assembly.GetName().Version ?? new Version(0, 0),
+static BluettiWatcher.Modes.Broker.BrokerStatus BrokerState() => BluettiWatcher.Modes.Broker.BrokerVersion.Check(typeof(StationService).Assembly.GetName().Version ?? new Version(0, 0),
     BluettiWatcher.Modes.Broker.BrokerVersion.Read(BluettiWatcher.Modes.Broker.BrokerPaths.Default));
 // The catalogue's discovery takes seconds: built at start, so the page's first ask is answered at once.
 var modesApi = modes is null ? null : new ModesApi(config, modes);
@@ -113,36 +113,22 @@ var api = new StationApi(config, service, store, time, started, dtek, Log, () =>
         {
             using var planSwitch = new BluettiWatcher.PowerMode.PowerModeSwitch([.. BluettiWatcher.PowerMode.PowerModeSwitch.ProcessEnvironment(), .. config.PowerModeEnvironment], TextWriter.Null);
             return planSwitch.ActivePlan();
-        }, account, bluetooth.StationBlocks, modesApi, notificationSettings, BrokerState);
-// The notification-area icon and the notifications: a thread of this process, only in an interactive session (README, Tray).
-using var trayHost = config.Tray && Environment.UserInteractive
-    ? TrayHost.Start(modes is null ? new ManualTrayModes(service) : new ModesTrayModes(modes), new Uri($"http://127.0.0.1:{config.Port}/"), time.LocalTimeZone, Log)
-    : null;
-var tray = trayHost is null ? null : new TrayController(trayHost, notificationSettings);
+        }, account, bluetooth.StationBlocks, modesApi, notificationSettings, BrokerState, new SetupApi(config, service, sources, Log, scan, store, bluetooth, cloud));
+// The notification-area icon and the notifications: a thread of this process, only in an interactive session (README, Using it).
+using var trayHost = ProgramSteps.StartTray(config, modes, service, time, Log);
+var tray = ProgramSteps.TrayOf(trayHost, notificationSettings);
 if (tray is not null) store.EventAdded = tray.OnEvent;
 api.SendTestNotice = tray is null ? null : tray.SendTest;
-void ShowTray()
-{
-    if (tray is null) return;
-    var at = time.GetLocalNow();
-    var last = service.LastAccepted;
-    tray.Update(TraySnapshot.From(last, service.LastAcceptedAt, service.State, service.LastFlag, api.Runtime(last, at).HoursLeft, at, config.MaxGapSec));
-    tray.ReportAlarms(StationAlarm.ListOf(service.StationAlarmsNow));
-}
+void ShowTray() => ProgramSteps.ShowTray(tray, service, api, config, time);
 ShowTray();
-// A broker older than this service (its copy is refreshed only by the elevated install step) is said when it still is
-// after a grace (an upgrade refreshes it seconds after this start), once per version: event, log, tray notice.
-var brokerNotice = modes is null ? Task.CompletedTask
-    : new BluettiWatcher.Modes.Broker.BrokerStaleNotice(BrokerState, (typeof(StationService).Assembly.GetName().Version ?? new Version(0, 0, 0)).ToString(3),
-        Path.Combine(config.DataDir, "broker-stale-noticed"), (d, c) => Task.Delay(d, time, c),
-        (kind, detail) => store.AddEvent(time.GetLocalNow(), kind, detail), Log).RunAsync(stop.Token);
+var brokerNotice = ProgramSteps.BrokerNoticeAsync(modes is not null, BrokerState, config, time, (kind, detail) => store.AddEvent(time.GetLocalNow(), kind, detail), Log, stop.Token);
 using var http = new MiniHttpServer(IPAddress.Loopback, config.Port, api.HandleAsync, Log);
 try { http.Start(); }
 catch (SocketException e) { Log($"DID NOT RUN - 127.0.0.1:{config.Port} is taken ({e.SocketErrorCode})"); return 2; }
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
-Log($"Bluetti Watcher started: http://127.0.0.1:{config.Port}/ · source {ReadingSourceFile.Name(config.Source)}{(config.PageSource is null ? "" : " (set on the page)")} · reader {(config.CloudOnly ? "cloud only" : "Bluetooth")} · data {config.DataDir}{(config.CloudOn ? " · cloud fallback" : "")}{(config.DryRun ? " · DRY RUN" : "")}");
+Log(ProgramSteps.StartedLine(config));
 
 var serving = http.RunAsync(stop.Token);
 var scheduleReads = dtek.RunAsync(stop.Token);
@@ -151,49 +137,7 @@ var historyRuns = backfill.RunAsync(stop.Token);
 var keepAlive = cloud.RunKeepAliveAsync(stop.Token);
 // A page choice applies when it is saved, never after a station read that is still running.
 var presses = service.RunPressesAsync(stop.Token);
-long lastCompact = time.GetTimestamp();
-var memory = new ProcessMemory(config, new Win32MemoryCalls(), Log);
-try
-{
-    // The loop's own timing is monotonic: a wall-clock step never stalls polling. Readings keep their wall time.
-    var schedule = new PollSchedule(time);
-    while (!stop.IsCancellationRequested)
-    {
-        // An Auto pressed after a pinned Max or Eco asks for its reading now: the battery rules decide without the minute's wait.
-        if (schedule.Due(service.TakePollRequest()))
-        {
-            int delay;
-            if (config.PollProblem is not null) delay = config.PollSec;   // no station to poll: the loop only idles
-            else try { delay = await service.PollAsync(stop.Token); }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                // One failed poll (a locked database, a process that would not start) never stops the service.
-                Log($"poll failed: {e.GetType().Name}: {e.Message}");
-                delay = config.PollSec;
-            }
-            schedule.Next(delay);
-            dtek.AfterPoll(service.State);   // the finished cut goes to the queue search; nothing comes back
-            backfill.AfterPoll(service.LastAcceptedAt);   // a gap that just ended wakes the back-fill
-            // Between polls the process keeps only what it holds: the garbage of the poll and of the page's requests goes back
-            // to Windows (a workstation gen0 budget is sized from the CPU cache, tens of MB, and the exe takes no DOTNET_GC* variable).
-            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            // Then the native heaps' free memory, and the working set unless trimWorkingSet is false (Io/ProcessMemory.cs).
-            memory.AfterPoll();
-        }
-        // A page choice saved by POST /api/mode runs here, with the power-mode timeout, never the request's.
-        try { await service.ApplyPendingAsync(stop.Token); }
-        catch (Exception e) when (e is not OperationCanceledException) { Log($"mode change failed: {e.GetType().Name}: {e.Message}"); }
-        // After each poll and each page or tray choice: the icon is redrawn only when what it shows changed.
-        try { ShowTray(); }
-        catch (Exception e) when (e is not OperationCanceledException) { Log($"tray update failed: {e.GetType().Name}: {e.Message}"); }
-        if (time.GetElapsedTime(lastCompact).TotalHours >= 1) { service.Compact(); lastCompact = time.GetTimestamp(); }
-        await service.WaitForWorkAsync(schedule.Wait, stop.Token);
-    }
-}
-catch (OperationCanceledException)
-{
-    Log("stopping");
-}
+await ProgramSteps.RunLoopAsync(config, service, time, dtek, backfill, ShowTray, Log, stop.Token);
 await serving;
 await scheduleReads;
 await historyRuns;
@@ -204,3 +148,127 @@ try { await brokerNotice; }
 catch (OperationCanceledException) { /* a stop within the grace ends the wait */ }
 Log("stopped");
 return 0;
+
+namespace BluettiWatcher
+{
+    /// <summary>The start-up and loop phases of the top-level program, in the order it calls them.</summary>
+    file static class ProgramSteps
+    {
+        /// <summary>
+        /// Without a station address (or a station neither Bluetooth nor the cloud reads) nothing is polled; the page and
+        /// /api/health still answer and name the problem.
+        /// </summary>
+        public static void LogConfigNotes(StationConfig config, Action<string> log)
+        {
+            if (config.ExtraReadersProblem is { } badReaders) log($"CONFIG - {badReaders}");
+            if (config.IgnoredKeysNote is { } ignored) log($"CONFIG - {ignored}");
+            if (config.PollProblem is { } noPoll) log($"NOT POLLING - {noPoll}");
+            else if (config.BluetoothProblem is { } noBluetooth) log($"CLOUD ONLY - {noBluetooth}");
+        }
+
+        /// <summary>Power modes v2 (modes.engine = v2): settings and journal in the data directory; the journal is replayed before any write.</summary>
+        public static BluettiWatcher.Modes.ModesEngine? CreateModes(StationConfig config, ProcessRunner runner, TimeProvider time, StationStore store, Action<string> log)
+        {
+            if (!config.Modes.V2On && !string.Equals(config.Modes.Engine, BluettiWatcher.Modes.ModesConfig.Legacy, StringComparison.OrdinalIgnoreCase))
+                log($"CONFIG - modes.engine \"{config.Modes.Engine}\" is not legacy or v2: legacy is used");
+            if (!config.Modes.V2On) return null;
+            return new BluettiWatcher.Modes.ModesEngine(config, new BluettiWatcher.Modes.ModuleRegistry(BluettiWatcher.Modes.ModuleCatalog.Production(config, runner, time, log)),
+                BluettiWatcher.Modes.ModesStore.For(config), BluettiWatcher.Modes.ModeJournal.For(config),
+                new BluettiWatcher.Modes.SwitchFlagWordWriter(config, log), time, log, (kind, detail) => store.AddEvent(time.GetLocalNow(), kind, detail))
+            {
+                // Read, never written: an entry it lacks is said on the page with the elevated --broker-allow command.
+                ReadPolicy = () => BluettiWatcher.Modes.Broker.BrokerPolicy.Read(BluettiWatcher.Modes.Broker.BrokerPaths.Default.Policy),
+            };
+        }
+
+        /// <summary>The notification-area icon and the notifications: a thread of this process, only in an interactive session (README, Using it).</summary>
+        public static TrayHost? StartTray(StationConfig config, BluettiWatcher.Modes.ModesEngine? modes, StationService service, TimeProvider time, Action<string> log)
+        {
+            if (!config.Tray || !Environment.UserInteractive) return null;
+            ITrayModes trayModes = modes is null ? new ManualTrayModes(service) : new ModesTrayModes(modes);
+            return TrayHost.Start(trayModes, new Uri($"http://127.0.0.1:{config.Port}/"), time.LocalTimeZone, log);
+        }
+
+        public static TrayController? TrayOf(TrayHost? trayHost, NotificationSettingsStore settings) =>
+            trayHost is null ? null : new TrayController(trayHost, settings);
+
+        public static void ShowTray(TrayController? tray, StationService service, StationApi api, StationConfig config, TimeProvider time)
+        {
+            if (tray is null) return;
+            var at = time.GetLocalNow();
+            var last = service.LastAccepted;
+            tray.Update(TraySnapshot.From(last, service.LastAcceptedAt, service.State, service.LastFlag, api.Runtime(last, at).HoursLeft, at, config.MaxGapSec, config.SourcesOff));
+            tray.ReportAlarms(StationAlarm.ListOf(service.StationAlarmsNow));
+        }
+
+        /// <summary>
+        /// A broker older than this service (its copy is refreshed only by the elevated install step) is said when it still is
+        /// after a grace (an upgrade refreshes it seconds after this start), once per version: event, log, tray notice.
+        /// </summary>
+        public static Task BrokerNoticeAsync(bool modesOn, Func<BluettiWatcher.Modes.Broker.BrokerStatus> brokerState, StationConfig config,
+            TimeProvider time, Action<string, string> addEvent, Action<string> log, CancellationToken ct)
+        {
+            if (!modesOn) return Task.CompletedTask;
+            return new BluettiWatcher.Modes.Broker.BrokerStaleNotice(brokerState, (typeof(StationService).Assembly.GetName().Version ?? new Version(0, 0, 0)).ToString(3),
+                Path.Combine(config.DataDir, "broker-stale-noticed"), (d, c) => Task.Delay(d, time, c),
+                addEvent, log, config.DryRun).RunAsync(ct);
+        }
+
+        public static string StartedLine(StationConfig config) =>
+            $"Bluetti Watcher started: http://127.0.0.1:{config.Port}/ · source {config.SourceName}{(config.PageSource is null && config.PageEnabled is null ? "" : " (set on the page)")} · reader {(config.CloudOnly ? "cloud only" : "Bluetooth")} · data {config.DataDir}{(config.CloudOn ? " · cloud fallback" : "")}{(config.DryRun ? " · DRY RUN" : "")}";
+
+        /// <summary>The service loop: polls on its schedule, applies page choices, redraws the tray; ends with the stop.</summary>
+        public static async Task RunLoopAsync(StationConfig config, StationService service, TimeProvider time, DtekWatcherGuard dtek, CloudBackfill backfill,
+            Action showTray, Action<string> log, CancellationToken stop)
+        {
+            long lastCompact = time.GetTimestamp();
+            var memory = new ProcessMemory(config, new Win32MemoryCalls(), log);
+            try
+            {
+                // The loop's own timing is monotonic: a wall-clock step never stalls polling. Readings keep their wall time.
+                var schedule = new PollSchedule(time);
+                while (!stop.IsCancellationRequested)
+                {
+                    // An Auto pressed after a pinned Max or Eco asks for its reading now: the battery rules decide without the minute's wait.
+                    if (schedule.Due(service.TakePollRequest()))
+                    {
+                        int delay = await PollDelayAsync(config, service, log, stop);
+                        schedule.Next(delay);
+                        dtek.AfterPoll(service.State);   // the finished cut goes to the queue search; nothing comes back
+                        backfill.AfterPoll(service.LastAcceptedAt);   // a gap that just ended wakes the back-fill
+                        // Between polls the process keeps only what it holds: the garbage of the poll and of the page's requests goes back
+                        // to Windows (a workstation gen0 budget is sized from the CPU cache, tens of MB, and the exe takes no DOTNET_GC* variable).
+                        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                        // Then the native heaps' free memory, and the working set unless trimWorkingSet is false (Io/ProcessMemory.cs).
+                        memory.AfterPoll();
+                    }
+                    // A page choice saved by POST /api/mode runs here, with the power-mode timeout, never the request's.
+                    try { await service.ApplyPendingAsync(stop); }
+                    catch (Exception e) when (e is not OperationCanceledException) { log($"mode change failed: {e.GetType().Name}: {e.Message}"); }
+                    // After each poll and each page or tray choice: the icon is redrawn only when what it shows changed.
+                    try { showTray(); }
+                    catch (Exception e) when (e is not OperationCanceledException) { log($"tray update failed: {e.GetType().Name}: {e.Message}"); }
+                    if (time.GetElapsedTime(lastCompact).TotalHours >= 1) { service.Compact(); lastCompact = time.GetTimestamp(); }
+                    await service.WaitForWorkAsync(schedule.Wait, stop);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                log("stopping");
+            }
+        }
+
+        /// <summary>The delay after one poll; no station to poll: the loop only idles. Every source switched off: the poll itself reads nothing and only keeps the no-station state.</summary>
+        private static async Task<int> PollDelayAsync(StationConfig config, StationService service, Action<string> log, CancellationToken ct)
+        {
+            if (config.PollProblem is not null && !config.SourcesOff) return config.PollSec;
+            try { return await service.PollAsync(ct); }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // One failed poll (a locked database, a process that would not start) never stops the service.
+                log($"poll failed: {e.GetType().Name}: {e.Message}");
+                return config.PollSec;
+            }
+        }
+    }
+}

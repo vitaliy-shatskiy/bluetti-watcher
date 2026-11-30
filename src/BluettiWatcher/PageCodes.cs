@@ -1,8 +1,5 @@
 namespace BluettiWatcher;
 
-/// <summary>A text the page shows, with the stable code the page translates it by; <see cref="Args"/> fill the code's {0}, {1}, ...</summary>
-internal sealed record PageNote(string Code, string Text, params string[] Args);
-
 /// <summary>
 /// Every code the service sends the page in place of prose. The page's dictionary holds, in each language, <c>n_</c> + a note
 /// code, <c>v_</c> + a value code, <c>om_</c> + an output mode, <c>st_</c> + an action state and <c>ck_</c> + a rule kind,
@@ -53,6 +50,42 @@ internal static class PageCodes
     public const string DtekNotStarted = "dtek-not-started";
     public const string DtekModuleError = "dtek-module-error";
 
+    // PUT /api/settings/outage-schedule refusals (design.md §11 rule 31). No notes: the page's dictionary holds err_ + the
+    // code, so they stay out of the public note constants the note list must equal.
+    internal const string OutageUrlHttps = "outage-url-https";
+    internal const string OutageUrlHost = "outage-url-host";
+    internal const string OutageUrlLong = "outage-url-long";
+    internal const string OutageUrlSave = "outage-url-save";
+    /// <summary>A body that is not <c>{ "url": string }</c>: only a client other than the page sends one.</summary>
+    internal const string OutageUrlBody = "outage-url-body";
+
+    /// <summary>The refusal codes the page translates as <c>err_</c> + the code, hyphens as underscores.</summary>
+    public static IReadOnlyList<string> OutageUrlRefusals { get; } = [OutageUrlHttps, OutageUrlHost, OutageUrlLong, OutageUrlSave];
+
+    // The reading-source switches and the first-run setup (docs/api.md): 400 refusals, err_ + the code on the page.
+    internal const string SourceUnknown = "source-unknown";
+    internal const string StationAddress = "station-address";
+    internal const string StationNotScanned = "station-not-scanned";
+    internal const string StationModel = "station-model";
+    /// <summary>A cloud pick (no address) whose model the last cloud device list did not hold, or sent before any list.</summary>
+    internal const string StationNotListed = "station-not-listed";
+    internal const string SetupBody = "setup-body";
+    /// <summary>A save that could not be written (500); the page shows it as err_ + the code.</summary>
+    internal const string SetupSave = "setup-save";
+
+    /// <summary>The setup and switch refusal codes the page translates as <c>err_</c> + the code.</summary>
+    public static IReadOnlyList<string> SetupRefusals { get; } = [SourceUnknown, StationAddress, StationNotScanned, StationModel, StationNotListed, SetupBody, SetupSave];
+
+    // Why a switched-on source cannot poll (GET /api/reading-sources problem.code); "signed-out" is a value code above.
+    internal const string SourceNoStation = "no-station";
+    /// <summary>A Power modes action that cannot run because none of its commands is set up (GET /api/modes action code).</summary>
+    internal const string ModeNoCommands = "no-commands";
+    /// <summary>A station is chosen (a cloud pick, or a type with no mac) but Bluetooth has no address for it.</summary>
+    internal const string SourceNoAddress = "no-address";
+    internal const string SourceNotReadable = "not-readable";
+    /// <summary>A first run (no station named) whose cloud account holds no device of the model looked for.</summary>
+    internal const string SourceNoDevice = "no-device";
+
     /// <summary>Every note code above (no reflection: the service is NativeAOT; a test compares it with the constants).</summary>
     public static IReadOnlyList<string> Notes { get; } =
     [
@@ -80,8 +113,9 @@ internal static class PageCodes
     /// <summary>The Auto rule kinds as /api/modes sends them (<c>ConditionKind</c>; a test compares the enum).</summary>
     public static IReadOnlyList<string> ConditionKinds { get; } = ["mainsOffFor", "mainsOnFor", "socBelow", "cutWithin", "timeWindow"];
 
-    /// <summary>The page's dictionary keys for every code.</summary>
+    /// <summary>The page's dictionary keys for every code, the setup and switch refusals as <c>err_</c> + the code.</summary>
     public static IEnumerable<string> Keys() =>
         Notes.Select(c => "n_" + c).Concat(Values.Select(c => "v_" + c)).Concat(OutputModes.Select(c => "om_" + c))
-            .Concat(ActionStatuses.Select(c => "st_" + c)).Concat(ConditionKinds.Select(c => "ck_" + c)).Select(k => k.Replace('-', '_'));
+            .Concat(ActionStatuses.Select(c => "st_" + c)).Concat(ConditionKinds.Select(c => "ck_" + c)).Concat(SetupRefusals.Select(c => "err_" + c))
+            .Select(k => k.Replace('-', '_'));
 }

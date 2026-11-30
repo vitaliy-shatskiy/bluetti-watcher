@@ -6,27 +6,6 @@ using BluettiWatcher.Storage;
 
 namespace BluettiWatcher;
 
-/// <summary>What the wake keeps on disk (meta key <c>wake</c>): whether the task was armed, for when, and the last hibernation.</summary>
-internal sealed class WakeState
-{
-    public bool Armed { get; set; }
-    public DateTimeOffset? WakeAt { get; set; }
-    public DateTimeOffset? HibernatedAt { get; set; }
-}
-
-/// <summary>The wake as /api/now gives it.</summary>
-internal sealed record WakeStatus(int EveryMinutes, double FloorPercent, bool Armed, DateTimeOffset? WakeAt, bool Owed, string Error);
-
-/// <summary>What the service does after a poll, for the wake.</summary>
-internal enum WakeStep
-{
-    None,
-    /// <summary>The timer woke the PC and this accepted reading is on battery at or under hibernateAt: hibernate at once.</summary>
-    LowOnBattery,
-    /// <summary>The timer woke the PC and no reading was accepted for <c>wakeReadSec</c>: hibernate without one.</summary>
-    NoReading,
-}
-
 /// <summary>
 /// Wakes the PC the service hibernated during a cut (design.md §8 Wake during a cut). Just before a hibernation the wake task is armed for
 /// <c>wakeEveryMinutes</c> later, unless the battery is at or under <c>wakeFloorPercent</c>; a failure to arm is an event
@@ -39,7 +18,7 @@ internal enum WakeStep
 /// </summary>
 internal sealed class WakeKeeper(StationConfig config, IWakeTask task, StationStore store, Action<string> log, TimeZoneInfo? zone = null)
 {
-    private const string MetaKey = "wake";
+    private const string MetaKey = StationStore.WakeKey;
 
     /// <summary>A time people read, in the PC's local zone unless a test gives one.</summary>
     private string Clock(DateTimeOffset at) => FlagFileReader.Clock(at, zone);
@@ -102,7 +81,7 @@ internal sealed class WakeKeeper(StationConfig config, IWakeTask task, StationSt
         catch (Exception e) when (e is not OperationCanceledException) { log($"wake: event {kind} not stored: {e.GetType().Name}"); }
     }
 
-    private static async Task<WakeTaskResult> Safe(Func<Task<WakeTaskResult>> run)
+    private static async Task<WakeTaskResult> SafeAsync(Func<Task<WakeTaskResult>> run)
     {
         try { return await run(); }
         catch (Exception e) when (e is not OperationCanceledException) { return new WakeTaskResult(false, $"{e.GetType().Name}: {e.Message}"); }
@@ -121,14 +100,14 @@ internal sealed class WakeKeeper(StationConfig config, IWakeTask task, StationSt
         if (Floor > 0 && soc is { } s && s <= Floor)
         {
             // An earlier wake may still be ahead (the PC was woken by hand before it): it goes, or is owed.
-            if (_s.Armed && !(await Safe(() => task.DisarmAsync(ct, beforeHibernate: true))).Ok) _owed = true;   // 15 s at most, as the arm
+            if (_s.Armed && !(await SafeAsync(() => task.DisarmAsync(ct, beforeHibernate: true))).Ok) _owed = true;   // 15 s at most, as the arm
             (_s.Armed, _s.WakeAt) = (false, null);
             Tell(now, "wake-not-armed", $"wake not armed: battery {Pct(s)} % at or under the floor {Pct(Floor)} %");
             Save();
             return;
         }
         var at = now.AddMinutes(Every);
-        var r = await Safe(() => task.ArmAsync(at, ct));
+        var r = await SafeAsync(() => task.ArmAsync(at, ct));
         if (r.Ok)
         {
             (_s.Armed, _s.WakeAt) = (true, at);
@@ -174,17 +153,27 @@ internal sealed class WakeKeeper(StationConfig config, IWakeTask task, StationSt
         return now - (_lastReadAt ?? _resumedAt!.Value) >= ReadWithin ? WakeStep.NoReading : WakeStep.None;
     }
 
-    private async Task DisarmAsync(DateTimeOffset now, CancellationToken ct)
+    /// <summary>
+    /// Every source switched off: no reading will come, so no timer wake may re-hibernate the PC and an armed wake (or one
+    /// owed a turn-off) is disarmed, retried with the backoff while all stay off.
+    /// </summary>
+    public async Task SourcesOffAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        _afterTimer = false;
+        if (_s.Armed || _owed) await DisarmAsync(now, ct, "every reading source is switched off");
+    }
+
+    private async Task DisarmAsync(DateTimeOffset now, CancellationToken ct, string why = "mains is on")
     {
         if (!_backoff.Open(DisarmKey, now)) return;
-        var r = await Safe(() => task.DisarmAsync(ct));
+        var r = await SafeAsync(() => task.DisarmAsync(ct));
         if (r.Ok)
         {
             _backoff.Succeeded(DisarmKey);
             bool was = _s.Armed;
             (_s.Armed, _s.WakeAt, _owed, _error) = (false, null, false, "");
             Save();
-            if (was) Tell(now, "wake-disarmed", $"mains is on: {r.Detail}");
+            if (was) Tell(now, "wake-disarmed", $"{why}: {r.Detail}");
             return;
         }
         _error = r.Detail;

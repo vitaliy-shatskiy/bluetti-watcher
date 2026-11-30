@@ -62,7 +62,8 @@ internal sealed class BrightnessModule(IDdcMonitors ddc) : IActionModule
     {
         if (MonitorTargets.MonitorOf(resourceKey, Field) is not { } id) return ResourceRead.Failed($"not a brightness key: {resourceKey}");
         var r = await ddc.ReadBrightnessAsync(id, ct);
-        return r.Ok ? ResourceRead.Of(JsonValue.Create(Percent(r))) : ResourceRead.Failed(r.Error.Length > 0 ? r.Error : "the monitor reported no maximum");
+        if (r.Ok) return ResourceRead.Of(JsonValue.Create(Percent(r)));
+        return ResourceRead.Failed(r.Error.Length > 0 ? r.Error : "the monitor reported no maximum");
     }
 
     /// <summary>Percent of a monitor maximum that is not 100 rounds both ways: one step apart is the same brightness.</summary>
