@@ -12,7 +12,7 @@ Set Shell "pwsh"
 Set FontFamily "Cascadia Mono"
 Set FontSize 26
 Set Width 1640
-Set Height 928
+Set Height 1056
 Set Padding 37
 Set Framerate 25
 Set Theme { "name": "station", "background": "#111214", "foreground": "#e4e6ea", "cursor": "#548af7", "selection": "#2c2e33", "black": "#26282c", "red": "#db5c5c", "green": "#5fad65", "yellow": "#e0a53a", "blue": "#548af7", "magenta": "#b48ead", "cyan": "#6cb6c9", "white": "#e4e6ea", "brightBlack": "#8b8e95", "brightRed": "#db5c5c", "brightGreen": "#5fad65", "brightYellow": "#e0a53a", "brightBlue": "#548af7", "brightMagenta": "#b48ead", "brightCyan": "#6cb6c9", "brightWhite": "#ffffff" }

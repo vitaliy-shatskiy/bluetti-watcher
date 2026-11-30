@@ -54,7 +54,8 @@ pwsh -NoProfile -File install.ps1 -Apply
 - **Tray icon and Windows notifications**: mains lost and back, a mode the program switched, low battery, failures,
   station alarms; all off with one switch.
 - **Outage schedule**: planned outages on the battery chart, the charge expected when mains returns.
-- **Optional**: the BLUETTI cloud as a second reading source, wake during a cut, Claude Code integration.
+- **BLUETTI cloud**: a second reading source, or the only one where Bluetooth does not reach the station.
+- **Optional**: wake during a cut, Claude Code integration.
 - **One NativeAOT exe**, a per-user scheduled task, no window, no elevation for the service.
 
 ## What happens in a cut
