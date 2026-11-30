@@ -6,6 +6,15 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-11-30
+
+### Fixed
+
+- The page said "charging" on mains with a full battery; it now says so only while the battery takes power, else
+  "Grid on" and "on mains".
+- Declining the BLUETTI cloud sign-in could leave the browser tab without an answer: the local page stopped before it
+  was sent.
+
 ## [2.0.0] - 2026-11-30
 
 ### Added
@@ -752,7 +761,8 @@ with `-Apply`. Requirements and details: [README](https://github.com/vitaliy-sha
 
 Source at this tag: [v1.0.0](https://github.com/vitaliy-shatskiy/bluetti-watcher/tree/v1.0.0)
 
-[Unreleased]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.6...v2.0.0
 [1.10.6]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.5...v1.10.6
 [1.10.5]: https://github.com/vitaliy-shatskiy/bluetti-watcher/compare/v1.10.4...v1.10.5

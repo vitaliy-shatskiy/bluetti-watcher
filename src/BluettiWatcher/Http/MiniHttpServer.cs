@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -60,6 +61,22 @@ internal sealed class MiniHttpServer(IPAddress address, int port, Func<HttpReque
         }
     }
 
+    /// <summary>
+    /// Waits until every request read so far is answered, at most <paramref name="limit"/>: a stop right after it cuts no answer
+    /// short. False when one is still not sent. A connection that has sent no whole request is not waited for.
+    /// </summary>
+    internal async Task<bool> DrainAsync(TimeSpan limit)
+    {
+        try
+        {
+            await Task.WhenAll(_answering.Keys.Select(a => a.Task)).WaitAsync(limit);
+            return true;
+        }
+        catch (TimeoutException) { return false; }
+    }
+
+    private readonly ConcurrentDictionary<TaskCompletionSource, byte> _answering = new();
+
     /// <summary>The most one connection lives, from its accept to its last byte written (<see cref="RequestLimitFor"/>).</summary>
     internal static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(10);
 
@@ -92,22 +109,35 @@ internal sealed class MiniHttpServer(IPAddress address, int port, Func<HttpReque
                 var left = _requestLimit(req.Path) - System.Diagnostics.Stopwatch.GetElapsedTime(started);
                 cts.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
             }
-            HttpResponse resp;
-            try { resp = bad ?? await handler(req! with { StartedAt = started }, cts.Token); }
-            catch (Exception e) when (e is not OperationCanceledException)
+            var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _answering.TryAdd(answered, 0);
+            try { await AnswerAsync(stream, req, bad, started, cts.Token); }
+            finally
             {
-                // Every handler failure is answered: bad input 400, anything else 500; both logged.
-                bool input = e is ArgumentException or FormatException or OverflowException;
-                log($"http: {req!.Method} {req.Path} failed with {(input ? 400 : 500)}: {e.GetType().Name}: {e.Message}");
-                resp = input ? HttpResponse.Text(400, "bad request") : HttpResponse.Text(500, "internal error");
+                _answering.TryRemove(answered, out _);
+                answered.SetResult();
             }
-            if (req is not null) resp = Negotiate(req, resp);
-            await WriteAsync(stream, resp, cts.Token);
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException)
         {
             log($"http: connection dropped ({e.GetType().Name})");
         }
+    }
+
+    /// <summary>The handler's answer to one read request (or the bad request's own), written out.</summary>
+    private async Task AnswerAsync(Stream stream, HttpRequest? req, HttpResponse? bad, long started, CancellationToken ct)
+    {
+        HttpResponse resp;
+        try { resp = bad ?? await handler(req! with { StartedAt = started }, ct); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Every handler failure is answered: bad input 400, anything else 500; both logged.
+            bool input = e is ArgumentException or FormatException or OverflowException;
+            log($"http: {req!.Method} {req.Path} failed with {(input ? 400 : 500)}: {e.GetType().Name}: {e.Message}");
+            resp = input ? HttpResponse.Text(400, "bad request") : HttpResponse.Text(500, "internal error");
+        }
+        if (req is not null) resp = Negotiate(req, resp);
+        await WriteAsync(stream, resp, ct);
     }
 
     /// <summary>

@@ -653,6 +653,7 @@ en: {
   tabOnBattery: "on battery",
   whAbout: "about {now} of {cap}",
   charging: "charging",
+  onMains: "on mains",
   discharging: "discharging",
   perHour: "−{r}% per hour",
   lastHourLoad: "last hour {mn}–{mx}, average {avg}",
@@ -1269,6 +1270,7 @@ uk: {
   tabOnBattery: "від батареї",
   whAbout: "близько {now} з {cap}",
   charging: "заряджається",
+  onMains: "від мережі",
   discharging: "розряджається",
   perHour: "−{r}% за годину",
   lastHourLoad: "за годину {mn}–{mx}, у середньому {avg}",
@@ -1659,6 +1661,8 @@ function keyCursor(svg, label, n, W, H, point) {
 }
 // A history row as the charts use it: time in ms, charge in %, load and input in W (averaged rows carry fractions).
 const toRow = (r) => ({ t: Date.parse(r.at), soc: Math.round(r.soc), load: Math.round((r.outAc || 0) + (r.outDc || 0)), inp: Math.round((r.inAc || 0) + (r.inDc || 0)), mains: !!r.mains, volt: r.volt, hz: r.hz });
+// On mains the battery takes power only while the input is above the load: a full or held battery passes the input through (within 10 W of noise).
+const charges = (r) => r.mains && r.inp - r.load > 10;
 // 7 and 30 days: the service's averaged history, read when the range is picked and again once it is 5 minutes old; null until it arrives.
 const LONG_STEP = { 168: 300, 720: 900 }, longCache = {};
 function longRows(hours) {
@@ -1758,7 +1762,7 @@ if (!now) {
 }
 else {
 titleWith(D.type);
-const gc = $('gridChip'); gc.className = 'chip ' + (now.mains ? 'ok' : 'warn'); gc.lastChild.textContent = !now.mains ? t('gridOff') : now.inp > 0 ? t('gridCharging', { w: uW(now.inp) }) : t('gridOn');
+const gc = $('gridChip'); gc.className = 'chip ' + (now.mains ? 'ok' : 'warn'); gc.lastChild.textContent = !now.mains ? t('gridOff') : charges(now) ? t('gridCharging', { w: uW(now.inp) }) : t('gridOn');
 // Eco on: the mode switch already shows it, so the chip only says an emergency. Mains off and the confirmation running: a
 // countdown to the moment the station switches eco on.
 { const e = $('ecoChip'), emergency = D.eco && D.ecoNote && String(D.ecoNote.code || '').startsWith('eco-emergency'); e.hidden = !emergency && (!!D.eco || !D.ecoAt);
@@ -1786,7 +1790,8 @@ const zone = (el, a, b) => { const len = Math.max(0, b - a); el.style.strokeDash
 zone($('zoneR'), 0, stopP); zone($('zoneA'), stopP, emP); zone($('arc'), 0, now.soc); $('arc').setAttribute('stroke', socColor(now.soc));
 $('ticks').innerHTML = [emP, stopP].map((p) => { const a = (p / 100) * 2 * Math.PI - Math.PI / 2, pt = (r) => `x1="${(120 + 91 * Math.cos(a)).toFixed(1)}" y1="${(120 + 91 * Math.sin(a)).toFixed(1)}" x2="${(120 + 109 * Math.cos(a)).toFixed(1)}" y2="${(120 + 109 * Math.sin(a)).toFixed(1)}"`;
   return `<line ${pt()} stroke="#1a1b1e" stroke-width="2.5"><title>${p}%</title></line>`; }).join('');
-$('ring').classList.toggle('charging', !!now.mains && now.inp > 0);
+const mainsText = charges(now) ? t('charging') : t('onMains');
+$('ring').classList.toggle('charging', charges(now));
 // Hovering the ring names the zone under the pointer and what the service does there (the configured levels).
 const ringSvg = $('ring');
 ringSvg.onmousemove = (e) => { const b = ringSvg.getBoundingClientRect(), px = (e.clientX - b.left) * 240 / b.width - 120, py = (e.clientY - b.top) * 240 / b.height - 120, tip = $('tip');
@@ -1805,7 +1810,7 @@ ringSvg.onmouseleave = ringSvg.onblur = () => { $('tip').style.display = 'none';
 $('pct').textContent = `${now.soc}%`; $('pct').className = 'pct ' + cls(now.soc);
 { const held = Math.round(D.capacityWh * now.soc / 100);   // in the capacity's unit, which is named once
   $('wh').textContent = t('whAbout', { now: D.capacityWh >= KWH_FROM ? fmt(held / 1000) : held, cap: uWh(D.capacityWh) }); }
-$('trend').textContent = now.mains ? t('charging') : measured ? t('perHour', { r: fmt(measured) }) : t('discharging');
+$('trend').textContent = now.mains ? mainsText : measured ? t('perHour', { r: fmt(measured) }) : t('discharging');
 
 // Tiles
 $('load').innerHTML = `${now.load}<small>${t('uW')}</small>`;
@@ -1813,7 +1818,7 @@ const sp = rows.filter((r) => NOW - r.t <= 60 * 60000);
 if (sp.length > 1) { const mx = Math.max(...sp.map((r) => r.load), 1), mn = Math.min(...sp.map((r) => r.load)); const t0 = sp[0].t, t1 = sp[sp.length - 1].t;
   $('spark').innerHTML = `<polyline fill="none" stroke="#548af7" stroke-width="1.5" points="${sp.map((r) => `${(200 * (r.t - t0) / Math.max(1, t1 - t0)).toFixed(1)},${(31 - 28 * (r.load - mn) / Math.max(1, mx - mn)).toFixed(1)}`).join(' ')}"/>`;
   $('loadSub').textContent = t('lastHourLoad', { mn, mx: uW(mx), avg: uW(Math.round(sp.reduce((s, r) => s + r.load, 0) / sp.length)) }); }
-if (leftH === null) { $('left').textContent = now.mains ? t('charging') : '–'; $('leftSub').textContent = now.mains ? t('input', { w: uW(now.inp) }) : ''; $('left').title = ''; }
+if (leftH === null) { $('left').textContent = now.mains ? mainsText : '–'; $('leftSub').textContent = now.mains ? t('input', { w: uW(now.inp) }) : ''; $('left').title = ''; }
 else { $('left').innerHTML = `${Math.floor(leftH)}<small>${t('uH')}</small> ${pad(Math.round((leftH % 1) * 60))}<small>${t('uMin')}</small>`;
   const lo = D.hoursLeftLow, hi = D.hoursLeftHigh, ranged = lo != null && hi != null && hi > lo, endAt = NOW + (ranged ? hi : leftH) * 3600000;
   $('leftSub').textContent = (ranged ? t('emptyBetween', { a: hm(NOW + lo * 3600000), b: hm(NOW + hi * 3600000) }) : t('emptyAbout', { at: hm(NOW + leftH * 3600000) })) + (new Date(endAt).getDate() !== new Date(NOW).getDate() ? ' ' + t('tomorrow') : '');
@@ -1824,7 +1829,7 @@ else { $('cutK').textContent = t('lastCut'); const c = cuts[cuts.length - 1];
   else { $('cut').textContent = '–'; $('cutSub').textContent = t('noneRecorded'); $('cutSub2').textContent = ''; } }
 // the levels the service applies now: the configured ones, raised for a high measured drain
 const EFF = D.effectiveThresholds ?? D.thresholds;
-$('reach').innerHTML = now.mains ? `<div class="rowbar" style="grid-template-columns:1fr"><span class="n ok" style="text-align:left">${t('charging')}</span></div>` : [EFF.emergencyAt, EFF.stopAt, EFF.hibernateAt].map((p) => { const txt = now.mains || !perH ? '–' : now.soc <= p ? t('passed') : t('aboutAt', { at: hm(NOW + (now.soc - p) / perH * 3600000) });
+$('reach').innerHTML = now.mains ? `<div class="rowbar" style="grid-template-columns:1fr"><span class="n ok" style="text-align:left">${mainsText}</span></div>` : [EFF.emergencyAt, EFF.stopAt, EFF.hibernateAt].map((p) => { const txt = now.mains || !perH ? '–' : now.soc <= p ? t('passed') : t('aboutAt', { at: hm(NOW + (now.soc - p) / perH * 3600000) });
   return `<div class="rowbar" style="grid-template-columns:54px 1fr"><span class="${cls(p)}">${p}%</span><span class="n" style="text-align:left">${txt}</span></div>`; }).join('')
   + (!now.mains && EFF.drainPerHour != null && EFF.warnAt > D.thresholds.warnAt ? `<div class="dim">${t('levelsRaised', { r: fmt(EFF.drainPerHour), w: fmt(EFF.warnAt) })}</div>` : '');
 const omKey = 'om_' + (D.modeCode || '');
