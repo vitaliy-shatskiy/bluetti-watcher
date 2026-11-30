@@ -60,6 +60,29 @@ internal sealed class MiniHttpServer(IPAddress address, int port, Func<HttpReque
         }
     }
 
+    /// <summary>Waits until no accepted connection is being answered, at most <paramref name="limit"/>: a stop right after it cuts no answer short.</summary>
+    internal async Task DrainAsync(TimeSpan limit)
+    {
+        using var cap = new CancellationTokenSource(limit);
+        int held = 0;
+        try
+        {
+            while (held < Slots)
+            {
+                await _slots.WaitAsync(cap.Token);
+                held++;
+            }
+        }
+        catch (OperationCanceledException) when (cap.IsCancellationRequested)
+        {
+            log("http: an answer still being written at the stop");
+        }
+        finally
+        {
+            if (held > 0) _slots.Release(held);
+        }
+    }
+
     /// <summary>The most one connection lives, from its accept to its last byte written (<see cref="RequestLimitFor"/>).</summary>
     internal static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(10);
 

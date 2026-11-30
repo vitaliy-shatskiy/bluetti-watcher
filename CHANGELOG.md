@@ -6,6 +6,13 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- The page said "charging" on mains with a full battery; it now says so only while the battery takes power, else
+  "Grid on" and "on mains".
+- Declining the BLUETTI cloud sign-in could leave the browser tab without an answer: the local page stopped before it
+  was sent.
+
 ## [2.0.0] - 2026-11-30
 
 ### Added

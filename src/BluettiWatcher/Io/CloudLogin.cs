@@ -85,10 +85,14 @@ internal sealed class CloudLogin(StationConfig config, HttpMessageHandler handle
         }
         finally
         {
+            // the answer to the browser is sent before the catcher goes
+            await server.DrainAsync(DrainLimit);
             await stop.CancelAsync();
             await serving;
         }
     }
+
+    private static readonly TimeSpan DrainLimit = TimeSpan.FromSeconds(2);
 
     /// <summary>The one-shot catcher: the browser's return with this login's <paramref name="state"/> hands its code to <paramref name="answer"/>.</summary>
     private static Task<HttpResponse> CatchAsync(HttpRequest r, string state, TaskCompletionSource<(string? Code, string Why)> answer)
