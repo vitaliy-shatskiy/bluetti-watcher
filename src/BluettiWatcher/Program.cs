@@ -82,6 +82,8 @@ var sources = SourceModule.List(config, bluetooth, cloud, cloud.AccountStatus, (
 // Power modes v2 (modes.engine = v2): settings and journal in the data directory; the journal is replayed before any write.
 using var modes = ProgramSteps.CreateModes(config, runner, time, store, Log);
 modes?.Start(BluettiWatcher.Io.BootClock.BootAt(time, BluettiWatcher.Io.BootClock.SinceBoot));
+// An eco typed while the service was down becomes the engine's selection, its debt is settled.
+await ProgramSteps.TakeOverDirectEcoAsync(modes, Log, CancellationToken.None);
 using var service = new StationService(config, new FallbackReader(sources, r => StationDecision.Check(r, new StationState(), time.GetUtcNow(), config), Log), new PowerModeAdapter(config, runner, Log, new BluettiWatcher.PowerMode.InProcessPowerMode()),
     config.DryRun ? new DryRunHibernator(Log) : new ShutdownHibernator(runner, Log),
     new FlagFileReader(config.FlagFile, Log, config.PowerModeMutex), store, time, Log, wake, new StateActions(config, runner, store, time, Log)) { Modes = modes };
@@ -238,6 +240,8 @@ namespace BluettiWatcher
                     if (schedule.Due(service.TakePollRequest()))
                     {
                         int delay = await PollDelayAsync(config, service, log, stop);
+                        // A poll takes a direct eco over itself; with nothing to poll, the loop's pass does.
+                        if (config.PollProblem is not null) await TakeOverDirectEcoAsync(service.Modes, log, stop);
                         schedule.Next(delay);
                         dtek.AfterPoll(service.State);   // the finished cut goes to the queue search; nothing comes back
                         backfill.AfterPoll(service.LastAcceptedAt);   // a gap that just ended wakes the back-fill
@@ -261,6 +265,24 @@ namespace BluettiWatcher
             {
                 log("stopping");
             }
+        }
+
+        /// <summary>The port published to the power-mode command while the engine runs (never by a dry run); the returned handle withdraws it.</summary>
+        public static IDisposable? TakeCommands(StationConfig config, bool modesOn, Action<string> log)
+        {
+            if (config.DryRun) return null;
+            var published = new BluettiWatcher.PowerMode.PublishedService(config);
+            if (modesOn && published.Publish() is { } problem) log($"NOTE - {problem}");
+            if (!modesOn) published.Dispose();
+            return published;
+        }
+
+        /// <summary>A failure (a locked flag) is said and left to the next pass: it never stops the service.</summary>
+        public static async Task TakeOverDirectEcoAsync(BluettiWatcher.Modes.ModesEngine? modes, Action<string> log, CancellationToken ct)
+        {
+            if (modes is null) return;
+            try { await modes.TakeOverDirectEcoAsync(ct); }
+            catch (Exception e) when (e is not OperationCanceledException) { log($"modes: direct eco not taken over: {e.GetType().Name}: {e.Message}"); }
         }
 
         /// <summary>The delay after one poll; no station to poll: the loop only idles. Every source switched off: the poll itself reads nothing and only keeps the no-station state.</summary>

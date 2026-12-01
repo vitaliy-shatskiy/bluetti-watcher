@@ -74,6 +74,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | Test mode (`--dry-run`) | Flag or `"dryRun": true` | `StationDryRunTests.cs`, `Modes/ModesDryRunTests.cs`, `Modes/ModesDryRunLeavesNothingTests.cs` | Runs nothing; leaves nothing a later real run acts on |
 | `--cloud-login` | `BluettiWatcher.exe --cloud-login` | `CloudLoginTests.cs`, `CliTests.cs` (login lines) | Exit 1 on a failed login |
 | `power-mode status\|on\|off\|eco` | `BluettiWatcher.exe power-mode status` | `PowerMode/PmBasicTests.cs`, `PowerMode/PmEcoTests.cs`, `PowerModeGoldenTests.cs` | Corrupt flag exits 2 |
+| `power-mode eco` and `off` through the service (v2) | The same commands while the service runs | `Modes/ManualEcoServiceTests.cs`, `Modes/ManualEcoEngineTests.cs` | Service down: direct; taken over at its start (`Modes/ManualEcoAdoptionTests.cs`, `Modes/ManualEcoCounterexampleTests.cs`) |
 | `hook` (Claude Code) | Claude Code hook entry | `HookPowerModeTests.cs`, `HookCompatTests.cs` | Normal flag: no output |
 | `--broker-allow service\|task\|profile\|inspector <name>` | Elevated shell | `Modes/ModesBrokerPolicyTests.cs` | Needs elevation |
 | Single instance | Start a second copy | `InstanceLockTests.cs` | Exit 2 past `lockWaitSec` |

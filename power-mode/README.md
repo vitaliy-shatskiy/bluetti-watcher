@@ -19,6 +19,10 @@ The installer puts them at `<data dir>\power-mode\`.
   of a mode ([design.md](../docs/design.md), section 12). It writes only the active mode's flag word (`normal`, `eco`
   or `emergency`) through the switch's flag code, so readers of the flag see the same file. The station's eco and
   mains-back run no switch command; the station emergency still runs `on`.
+- A manual `eco`, `off` and `end` then ask the running service and write nothing themselves; their answer says
+  `(by the service)`. It finds the service by `power-mode.service.json` beside the flag. Service not running: the
+  commands do it themselves as below, and the service takes that eco over when it starts (its end time, and what it
+  owes).
 - With `modes.engine` = `legacy` the service runs `eco -Source station` when mains goes off, `off -Source station`
   when it is back, and `on -Source station` at the emergency level.
 - On battery the service writes its reading with `battery` at each level change.
@@ -38,8 +42,8 @@ The exe is a windowless app: PowerShell waits for it and sets `$LASTEXITCODE` on
 |---|---|
 | `status` | One line, `power mode: normal`, `power mode: EMERGENCY since ...` or `power mode: ECO since ... until ...`, then the plan it returns to, the end task, the GPU cap and the last battery reading when there are any. |
 | `on` | Emergency on. Already on: `since` kept. |
-| `off` | Normal: the power plan and GPU limit eco changed are put back, the end task removed. Already off: `since` kept. |
-| `eco [-For <minutes> \| -Until HH:mm]` | Eco for 240 minutes, or `-For` 1-1440 minutes, or until the next `HH:mm` of the PC's clock (`24:00` = midnight). Activates Power saver, caps the GPU (below) and registers a one-shot task that ends eco then. Refused while emergency is on. |
+| `off` | Normal: the power plan and GPU limit eco changed are put back, the end task removed. Already off: `since` kept. Through the service: ends the eco you started; eco that the service keeps (a power cut, Eco picked on the page) stays, and the line says why (exit 2 when there was nothing of yours to end). |
+| `eco [-For <minutes> \| -Until HH:mm]` | Eco for 240 minutes, or `-For` 1-1440 minutes, or until the next `HH:mm` of the PC's clock (`24:00` = midnight). Activates Power saver, caps the GPU (below) and registers a one-shot task that ends eco then. Refused while emergency is on. Through the service: the built-in Eco mode is held until then, with no task; Eco picked on the page keeps having no end. |
 | `eco -Source station` | Eco with no end time, until `off`. An eco already on is kept; only a step it left unapplied is repaired. |
 | `eco -Adopt -ReturnPlan balanced\|high\|<GUID>` | Gives an eco that is on and has no plan to return to one, and its end task. |
 | `end` | Ends an eco whose end time has passed (what the end task runs). |
@@ -56,7 +60,7 @@ Exit codes:
 |---|---|
 | 0 | Done, or already so. `status`: normal. `gpu-task status`: both tasks registered. |
 | 1 | `status`: eco or emergency. `gpu-task install`: a task was not registered as written. `gpu-task status`: a task is missing. `prev-plan`: no eco is on. |
-| 2 | Could not run: bad arguments, a flag that cannot be trusted, a failed write, no elevation where needed. A corrupt flag never reads as normal. |
+| 2 | Could not run: bad arguments, a flag that cannot be trusted, a failed write, no elevation where needed; `COULD NOT CONFIRM`: the service was asked and has not applied it yet, or did not answer (`status` says what is in force). `off`: the service keeps eco for a reason of its own. A corrupt flag never reads as normal. |
 
 ## Configuration
 
@@ -99,7 +103,7 @@ One line of JSON, UTF-8 without BOM, written to a temp file and moved over the f
 | `since` | When the mode began, ISO 8601 with offset. |
 | `until` | Eco only: its end. Past it every reader sees normal, whether or not the end task ran. A station eco has none. |
 | `source` | `station` when the service set the mode; absent = by hand. |
-| `by` | Who wrote a normal flag: `manual` or `station`. |
+| `by` | Who wrote a normal flag: `manual` or `station`. On eco with `until`: `station` = the service applies that manual eco and owes what it changed. |
 | `prevPlan` | The power plan eco owes back. |
 | `prevGpuLimitW`, `gpuCapW` | The GPU limit eco owes back and the cap it set, in watts. |
 | `replaced` | `{ mode, since, until }` of a manual eco a station emergency replaced. |

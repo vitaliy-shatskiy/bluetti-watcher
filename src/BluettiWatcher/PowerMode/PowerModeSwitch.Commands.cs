@@ -67,6 +67,8 @@ internal sealed partial class PowerModeSwitch
         if (a.Source is not ("manual" or StationSource)) { Say($"power mode: COULD NOT RUN: -Source '{a.Source}' is not manual or station"); return 2; }
         if (string.Equals(a.Action, StatusVerb, StringComparison.Ordinal)) return Status(path, cfg);
         if (string.Equals(a.Action, "gpu-task", StringComparison.Ordinal)) return GpuTask(a);
+        // Asked without the flag's lock: the service takes it to write.
+        if (ThroughService(path, a) is { } answered) return answered;
         if (string.Equals(a.Action, "end", StringComparison.Ordinal)) return End(path, a.TaskUntil);
 
         // Every write from here on holds the flag's lock: read, decide and write happen under it.
@@ -114,8 +116,15 @@ internal sealed partial class PowerModeSwitch
         if (flag is null) { Say($"power mode: COULD NOT READ {path} (not a valid flag file)"); return 2; }
         SayAll(StatusLines(flag));
         SayAll(cfg.Warn);
-        if (flag.PrevPlan.Length > 0 || string.Equals(flag.Raw, "eco", StringComparison.Ordinal)) SayStatusPlan(flag, cfg);
         bool owesGpu = Truthy(flag.PrevGpuLimitW);
+        if (flag is { Mode: "eco", By: StationSource, Owes: false })
+        {
+            // The modes engine's eco: its journal returns the plan and the GPU limit, nothing is owed in the flag.
+            Say("eco: applied by the service, which returns the plan and the GPU limit");
+            if (flag.Battery is { } reading) SayStatusBattery(reading);
+            return 1;
+        }
+        if (flag.PrevPlan.Length > 0 || string.Equals(flag.Raw, "eco", StringComparison.Ordinal)) SayStatusPlan(flag, cfg);
         if (owesGpu) SayGpuOwed(flag);
         // The stuck state: the card at its minimum and no limit recorded, so no off will ever lift it. Named, never guessed.
         if (!owesGpu && flag.Mode is "eco" or ModeNormal && GpuSeam) SayGpuStuck();

@@ -6,6 +6,20 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Changed
+
+- `power-mode eco` under the `v2` engine is a mode selection with an end time: the running service applies it and goes
+  back to Auto at that time, in a power cut and across a restart too. The header line says until when.
+- `power-mode off` under the `v2` engine ends the eco you started. Eco that the service keeps (a power cut, Eco picked
+  on the page) stays, and the command says who keeps it.
+
+### Fixed
+
+- A `power-mode eco` beside the `v2` engine left the GPU limit capped or Power saver active after its end, ended eco
+  inside a power cut, or lost its plan to the next poll: two writers kept separate records of what to put back. One
+  writer does it now. An eco started while the service is down is taken over when it starts, with its end time and
+  what it owes.
+
 ## [2.0.4] - 2026-12-21
 
 ### Fixed

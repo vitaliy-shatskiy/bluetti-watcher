@@ -7,7 +7,8 @@ namespace BluettiWatcher.Http;
 /// <summary>
 /// The modes routes (UI-agnostic): GET /api/modes, POST /api/modes, PUT and DELETE /api/modes/{id}, PUT /api/modes/rules,
 /// POST /api/modes/select { "mode": "auto" | id }, GET /api/modes/catalogue, GET /api/modes/journal?since=,
-/// PUT /api/settings/hibernate { "autoHibernate": bool }. Every write is behind <see cref="RequestGuard.WriteRefusal"/>
+/// PUT /api/settings/hibernate { "autoHibernate": bool }, POST /api/power-mode { "action", "flag", "until" } (the power-mode
+/// command's eco, off and end). Every write is behind <see cref="RequestGuard.WriteRefusal"/>
 /// (the caller checked the Host). A change answers with the whole view, reconciled.
 /// </summary>
 internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpan? changeWait = null)
@@ -28,7 +29,7 @@ internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpa
     private Task<HttpResponse>? _catalogueRefresh;   // the one rebuild behind the answers, while it runs
 
     public static bool Owns(string path) =>
-        string.Equals(path, "/api/modes", StringComparison.Ordinal) || path.StartsWith("/api/modes/", StringComparison.Ordinal) || string.Equals(path, "/api/settings/hibernate", StringComparison.Ordinal);
+        path is "/api/modes" or "/api/settings/hibernate" or "/api/power-mode" || path.StartsWith("/api/modes/", StringComparison.Ordinal);
 
     public async Task<HttpResponse> HandleAsync(HttpRequest r, CancellationToken ct)
     {
@@ -44,6 +45,7 @@ internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpa
                 ("POST", "/api/modes") => await SaveAsync(Body(r, ModesJson.Default.Mode), create: true, ct),
                 ("PUT", "/api/modes/rules") => await AnswerAsync(engine.PutRulesAsync(Body(r, ModesJson.Default.ListRule), ct), ct),
                 ("POST", "/api/modes/select") => await AnswerAsync(engine.SelectAsync(Field(r, "mode"), ct), ct),
+                ("POST", "/api/power-mode") => await PowerModeAsync(r, ct),
                 ("PUT", "/api/settings/hibernate") => await AnswerAsync(engine.SetAutoHibernateAsync(Flag(r, "autoHibernate"), ct), ct),
                 ("PUT", var p) when ModeId(p) is { } id => await PutAsync(r, id, ct),
                 ("DELETE", var p) when ModeId(p) is { } id => await AnswerAsync(engine.DeleteModeAsync(id, ct), ct),
@@ -63,6 +65,17 @@ internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpa
         catch (JsonException) { return HttpResponse.Text(400, "body must be JSON { \"mode\": \"auto\" | \"eco\" | \"max\" }"); }
         if (mode is not ("auto" or BuiltInModes.Eco or BuiltInModes.Max)) return HttpResponse.Text(400, "mode must be auto, eco or max");
         return await AnswerAsync(engine.SelectAsync(mode, ct), ct);
+    }
+
+    /// <summary>The power-mode command's eco (until a time), off and end, for this service's own flag only.</summary>
+    private async Task<HttpResponse> PowerModeAsync(HttpRequest r, CancellationToken ct)
+    {
+        if (!string.Equals(Field(r, "flag"), Path.GetFullPath(config.FlagFile), StringComparison.OrdinalIgnoreCase)) return HttpResponse.Text(404, "this service writes another flag");
+        string action = Field(r, "action");
+        if (string.Equals(action, "off", StringComparison.Ordinal)) return await AnswerAsync(engine.ReleaseEcoAsync(null, ct), ct);
+        if (action is not ("eco" or "end")) return HttpResponse.Text(400, "action must be eco, off or end");
+        if (!DateTimeOffset.TryParse(Field(r, "until"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var until)) return HttpResponse.Text(400, "until is not a time");
+        return await AnswerAsync(string.Equals(action, "eco", StringComparison.Ordinal) ? engine.EcoUntilAsync(until, ct) : engine.ReleaseEcoAsync(until, ct), ct);
     }
 
     private async Task<HttpResponse> PutAsync(HttpRequest r, string id, CancellationToken ct)
