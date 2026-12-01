@@ -3,9 +3,9 @@ using System.Globalization;
 namespace BluettiWatcher.Modes;
 
 /// <summary>
-/// Which mode is active. Manual: the person's pick, held until Auto (a pick of a mode since deleted falls back). Auto: the
-/// first rule that matches; the rule already in force is checked with its hysteresis, the others with their thresholds;
-/// when none matches the last pick stays (Auto never flips back on a gap between rules). Pure: no clock, no I/O.
+/// Which mode is active. Manual: the person's pick, held until its end or until Auto (a pick of a mode since deleted falls
+/// back). Auto: the first rule that matches; the rule already in force is checked with its hysteresis, the others with their
+/// thresholds; when none matches the last pick stays (Auto never flips back on a gap between rules). Pure: no clock, no I/O.
 /// </summary>
 /// <remarks>Pattern: State machine (Manual / Auto), its state saved as <see cref="Selection"/>.</remarks>
 internal static class ModeSelector
@@ -15,10 +15,12 @@ internal static class ModeSelector
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(input);
         var sel = settings.Selection;
+        if (sel.TimedEco && input.LocalNow >= sel.Until) sel = sel.Released();
         if (sel.Kind == SelectionKind.Manual)
         {
+            string until = sel.Until is { } end ? $" until {end.ToOffset(input.LocalNow.Offset).ToString("HH:mm", CultureInfo.InvariantCulture)}" : "";
             return sel.ManualModeId is { } held && Exists(settings, held)
-                ? new SelectorDecision(held, sel, "manual")
+                ? new SelectorDecision(held, sel, "manual" + until)
                 : new SelectorDecision(settings.FallbackModeId, Selection.Auto, "manual mode gone: auto");
         }
         for (int i = 0; i < settings.Rules.Count; i++)

@@ -20,4 +20,18 @@ internal sealed class PmFlag
     public PmReplaced? Replaced { get; set; }
     public double? PrevGpuLimitW { get; set; }
     public double? GpuCapW { get; set; }
+
+    /// <summary>The flag records a plan or a GPU limit that a direct eco has not put back.</summary>
+    public bool Owes => PrevPlan.Length > 0 || PrevGpuLimitW is > 0;
+
+    /// <summary>
+    /// The end of a direct eco, one the modes engine has not taken over: an eco with an end that the service did not write
+    /// (it marks its own <c>by: station</c>), or the one a station emergency replaced while its debt is still recorded.
+    /// </summary>
+    public DateTimeOffset? DirectEcoUntil => Raw switch
+    {
+        "eco" => string.Equals(By, "station", StringComparison.Ordinal) ? null : UntilAt,
+        "emergency" => Owes ? Replaced?.UntilAt : null,
+        _ => null,
+    };
 }

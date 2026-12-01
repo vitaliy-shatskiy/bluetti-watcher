@@ -153,6 +153,22 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
             [.. _restores.Values.OrderBy(r => r.Key, StringComparer.Ordinal)]);
     }
 
+    /// <summary>
+    /// Whether the engine owns <paramref name="key"/> and it still reads what the engine wrote; null = unknown (an open
+    /// write, a failed read).
+    /// </summary>
+    public async Task<bool?> HoldsAsync(string key, CancellationToken ct)
+    {
+        if (!_owned.TryGetValue(key, out var own)) return false;
+        if (!own.Applied || !registry.TryGet(own.TypeId, out var m)) return null;
+        var read = await ReadAsync(m, key, ct);
+        return read.Ok ? Same(m, key, read.Value, own.Written) : null;
+    }
+
+    /// <summary>One write outside any mode, owned by nobody (a direct eco's debt paid): true = the module set it.</summary>
+    public async Task<bool> SetAsync(string typeId, ResourceIntent intent, CancellationToken ct) =>
+        registry.TryGet(typeId, out var m) && (await ModuleWriteAsync(m, intent, "set", null, ct)).Ok;
+
     /// <summary>A new activation: journaled, and what the last one learnt is forgotten except restores still failing.</summary>
     private void EnterMode(string modeId)
     {
