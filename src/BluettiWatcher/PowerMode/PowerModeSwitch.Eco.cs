@@ -21,12 +21,15 @@ internal sealed partial class PowerModeSwitch
         if (!m.Success || !int.TryParse(m.Groups["hour"].Value, NumberStyles.None, Inv, out int h) || !int.TryParse(m.Groups["minute"].Value, NumberStyles.None, Inv, out int mi)) return null;
         if (mi > 59 || h > 24 || (h == 24 && mi != 0)) return null;
         var zone = Zone();
-        var nowK = TimeZoneInfo.ConvertTime(DateTimeOffset.Now, zone);
-        var day = nowK.Date;
-        var wall = h == 24 ? day.AddDays(1) : day.AddHours(h).AddMinutes(mi);
-        if (wall <= nowK.DateTime) wall = wall.AddDays(1);
-        return new DateTimeOffset(wall, zone.GetUtcOffset(wall));
+        var now = TimeZoneInfo.ConvertTime(Now, zone);
+        var today = h == 24 ? now.Date.AddDays(1) : now.Date.AddHours(h).AddMinutes(mi);
+        return new[] { today, today.AddDays(1) }.SelectMany(wall => Instants(wall, zone)).First(at => at > now);
     }
+
+    /// <summary>The instants a wall-clock time names, in order: two in the hour the autumn clock change repeats.</summary>
+    private static IEnumerable<DateTimeOffset> Instants(DateTime wall, TimeZoneInfo zone) => zone.IsAmbiguousTime(wall)
+        ? zone.GetAmbiguousTimeOffsets(wall).OrderDescending().Select(offset => new DateTimeOffset(wall, offset))
+        : [new DateTimeOffset(wall, zone.GetUtcOffset(wall))];
 
     private int Eco(string path, PmArgs a, PmConfig cfg)
     {
@@ -82,7 +85,7 @@ internal sealed partial class PowerModeSwitch
             int minutes = DefaultEcoMinutes;
             if (a.For.Length > 0 && (!RegexTimeout.Matches(MinutesPattern(), a.For) || !int.TryParse(a.For, NumberStyles.None, Inv, out minutes) || minutes < 1 || minutes > 1440))
             { Say($"power mode: COULD NOT RUN: -For '{a.For}' is not minutes 1-1440"); return 2; }
-            untilAt = DateTimeOffset.Now.AddMinutes(minutes);
+            untilAt = Now.AddMinutes(minutes);
         }
         return null;
     }

@@ -24,6 +24,16 @@ internal sealed class PmFlag
     /// <summary>The flag records a plan or a GPU limit that a direct eco has not put back.</summary>
     public bool Owes => PrevPlan.Length > 0 || PrevGpuLimitW is > 0;
 
+    /// <summary>Switched to normal by hand (<c>off</c>).</summary>
+    public bool OffByHand => Raw is "normal" && By is "manual";
+
+    /// <summary>The service's own word: the modes engine or the station wrote it.</summary>
+    public bool ByService => By is "station" || Source is "station";
+
+    /// <summary>The same end to the second, a flag's resolution (none on both sides included).</summary>
+    public static bool SameEnd(DateTimeOffset? a, DateTimeOffset? b) =>
+        a is { } x && b is { } y ? (x - y).Duration() < TimeSpan.FromSeconds(1) : a is null && b is null;
+
     /// <summary>
     /// The end of a direct eco, one the modes engine has not taken over: an eco with an end that the service did not write
     /// (it marks its own <c>by: station</c>), or the one a station emergency replaced while its debt is still recorded.

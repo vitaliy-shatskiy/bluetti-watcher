@@ -25,8 +25,8 @@ internal sealed partial class PowerModeSwitch
             if (flagLock is null) { Say($"power mode: COULD NOT RUN: {lockError}"); return 2; }
             var flag = ReadFlag(path);
             if (flag is { Raw: "eco", Expired: false, DirectEcoUntil: not null }) return DirectEcoFound;
-            if (write.KeepEmergency && flag is { Raw: "emergency" } && !string.Equals(flag.Source, StationSource, StringComparison.Ordinal)) return 0;
-            if (flag is not null && string.Equals(flag.Raw, word, StringComparison.Ordinal) && !flag.Expired && SameEnd(flag, write.EcoUntil)) return 0;
+            if (Leaves(write, flag)) return 0;
+            if (flag is not null && string.Equals(flag.Raw, word, StringComparison.Ordinal) && !flag.Expired && PmFlag.SameEnd(flag.UntilAt, write.EcoUntil)) return 0;
             // A manual eco keeps the manual form its readers know (an `until`, no `source`); `by` marks it as the service's.
             bool plain = write.EcoUntil is not null || string.Equals(word, ModeNormal, StringComparison.Ordinal);
             WriteFlag(path, new PmWrite
@@ -43,7 +43,16 @@ internal sealed partial class PowerModeSwitch
         }
     }
 
-    /// <summary>The flag's end is <paramref name="until"/> to the second (none on both sides included).</summary>
-    private static bool SameEnd(PmFlag flag, DateTimeOffset? until) =>
-        flag.UntilAt is { } a && until is { } b ? (a - b).Duration() < TimeSpan.FromSeconds(1) : flag.UntilAt is null && until is null;
+    private static bool Leaves(FlagWordWrite write, PmFlag? flag)
+    {
+        bool emergency = flag is { Raw: "emergency" };
+        bool began = emergency && !string.Equals(flag?.RawSince, write.EmergencySeen, StringComparison.Ordinal);
+        return write.Guard switch
+        {
+            FlagGuard.NewEmergency => began,
+            FlagGuard.NewOrManualEmergency => began || (emergency && flag is { ByService: false }),
+            FlagGuard.OnlyOverTheService => emergency || flag is not { ByService: true },
+            _ => false,
+        };
+    }
 }

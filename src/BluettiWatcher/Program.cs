@@ -134,6 +134,8 @@ catch (SocketException e) { Log($"DID NOT RUN - 127.0.0.1:{config.Port} is taken
 
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Cancel();
+// The power-mode command asks this service from here on, and no longer once it stops (before the port's lock is let go).
+using var commands = ProgramSteps.TakeCommands(config, modes is not null, Log);
 Log(ProgramSteps.StartedLine(config));
 
 var serving = http.RunAsync(stop.Token);
@@ -181,7 +183,7 @@ namespace BluettiWatcher
             if (!config.Modes.V2On) return null;
             return new BluettiWatcher.Modes.ModesEngine(config, new BluettiWatcher.Modes.ModuleRegistry(BluettiWatcher.Modes.ModuleCatalog.Production(config, runner, time, log)),
                 BluettiWatcher.Modes.ModesStore.For(config), BluettiWatcher.Modes.ModeJournal.For(config),
-                new BluettiWatcher.Modes.SwitchFlagWordWriter(config, log), time, log, (kind, detail) => store.AddEvent(time.GetLocalNow(), kind, detail))
+                new BluettiWatcher.Modes.SwitchFlagWordWriter(config, log, time: time), time, log, (kind, detail) => store.AddEvent(time.GetLocalNow(), kind, detail))
             {
                 // Read, never written: an entry it lacks is said on the page with the elevated --broker-allow command.
                 ReadPolicy = () => BluettiWatcher.Modes.Broker.BrokerPolicy.Read(BluettiWatcher.Modes.Broker.BrokerPaths.Default.Policy),

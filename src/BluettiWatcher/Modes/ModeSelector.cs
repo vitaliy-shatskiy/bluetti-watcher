@@ -15,10 +15,11 @@ internal static class ModeSelector
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(input);
         var sel = settings.Selection;
-        if (sel.TimedEco && input.LocalNow >= sel.Until) sel = sel.Released();
+        // Past its end, or farther ahead than any eco reaches: the clock was set back, and nobody asked for that long.
+        if (sel.TimedEco && (input.LocalNow >= sel.Until || sel.Until > input.LocalNow + Selection.MaxEco)) sel = sel.Released();
         if (sel.Kind == SelectionKind.Manual)
         {
-            string until = sel.Until is { } end ? $" until {end.ToOffset(input.LocalNow.Offset).ToString("HH:mm", CultureInfo.InvariantCulture)}" : "";
+            string until = sel.Until is { } end ? $" until {TimeZoneInfo.ConvertTime(end, input.Zone ?? TimeZoneInfo.Utc).ToString("HH:mm", CultureInfo.InvariantCulture)}" : "";
             return sel.ManualModeId is { } held && Exists(settings, held)
                 ? new SelectorDecision(held, sel, "manual" + until)
                 : new SelectorDecision(settings.FallbackModeId, Selection.Auto, "manual mode gone: auto");

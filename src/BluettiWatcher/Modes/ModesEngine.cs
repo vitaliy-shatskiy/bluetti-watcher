@@ -176,6 +176,7 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
             if (emergency) _flagWritten = null;
             _emergency = emergency;
             await TakeOverAsync(ct);
+            await KeepEmergencyAsync(ct);
             await ReconcileAsync(ct);
         }
         finally { _gate.Release(); }
@@ -194,11 +195,11 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
     private async Task<bool> ReconcileOnceAsync(bool byUser, CancellationToken ct)
     {
         // The last poll's readings, the time of this pass: an end or a time window passes between polls too.
-        var input = (_input ?? new SelectorInput(null, null, null, null, default)) with { LocalNow = time.GetLocalNow() };
+        var input = (_input ?? new SelectorInput(null, null, null, null, default)) with { LocalNow = time.GetLocalNow(), Zone = time.LocalTimeZone };
         var d = ModeSelector.Decide(_settings, input);
         if (d.Selection != _settings.Selection)
         {
-            if (_settings.Selection.TimedEco && !d.Selection.TimedEco) _keepEmergency = !_emergency;
+            if (_settings.Selection.TimedEco && !d.Selection.TimedEco) _endGuard = FlagGuard.NewOrManualEmergency;
             _settings = _settings with { Selection = d.Selection };
             SaveQuietly();
         }
@@ -221,7 +222,8 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
     /// <summary>The mode's word into the flag unless it says so already; true = a manual eco typed meanwhile is there, nothing written.</summary>
     private async Task<bool> WriteFlagAsync(Mode mode, CancellationToken ct)
     {
-        var write = new FlagWordWrite(mode.FlagWord, mode.FlagWord == FlagWord.Eco ? _settings.Selection.Until : null, _keepEmergency);
+        var write = new FlagWordWrite(mode.FlagWord, mode.FlagWord == FlagWord.Eco ? _settings.Selection.Until : null,
+            _settings.Selection.TimedEco ? FlagGuard.NewOrManualEmergency : _endGuard, _flagSeen is { Raw: "emergency" } seen ? seen.RawSince : "");
         if (_emergency || _flagWritten == (write.Word, write.EcoUntil)) return false;
         // Before the first poll nobody knows whether the emergency in the flag still holds: the poll decides.
         if (_input is null && _flagSeen is { Raw: "emergency" }) return false;
@@ -230,7 +232,7 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
         if (why.Length == 0)
         {
             _flagWritten = (write.Word, write.EcoUntil);
-            _keepEmergency = false;
+            _endGuard = FlagGuard.None;
             _flagFailure = null;
         }
         else if (!string.Equals(why, _flagFailure, StringComparison.Ordinal))
@@ -306,29 +308,31 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
     /// a module's validation and actions may block their thread (ChangeDisplaySettingsEx while the screens resync, a
     /// service query), and run inline they would hold the caller past its bounded wait (a dropped request).
     /// </remarks>
-    private Task<(int Status, string Error)> ChangeAsync(Func<ModesSettings, (ModesSettings Next, string Error)> change, CancellationToken ct)
+    private Task<(int Status, string Error)> ChangeAsync(Func<ModesSettings, (ModesSettings Next, string Error)> change, CancellationToken ct, bool mustSave = true)
     {
-        var run = Task.Run(() => RunChangeAsync(change, _lifetime.Token), CancellationToken.None);
+        var run = Task.Run(() => RunChangeAsync(change, mustSave, _lifetime.Token), CancellationToken.None);
         Volatile.Write(ref _pending, run);
         return run.WaitAsync(ct);
     }
 
-    private async Task<(int Status, string Error)> RunChangeAsync(Func<ModesSettings, (ModesSettings Next, string Error)> change, CancellationToken ct)
+    private async Task<(int Status, string Error)> RunChangeAsync(Func<ModesSettings, (ModesSettings Next, string Error)> change, bool mustSave, CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
         try
         {
             // What was typed before this change comes before it.
-            await TakeOverAsync(ct);
+            bool took = await TakeOverAsync(ct);
             var (next, error) = change(_settings);
-            if (error.Length > 0)
+            if (error.Length == 0) error = Save(next);
+            else mustSave = true;
+            if (error.Length > 0 && mustSave)
             {
+                // The refused change is not made; what was taken over before it is.
+                if (took) await ReconcileAsync(ct);
                 int colon = error.IndexOf(':', StringComparison.Ordinal);
                 return (int.Parse(error[..colon], CultureInfo.InvariantCulture), error[(colon + 1)..]);
             }
-            if (!store.Writable) return (409, $"{ModesStore.FileName} is not writable by this build: {string.Join("; ", _problems)}");
-            try { store.Save(next); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (500, $"{ModesStore.FileName} not saved: {e.Message}"); }
+            if (error.Length > 0) log($"modes: done, not saved ({error}): a restart reads the settings as they were");
             _settings = next;
             await ReconcileAsync(ct, byUser: true);
             return (0, "");
@@ -340,6 +344,18 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
             throw;
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>"" = saved · else "status:why not".</summary>
+    private string Save(ModesSettings next)
+    {
+        if (!store.Writable) return $"409:{ModesStore.FileName} is not writable by this build: {string.Join("; ", _problems)}";
+        try
+        {
+            store.Save(next);
+            return "";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"500:{ModesStore.FileName} not saved: {e.Message}"; }
     }
 
     public IReadOnlyList<JournalRecord> Journal(long since) => journal.Since(since);

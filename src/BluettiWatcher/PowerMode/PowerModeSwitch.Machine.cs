@@ -218,7 +218,8 @@ internal sealed partial class PowerModeSwitch
     {
         if (flag.PrevGpuLimitW is not { } target || target == 0)
         {
-            if (string.Equals(flag.Raw, "eco", StringComparison.Ordinal) && cfg.GpuCap && GpuSeam) notes.Add("note: gpu: this eco recorded no power limit to return to: the GPU is left as it is");
+            if (flag is { Raw: "eco", By: StationSource }) notes.Add("note: gpu: service not running: it returns the GPU limit when it starts");
+            else if (string.Equals(flag.Raw, "eco", StringComparison.Ordinal) && cfg.GpuCap && GpuSeam) notes.Add("note: gpu: this eco recorded no power limit to return to: the GPU is left as it is");
             return null;
         }
         if (!GpuSeam) return target;

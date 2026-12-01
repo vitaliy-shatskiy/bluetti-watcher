@@ -24,15 +24,18 @@ internal sealed partial class PowerModeSwitch : IDisposable
     private readonly Dictionary<string, string> _env;
     /// <summary>Where the lines go (the writer is the caller's).</summary>
     private readonly Action<string> _write;
+    private readonly TimeProvider _time;
 
     /// <param name="env">The environment the command sees (names compared without case, as Windows does).</param>
     /// <param name="output">Where the command's lines go.</param>
     /// <param name="exePath">The exe the end task runs (when not given: <see cref="EndTaskExe"/> of this process's own).</param>
-    public PowerModeSwitch(IEnumerable<KeyValuePair<string, string>> env, TextWriter output, string? exePath = null)
+    /// <param name="time">The clock (when not given: the PC's).</param>
+    public PowerModeSwitch(IEnumerable<KeyValuePair<string, string>> env, TextWriter output, string? exePath = null, TimeProvider? time = null)
     {
         _env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (k, v) in env) _env[k] = v;
         _write = output.WriteLine;
+        _time = time ?? TimeProvider.System;
         ExePath = exePath ?? EndTaskExe(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "BluettiWatcher.exe"));
         // Test seam, read once here with the rest of the environment: a hold between the battery write's read and its write,
         // so a test can prove another writer waits for the lock.
@@ -81,6 +84,8 @@ internal sealed partial class PowerModeSwitch : IDisposable
         if (value.Length == 0) _env.Remove(name);
         else _env[name] = value;
     }
+
+    private DateTimeOffset Now => _time.GetLocalNow();
 
     private void Say(string line) => _write(line);
 

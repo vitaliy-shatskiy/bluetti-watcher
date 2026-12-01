@@ -11,7 +11,9 @@ namespace BluettiWatcher.Modes;
 /// <param name="config">The flag's path and the switch's live names.</param>
 /// <param name="log">Where a dry run and a settled debt are said.</param>
 /// <param name="extraEnv">More of the switch's environment (its stand-in tools in a test).</param>
-internal sealed class SwitchFlagWordWriter(StationConfig config, Action<string> log, IReadOnlyDictionary<string, string>? extraEnv = null) : IFlagWordWriter
+/// <param name="time">The switch's clock (when not given: the PC's).</param>
+internal sealed class SwitchFlagWordWriter(StationConfig config, Action<string> log, IReadOnlyDictionary<string, string>? extraEnv = null,
+    TimeProvider? time = null) : IFlagWordWriter
 {
     public async Task<string> WriteAsync(FlagWordWrite write, CancellationToken ct)
     {
@@ -42,32 +44,32 @@ internal sealed class SwitchFlagWordWriter(StationConfig config, Action<string> 
     public async Task<string> SettleAsync(PmFlag seen, DebtStep plan, DebtStep gpu, CancellationToken ct)
     {
         if (config.DryRun) return "dry run";
-        try
+        // Waited for to its end (the lock and each tool in it have their own limit): a settle left behind would set the plan
+        // back after the engine applied Eco.
+        return await Start((sw, output) =>
         {
-            return await RunAsync((sw, output) =>
-            {
-                int code = sw.SettleDirectEco(config.FlagFile, seen, plan, gpu);
-                string said = output.ToString().Trim();
-                if (code != 0) return said;
-                foreach (var line in said.Split('\n', StringSplitOptions.RemoveEmptyEntries)) log($"power-mode flag: {line.TrimEnd()}");
-                return "";
-            }, ct);
-        }
-        catch (TimeoutException) { return "no answer in time (the write may still land)"; }
+            int code = sw.SettleDirectEco(config.FlagFile, seen, plan, gpu);
+            string said = output.ToString().Trim();
+            if (code != 0) return said;
+            foreach (var line in said.Split('\n', StringSplitOptions.RemoveEmptyEntries)) log($"power-mode flag: {line.TrimEnd()}");
+            return "";
+        }).WaitAsync(ct);
     }
 
-    private Task<T> RunAsync<T>(Func<PowerModeSwitch, StringWriter, T> use, CancellationToken ct)
+    private Task<T> RunAsync<T>(Func<PowerModeSwitch, StringWriter, T> use, CancellationToken ct) =>
+        Start(use).WaitAsync(TimeSpan.FromSeconds(config.PowerModeTimeoutSec), ct);
+
+    private Task<T> Start<T>(Func<PowerModeSwitch, StringWriter, T> use)
     {
         var vars = PowerModeSwitch.ProcessEnvironment();
         vars.AddRange(config.PowerModeEnvironment);
         if (extraEnv is not null) vars.AddRange(extraEnv);   // later entries win
-        var work = Task.Factory.StartNew(() =>
+        return Task.Factory.StartNew(() =>
         {
             using var output = new StringWriter(CultureInfo.InvariantCulture);
-            using var sw = new PowerModeSwitch(vars, output);
+            using var sw = new PowerModeSwitch(vars, output, time: time);
             return use(sw, output);
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        return work.WaitAsync(TimeSpan.FromSeconds(config.PowerModeTimeoutSec), ct);
     }
 
     public static string Word(FlagWord word) => word switch

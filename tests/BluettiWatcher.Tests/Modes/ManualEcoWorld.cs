@@ -25,9 +25,13 @@ internal sealed class ManualEcoWorld : IDisposable
     private readonly bool _normalSetsPlan;
     private ModesEngine _engine;
 
-    public ManualEcoWorld(bool normalSetsPlan = true, string plan = Balanced)
+    /// <param name="normalSetsPlan">The built-in Normal sets the Balanced plan.</param>
+    /// <param name="plan">The plan active at first.</param>
+    /// <param name="start">The world's time; a world whose flag a real service reads takes the PC's.</param>
+    public ManualEcoWorld(bool normalSetsPlan = true, string plan = Balanced, DateTimeOffset? start = null)
     {
         _normalSetsPlan = normalSetsPlan;
+        Clock = new(start ?? new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.FromHours(3)));
         Config = new StationConfig
         {
             DataDir = Path.Combine(_dir, "data"),
@@ -57,7 +61,7 @@ internal sealed class ManualEcoWorld : IDisposable
     public string Sim { get; }
     public Dictionary<string, string> Env { get; }
     public FileBroker Broker { get; }
-    public ManualClock Clock { get; } = new(DateTimeOffset.Now);
+    public ManualClock Clock { get; }
     public List<string> Log { get; } = [];
     public List<string> Events { get; } = [];
     public ModesEngine Engine => _engine;
@@ -117,9 +121,17 @@ internal sealed class ManualEcoWorld : IDisposable
     public (int Code, string Out) Switch(params string[] args)
     {
         using var text = new StringWriter(CultureInfo.InvariantCulture);
-        using var sw = new PowerModeSwitch(Env, text);
+        using var sw = new PowerModeSwitch(Env, text, time: Clock);
         int code = sw.Run([.. args, "-Path", Config.FlagFile]);
         return (code, text.ToString());
+    }
+
+    /// <summary>The flag's folder as the switch makes it (its own ACL), with nothing in it.</summary>
+    public string MakeFlagFolder()
+    {
+        Config.Port = 1;   // written and withdrawn again: nothing is ever asked there
+        using (var published = new PublishedService(Config)) Assert.Null(published.Publish());
+        return Path.GetDirectoryName(Config.FlagFile) ?? "";
     }
 
     /// <summary>A manual eco of 30 minutes by the switch itself.</summary>
@@ -215,13 +227,27 @@ internal sealed class ManualEcoWorld : IDisposable
     /// <summary>The admin broker over the same GPU file; <see cref="Refuses"/> = none is installed.</summary>
     internal sealed class FileBroker(ManualEcoWorld world) : IAdminBroker
     {
+        private TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public bool Refuses { get; set; }
 
         /// <summary>Awaited before a write: a slow broker.</summary>
-        public Task Hold { get; set; } = Task.CompletedTask;
+        public Task Hold
+        {
+            get;
+            set
+            {
+                field = value;
+                _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        } = Task.CompletedTask;
+
+        /// <summary>A write was asked for since <see cref="Hold"/> was set.</summary>
+        public Task Reached => _reached.Task;
 
         public async Task<BrokerResult> RunAsync(string operation, JsonObject args, CancellationToken ct)
         {
+            _reached.TrySetResult();
             await Hold.WaitAsync(ct);
             if (Refuses) return new BrokerResult(false, "no broker", null);
             world.Watts = args["watts"]!.GetValue<double>().ToString(CultureInfo.InvariantCulture);

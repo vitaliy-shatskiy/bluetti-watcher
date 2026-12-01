@@ -8,6 +8,7 @@ using static BluettiWatcher.Tests.Modes.ManualEcoWorld;
 namespace BluettiWatcher.Tests.Modes;
 
 /// <summary>The power-mode command while the service runs: it asks over the API (a real loopback port of the test's own) and writes nothing itself.</summary>
+[Trait("Category", "Integration")]
 public sealed class ManualEcoServiceTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -282,6 +283,104 @@ public sealed class ManualEcoServiceTests
         Assert.Equal((2, before), (code, w.FlagText));
         Assert.Contains("COULD NOT CONFIRM", output, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Eco_PortOfADeadServiceTakenByAnotherProgram_DirectAsBefore()
+    {
+        using var w = new ManualEcoWorld();
+        await w.StepAsync(mains: true);
+        using var stranger = new MiniHttpServer(IPAddress.Loopback, 0, (_, _) => Task.FromResult(HttpResponse.Forbidden("not yours")), _ => { });
+        stranger.Start();
+        using var stop = new CancellationTokenSource();
+        var serving = stranger.RunAsync(stop.Token);
+        // The service that published this port died with the file in place; its pid is another process's by now (the start differs).
+        w.MakeFlagFolder();
+        await File.WriteAllTextAsync(ServiceFile(w), $$"""{ "port": {{stranger.BoundPort}}, "pid": {{Environment.ProcessId}}, "started": "2001-01-01T00:00:00.0000000Z" }""", Ct);
+
+        var (code, output) = w.Switch("eco", "-For", "30");
+
+        await stop.CancelAsync();
+        await serving;
+        Assert.True(code == 0, output);
+        Assert.True(w.Flag.Owes && w.EndTask);
+    }
+
+    [Theory]
+    [InlineData("\"pid\": 2147483644, \"started\": \"2001-01-01T00:00:00.0000000Z\" }")]
+    [InlineData("\"pid\": 0 }")]
+    [InlineData("\"pi")]
+    public async Task Eco_FileOfAServiceThatIsGone_DirectAsBefore(string left)
+    {
+        using var w = new ManualEcoWorld();
+        await w.StepAsync(mains: true);
+        await using var dropping = new DroppingPort();   // asking it would end in COULD NOT CONFIRM
+        w.MakeFlagFolder();
+        await File.WriteAllTextAsync(ServiceFile(w), $"{{ \"port\": {dropping.Port}, {left}", Ct);
+
+        var (code, output) = w.Switch("eco", "-For", "30");
+
+        Assert.True(code == 0, output);
+        Assert.True(w.Flag.Owes && w.EndTask);
+    }
+
+    [Fact]
+    public async Task Eco_RunByTheServicesOwnModeAction_RefusedAtOnce()
+    {
+        using var w = new ManualEcoWorld();
+        await w.StepAsync(mains: true);
+        await using var service = new Service(w);
+        w.Env[PowerModeSwitch.ServiceChildVariable] = "1";
+
+        var (code, output) = w.Switch("eco", "-For", "30");
+
+        Assert.Equal(2, code);
+        Assert.Contains("a program the service started", output, StringComparison.Ordinal);
+        Assert.False(w.Engine.Settings.Selection.TimedEco);
+    }
+
+    [Fact]
+    public async Task Run_AProgramTheServiceStarts_IsMarked()
+    {
+        var r = await new BluettiWatcher.Io.ProcessRunner().RunAsync("cmd.exe", ["/c", "echo", $"[%{PowerModeSwitch.ServiceChildVariable}%]"], TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal("[1]", r.Lines[0].Trim());
+    }
+
+    [Fact]
+    public async Task Status_ServicesEcoServiceGone_SaysItIsNotRunning()
+    {
+        using var w = new ManualEcoWorld();
+        await w.StepAsync(mains: true);
+        await using (new Service(w))
+        {
+            Assert.Equal(0, w.Switch("eco").Code);
+            Assert.Contains("applied by the service, which returns", w.Switch("status").Out, StringComparison.Ordinal);
+        }
+
+        var (code, output) = w.Switch("status");
+
+        Assert.Equal(1, code);
+        Assert.Contains("service not running: it returns the plan and the GPU limit when it starts", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Off_ServicesEcoServiceGone_SaysWhoReturnsTheGpuLimit()
+    {
+        using var w = new ManualEcoWorld();
+        await w.StepAsync(mains: true);
+        await using (new Service(w)) Assert.Equal(0, w.Switch("eco").Code);
+
+        var (code, output) = w.Switch("off");
+
+        Assert.Equal((0, CapWatts), (code, w.Watts));
+        Assert.Contains("service not running: it returns the GPU limit when it starts", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("recorded no power limit", output, StringComparison.Ordinal);
+        w.Restart();
+        await w.StepAsync(mains: true);
+        Assert.Equal((Balanced, DefaultWatts), (w.Plan, w.Watts));
+    }
+
+    private static string ServiceFile(ManualEcoWorld w) => Path.Combine(Path.GetDirectoryName(w.Config.FlagFile) ?? "", PowerModeSwitch.ServiceFileName);
 
     /// <summary>A port that accepts a connection and resets it: asked, never answered.</summary>
     private sealed class DroppingPort : IAsyncDisposable

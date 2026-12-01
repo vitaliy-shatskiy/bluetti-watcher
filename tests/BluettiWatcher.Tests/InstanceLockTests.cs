@@ -107,6 +107,12 @@ public sealed class InstanceLockTests : IDisposable
             CreateNoWindow = true,
             ArgumentList = { "--config", config, "--data-dir", _dir, "--port", _port.ToString(System.Globalization.CultureInfo.InvariantCulture) },
         };
+        // No real tool is started: the switch sees a stand-in that fails.
+        string noTool = Path.Combine(_dir, "no-tool.cmd");
+        File.WriteAllText(noTool, "@exit /b 1");
+        psi.Environment["POWER_MODE_TEST"] = "1";
+        psi.Environment["POWER_MODE_SCHTASKS"] = noTool;
+        psi.Environment["POWER_MODE_POWERCFG"] = noTool;
         using var p = Process.Start(psi)!;
         if (!p.WaitForExit(TimeSpan.FromSeconds(60))) { p.Kill(); Assert.Fail("the watcher did not exit"); }
         return (p.ExitCode, File.ReadAllText(Path.Combine(_dir, "service.log")));

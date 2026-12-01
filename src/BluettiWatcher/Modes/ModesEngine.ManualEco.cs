@@ -14,25 +14,34 @@ internal sealed partial class ModesEngine
     /// <summary>The pause after a settled flag that still owes something (a GPU limit that could not be set).</summary>
     private static readonly TimeSpan SettlePause = TimeSpan.FromMinutes(5);
 
-    /// <summary>The longest manual eco (a day, and the command's own way here).</summary>
-    private static readonly TimeSpan MaxEco = TimeSpan.FromHours(24) + TimeSpan.FromMinutes(1);
+    /// <summary>A timer is never asked for more: past it the end is armed again (an end days ahead is a clock step).</summary>
+    private static readonly TimeSpan MaxTimer = TimeSpan.FromDays(1);
 
     /// <summary>The flag as the last take-over read it; null = unreadable.</summary>
     private PmFlag? _flagSeen;
     /// <summary>The direct eco already turned into the selection: not again when only its settling failed.</summary>
     private string _takenEco = "";
     private DateTimeOffset _settleAfter;
-    /// <summary>The next flag write comes from a manual eco's end: an emergency switched on by hand stays.</summary>
-    private bool _keepEmergency;
+    /// <summary>What the flag write after a manual eco's end or off leaves as it is.</summary>
+    private FlagGuard _endGuard;
+    /// <summary>The station's emergency was switched off by hand: it is not written again.</summary>
+    private bool _emergencyLifted;
     private ITimer? _endTimer;
+    private Task _endPass = Task.CompletedTask;
 
-    /// <summary>Takes over what a direct eco left, before the first poll and while nothing polls; nothing left = nothing done.</summary>
+    /// <summary>The end timer's last pass: done once its decision is applied.</summary>
+    public Task EndPass => Volatile.Read(ref _endPass);
+
+    /// <summary>
+    /// Takes over what a direct eco left, and ends an eco whose timer never fired (the PC slept), before the first poll and
+    /// while nothing polls; nothing left = nothing done.
+    /// </summary>
     public async Task TakeOverDirectEcoAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            if (await TakeOverAsync(ct)) await ReconcileAsync(ct);
+            if (await TakeOverAsync(ct) || _settings.Selection.Until <= time.GetUtcNow()) await ReconcileAsync(ct);
         }
         finally { _gate.Release(); }
     }
@@ -44,22 +53,40 @@ internal sealed partial class ModesEngine
     public Task<(int Status, string Error)> EcoUntilAsync(DateTimeOffset until, CancellationToken ct) => ChangeAsync(s =>
     {
         var now = time.GetUtcNow();
-        if (until <= now || until > now + MaxEco) return (s, "400:until must lie in the next 24 hours");
+        if (until <= now || until > now + Selection.MaxEco) return (s, "400:until must lie in the next 25 hours");
         if (_emergency || _flagSeen is { Raw: "emergency" }) return (s, "409:eco not set: emergency is stricter; run off first");
-        return (HeldEco(s.Selection) ? s : s with { Selection = s.Selection.Held(BuiltInModes.Eco, until, now) }, "");
+        return (HeldEco(s.Selection) ? s : s with { Selection = s.Selection.Held(BuiltInModes.Eco, until, _flagSeen is { OffByHand: true } off ? off.RawSince : null) }, "");
     }, ct);
 
     /// <summary>
     /// The manual eco with an end released to Auto (any other selection stays): <paramref name="endOf"/> null = <c>off</c>; a
-    /// time = that end is due, as is any end already past.
+    /// time = that end is due, as is any end already past. Settings that cannot be saved never keep the machine in eco.
     /// </summary>
     public Task<(int Status, string Error)> ReleaseEcoAsync(DateTimeOffset? endOf, CancellationToken ct) => ChangeAsync(s =>
     {
-        bool due = endOf is null || s.Selection.Until <= time.GetUtcNow() || (s.Selection.Until - endOf)?.Duration() < TimeSpan.FromSeconds(1);
+        bool due = endOf is null || s.Selection.Until <= time.GetUtcNow() || PmFlag.SameEnd(s.Selection.Until, endOf);
         if (!s.Selection.TimedEco || !due) return (s, "");
-        _keepEmergency = endOf is not null && !_emergency;
+        _endGuard = endOf is null ? FlagGuard.NewEmergency : FlagGuard.NewOrManualEmergency;
         return (s with { Selection = s.Selection.Released() }, "");
-    }, ct);
+    }, ct, mustSave: false);
+
+    /// <summary>
+    /// A station emergency the flag lost to a word of the service (written in the moment the station switched it on, which it
+    /// does once) is written again; one switched off by hand is not.
+    /// </summary>
+    private async Task KeepEmergencyAsync(CancellationToken ct)
+    {
+        if (_flagSeen is not { } f) return;
+        if (!_emergency || f is { Raw: "emergency" })
+        {
+            _emergencyLifted = false;
+            return;
+        }
+        if (f.OffByHand) _emergencyLifted = true;
+        if (_emergencyLifted || !f.ByService) return;
+        string why = await flag.WriteAsync(new FlagWordWrite(FlagWord.Emergency, Guard: FlagGuard.OnlyOverTheService), ct);
+        log(why.Length == 0 ? "modes: the station's emergency is in the flag again" : $"modes: the station's emergency is not in the flag: {why}");
+    }
 
     /// <summary>Eco picked on the page or in the tray: held until Auto, never replaced or ended by a manual eco's end.</summary>
     private static bool HeldEco(Selection s) =>
@@ -122,8 +149,8 @@ internal sealed partial class ModesEngine
     {
         var now = time.GetUtcNow();
         var sel = _settings.Selection;
-        // The flag's times are whole seconds.
-        if (sel.TimedEco && f is { Raw: "normal", By: "manual", At: { } liftedAt } && liftedAt.AddSeconds(1) > sel.ManualSince)
+        // An off the flag held before this eco was chosen is not its end; times do not decide (a clock can step back).
+        if (sel.TimedEco && f.OffByHand && (_flagWritten is { Word: FlagWord.Eco } || !string.Equals(f.RawSince, sel.OffBefore, StringComparison.Ordinal)))
         {
             Select(sel.Released(), "the manual eco was ended by power-mode off");
             return true;
@@ -132,8 +159,9 @@ internal sealed partial class ModesEngine
         string eco = $"{(f.Replaced?.Since ?? f.RawSince)}|{(f.Replaced?.Until ?? f.Until)}";
         if (string.Equals(eco, _takenEco, StringComparison.Ordinal)) return false;
         _takenEco = eco;
-        if (until > now && !HeldEco(sel))
-            Select(sel.Held(BuiltInModes.Eco, until, now), $"the manual eco until {TimeZoneInfo.ConvertTime(until, time.LocalTimeZone).ToString("HH:mm", CultureInfo.InvariantCulture)} is taken over");
+        if (until > now + Selection.MaxEco) log("modes: an eco ending more than a day ahead is dropped (a clock step, or not the command's)");
+        else if (until > now && !HeldEco(sel))
+            Select(sel.Held(BuiltInModes.Eco, until), $"the manual eco until {TimeZoneInfo.ConvertTime(until, time.LocalTimeZone).ToString("HH:mm", CultureInfo.InvariantCulture)} is taken over");
         return true;
     }
 
@@ -151,7 +179,7 @@ internal sealed partial class ModesEngine
         _endTimer = null;
         if (!_settings.Selection.TimedEco || _settings.Selection.Until is not { } until) return;
         var due = until - time.GetUtcNow();
-        _endTimer = time.CreateTimer(_ => _ = EndDueAsync(), null, due > TimeSpan.Zero ? due : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+        _endTimer = time.CreateTimer(_ => Volatile.Write(ref _endPass, EndDueAsync()), null, TimeSpan.FromTicks(Math.Clamp(due.Ticks, 0, MaxTimer.Ticks)), Timeout.InfiniteTimeSpan);
     }
 
     private async Task EndDueAsync()

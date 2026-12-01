@@ -8,4 +8,5 @@ namespace BluettiWatcher.Modes;
 /// <param name="Soc">The last accepted battery percent.</param>
 /// <param name="MinutesToCut">Minutes until the next scheduled outage starts (0 while one is on).</param>
 /// <param name="LocalNow">The PC's local time, for time windows.</param>
-internal sealed record SelectorInput(bool? MainsOn, TimeSpan? MainsFor, double? Soc, double? MinutesToCut, DateTimeOffset LocalNow);
+/// <param name="Zone">The zone the end of a held mode is said in; null = UTC.</param>
+internal sealed record SelectorInput(bool? MainsOn, TimeSpan? MainsFor, double? Soc, double? MinutesToCut, DateTimeOffset LocalNow, TimeZoneInfo? Zone = null);

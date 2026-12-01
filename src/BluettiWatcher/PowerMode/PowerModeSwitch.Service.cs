@@ -16,6 +16,12 @@ internal sealed partial class PowerModeSwitch
     /// <summary>How long a command waits for a change the service accepted (POWER_MODE_SERVICE_WAIT_MS).</summary>
     private const int ServiceWaitMs = 60000;
 
+    /// <summary>
+    /// Set by the service for every program it starts: one that a mode action runs is waited for by the change it belongs to,
+    /// so a command that asked the service from there would wait on itself.
+    /// </summary>
+    internal const string ServiceChildVariable = "BLUETTI_WATCHER_CHILD";
+
     private const string PowerModeRoute = "api/power-mode";
 
     private static string ServiceFile(string flagPath) => Path.Combine(Path.GetDirectoryName(flagPath) ?? "", ServiceFileName);
@@ -28,7 +34,8 @@ internal sealed partial class PowerModeSwitch
             LoadNames();
             string path = FlagPathOf(flagPath);
             InitFlagDir(path);
-            ReplaceFile(ServiceFile(path), $"{{ \"port\": {Num(port)} }}\n", (tmp, target) => File.Move(tmp, target, true), $"{ServiceFileName} could not be replaced in 10 tries: ");
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            ReplaceFile(ServiceFile(path), $"{{ \"port\": {Num(port)}, \"pid\": {Num(self.Id)}, \"started\": \"{Started(self)}\" }}\n", (tmp, target) => File.Move(tmp, target, true), $"{ServiceFileName} could not be replaced in 10 tries: ");
             return null;
         }
         catch (Exception e) when (Fails(e)) { return $"power-mode commands will not ask this service ({e.Message})"; }
@@ -38,15 +45,33 @@ internal sealed partial class PowerModeSwitch
     public void WithdrawService(string flagPath)
     {
         try { File.Delete(ServiceFile(FlagPathOf(flagPath))); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Skip(e); }   // a stale port answers nothing: the command goes direct
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Skip(e); }   // the process it names is gone: the command goes direct
     }
 
+    private static string Started(System.Diagnostics.Process p) => p.StartTime.ToUniversalTime().ToString("O", Inv);
+
+    /// <summary>The running service's port · null = no service: no file, or the process it names is gone (another may have its port, or its id, by now).</summary>
     private static int? ServicePort(string path)
     {
         string file = ServiceFile(path);
         if (!File.Exists(file)) return null;
-        try { return ParseObject(ReadText(file)) is { } j && Get(j, "port") is double port and > 0 and < 65536 ? (int)port : null; }
+        try
+        {
+            return ParseObject(ReadText(file)) is { } j && Get(j, "port") is double port and > 0 and < 65536
+                && Get(j, "pid") is double pid and > 0 and <= int.MaxValue && Get(j, "started") is string started && Runs((int)pid, started) ? (int)port : null;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Skip(e); return null; }
+    }
+
+    private static bool Runs(int pid, string started)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return string.Equals(Started(p), started, StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { Skip(e); return false; }
+        catch (System.ComponentModel.Win32Exception e) { Skip(e); return true; }   // there, and not this user's to look at: asked
     }
 
     /// <summary>A manual eco, off or end through the service · null = no service takes it: the direct command runs.</summary>
@@ -54,6 +79,11 @@ internal sealed partial class PowerModeSwitch
     {
         bool manual = string.Equals(a.Source, "manual", StringComparison.Ordinal) && !a.Adopt && a.ReturnPlan.Length == 0;
         if (!manual || a.Action is not ("eco" or "off" or "end") || ServicePort(path) is not { } port) return null;
+        if (Env(ServiceChildVariable).Length > 0)
+        {
+            Say($"power mode: COULD NOT RUN: {a.Action} was run by a program the service started (a mode action), and the service waits for it");
+            return 2;
+        }
         using var service = new ServiceClient(port);
         return a.Action switch
         {
@@ -70,8 +100,8 @@ internal sealed partial class PowerModeSwitch
         string until = Iso(untilAt!.Value);   // a manual eco always has an end
         if (Ask(service, path, "eco", until, out var view) is { } code) return code < 0 ? null : code;
         var flag = ReadFlag(path);
-        if (view!.HeldEco && flag is { Mode: "eco" }) SayAll(StatusLines(flag, " (already on, kept: picked on the page, it has no end)"));
-        else if (flag is { Mode: "eco" } && SameEnd(flag, DateTimeOffset.Parse(until, Inv))) SayAll(StatusLines(flag, " (by the service)"));
+        if (view.HeldEco && flag is { Mode: "eco" }) SayAll(StatusLines(flag, " (already on, kept: picked on the page, it has no end)"));
+        else if (flag is { Mode: "eco" } && PmFlag.SameEnd(flag.UntilAt, DateTimeOffset.Parse(until, Inv))) SayAll(StatusLines(flag, " (by the service)"));
         else return NotConfirmed($"the service accepted eco until {FormatTime(untilAt.Value)}");
         SayAll(view.Notes);
         return 0;
@@ -90,7 +120,7 @@ internal sealed partial class PowerModeSwitch
             return 0;
         }
         if (after.UntilAt is not null) return NotConfirmed("the service accepted off");
-        SayAll(StatusLines(after, $" ({(hadEco ? "your eco ended; " : "off: ")}the service keeps eco: {view!.Reason}; {(view.HeldEco ? "press Auto on the page" : "another mode is picked on the page")} to leave it)"));
+        SayAll(StatusLines(after, $" ({(hadEco ? "your eco ended; " : "off: ")}the service keeps eco: {view.Reason}; {(view.HeldEco ? "press Auto on the page" : "another mode is picked on the page")} to leave it)"));
         return hadEco ? 0 : 2;
     }
 
@@ -102,7 +132,7 @@ internal sealed partial class PowerModeSwitch
         if (Ask(service, path, "end", Iso(until), out var view) is { } code) return code < 0 ? null : code;
         var after = ReadFlag(path);
         if (after is null || after is { Raw: "eco", UntilAt: not null }) return NotConfirmed("the service accepted the end of eco");
-        if (string.Equals(after.Raw, "eco", StringComparison.Ordinal)) SayAll(StatusLines(after, $" (your eco ended; the service keeps eco: {view!.Reason})"));
+        if (string.Equals(after.Raw, "eco", StringComparison.Ordinal)) SayAll(StatusLines(after, $" (your eco ended; the service keeps eco: {view.Reason})"));
         else if (string.Equals(after.Raw, ModeNormal, StringComparison.Ordinal)) Say("power mode: normal (eco ended)");
         else SayAll(StatusLines(after, " (end: no eco to end)"));
         return 0;
@@ -112,9 +142,9 @@ internal sealed partial class PowerModeSwitch
     /// Asks, and waits until the change ran. null = done, <paramref name="view"/> is how things stand · -1 = no service (or
     /// not this flag's): nothing was asked · 2 = refused, or what became of it is not known (the line says which).
     /// </summary>
-    private int? Ask(ServiceClient service, string path, string action, string? until, out ServiceView? view)
+    private int? Ask(ServiceClient service, string path, string action, string? until, out ServiceView view)
     {
-        view = null;
+        view = ServiceView.None;
         var body = new JsonObject { ["action"] = action, ["flag"] = path };
         if (until is not null) body["until"] = until;
         var answer = service.Post(PowerModeRoute, body.ToJsonString());
@@ -123,8 +153,8 @@ internal sealed partial class PowerModeSwitch
         if (answer.Status is not (200 or 202)) { Say($"power mode: COULD NOT RUN: {answer.Body}"); return 2; }
         int waitMs = RegexTimeout.Matches(ToolTimeoutPattern(), Env("POWER_MODE_SERVICE_WAIT_MS")) ? int.Parse(Env("POWER_MODE_SERVICE_WAIT_MS"), Inv) : ServiceWaitMs;
         var waited = System.Diagnostics.Stopwatch.StartNew();
-        view = ServiceView.Parse(answer.Body);
-        if (view is null) return -1;   // another program listens on a port a dead service left published
+        if (ServiceView.Parse(answer.Body) is not { } first) return -1;   // not a service's answer
+        view = first;
         while (view.Pending && waited.ElapsedMilliseconds < waitMs)
         {
             Thread.Sleep(250);

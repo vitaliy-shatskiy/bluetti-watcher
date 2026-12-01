@@ -11,6 +11,9 @@ namespace BluettiWatcher.PowerMode;
 internal sealed record ServiceView(bool Pending, string Reason, bool HeldEco, IReadOnlyList<string> Notes)
 {
     /// <summary>null = not a modes view.</summary>
+    /// <summary>Nothing was asked, or nothing is known.</summary>
+    public static readonly ServiceView None = new(false, "", false, []);
+
     public static ServiceView? Parse(string json)
     {
         try

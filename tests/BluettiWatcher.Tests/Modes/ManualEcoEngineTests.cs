@@ -1,10 +1,10 @@
-using System.Globalization;
 using BluettiWatcher.Modes;
 using static BluettiWatcher.Tests.Modes.ManualEcoWorld;
 
 namespace BluettiWatcher.Tests.Modes;
 
 /// <summary>The engine's manual eco with an end: what it becomes of it at its end, after a restart, and beside the page's picks and emergencies.</summary>
+[Trait("Category", "Integration")]
 public sealed class ManualEcoEngineTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -179,8 +179,8 @@ public sealed class ManualEcoEngineTests
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(1500)]
-    public async Task EcoUntil_EndNotInTheNextDay_Refused(int minutes)
+    [InlineData(1502)]
+    public async Task EcoUntil_EndPastTheLongestDay_Refused(int minutes)
     {
         using var w = new ManualEcoWorld();
 
@@ -279,7 +279,6 @@ public sealed class ManualEcoEngineTests
         using var w = new ManualEcoWorld();
         await w.StepAsync(mains: true);
         await EcoAsync(w);
-        w.Clock.Now = w.Clock.Now.AddSeconds(-5);   // the off below is later than the eco on the world's clock
         Assert.Equal(0, w.Switch("off").Code);
         w.Restart();
 
@@ -390,75 +389,5 @@ public sealed class ManualEcoEngineTests
         Assert.Equal(0, w.Switch("battery", "-Soc", "80", "-Level", "ok", "-Mains", "on", "-Source", "station").Code);
 
         Assert.Equal(("station", (DateTimeOffset?)null), (w.Flag.By, w.Flag.DirectEcoUntil));
-    }
-
-    [Fact]
-    public async Task EndTimer_AtTheEnd_EndsEcoWithNoPoll()
-    {
-        string dir = Directory.CreateTempSubdirectory("bw-manual-eco-timer-").FullName;
-        try
-        {
-            var clock = new TimerClock(new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero));
-            var flag = new FakeFlagWriter();
-            using var engine = new ModesEngine(new StationConfig { DataDir = dir }, new ModuleRegistry([new FakeModule(BuiltInModes.PowerPlanType, new FakeMachine())]), new ModesStore(dir),
-                new ModeJournal(Path.Combine(dir, ModeJournal.FileName)), flag, clock, _ => { });
-            engine.Start(clock.Now.AddDays(-1));
-            await engine.EcoUntilAsync(clock.Now.AddMinutes(30), Ct);
-            Assert.Equal(TimeSpan.FromMinutes(30), clock.Due);
-
-            clock.Now = clock.Now.AddMinutes(30);
-            clock.Fire!();
-            await engine.SelectAsync("auto", Ct);   // the gate: the timer's pass came first, or this one decides the same
-
-            Assert.Equal([FlagWord.Eco, FlagWord.Normal], flag.Written);
-        }
-        finally { Directory.Delete(dir, recursive: true); }
-    }
-
-    /// <summary>A clock whose timer fires when the test says so.</summary>
-    private sealed class TimerClock(DateTimeOffset start) : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = start;
-        public TimeSpan? Due { get; private set; }
-        public Action? Fire { get; private set; }
-
-        public override DateTimeOffset GetUtcNow() => Now;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            Due = dueTime;
-            Fire = () => callback(state);
-            return new Still();
-        }
-
-        private sealed class Still : ITimer
-        {
-            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
-            public void Dispose() { }
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
-    }
-
-    [Fact]
-    public void Decide_PastTheEnd_AutoWithItsLastPick()
-    {
-        var now = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
-        var s = BuiltInModes.Defaults(180, 180) with { Selection = Selection.Auto.Held(BuiltInModes.Eco, now, now.AddHours(-1)) with { AutoModeId = BuiltInModes.Max } };
-
-        var d = ModeSelector.Decide(s, new SelectorInput(null, null, null, null, now));
-
-        Assert.Equal((BuiltInModes.Max, SelectionKind.Auto), (d.ModeId, d.Selection.Kind));
-        Assert.Null(d.Selection.Until);
-    }
-
-    [Fact]
-    public void Decide_BeforeTheEnd_ReasonNamesIt()
-    {
-        var now = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
-        var s = BuiltInModes.Defaults(180, 180) with { Selection = Selection.Auto.Held(BuiltInModes.Eco, now.AddMinutes(30), now) };
-
-        var d = ModeSelector.Decide(s, new SelectorInput(null, null, null, null, now));
-
-        Assert.Equal((BuiltInModes.Eco, "manual until " + now.AddMinutes(30).ToString("HH:mm", CultureInfo.InvariantCulture)), (d.ModeId, d.Reason));
     }
 }

@@ -120,7 +120,9 @@ internal sealed partial class PowerModeSwitch
         if (flag is { Mode: "eco", By: StationSource, Owes: false })
         {
             // The modes engine's eco: its journal returns the plan and the GPU limit, nothing is owed in the flag.
-            Say("eco: applied by the service, which returns the plan and the GPU limit");
+            Say(ServicePort(path) is null
+                ? "eco: applied by the service; service not running: it returns the plan and the GPU limit when it starts"
+                : "eco: applied by the service, which returns the plan and the GPU limit");
             if (flag.Battery is { } reading) SayStatusBattery(reading);
             return 1;
         }
@@ -303,7 +305,7 @@ internal sealed partial class PowerModeSwitch
                 File.WriteAllText(path + ".held", "");
                 Thread.Sleep(holdMs);
             }
-            var battery = new PmBattery { Soc = soc, At = Iso(DateTimeOffset.Now), Level = a.Level, Mains = string.Equals(a.Mains, "on", StringComparison.Ordinal), HibernateAt = hib };
+            var battery = new PmBattery { Soc = soc, At = Iso(Now), Level = a.Level, Mains = string.Equals(a.Mains, "on", StringComparison.Ordinal), HibernateAt = hib };
             // Everything else exactly as written: the raw mode and since, so an eco past its end stays that flag.
             _ = WriteFlag(path, new PmWrite
             {

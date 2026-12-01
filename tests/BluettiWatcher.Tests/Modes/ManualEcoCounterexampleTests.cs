@@ -8,6 +8,7 @@ namespace BluettiWatcher.Tests.Modes;
 /// The sequences in which a manual eco written past the engine (an old command line, the service cut off) left the machine
 /// wrong: after the engine's next poll one writer owns the plan, the GPU limit and the flag.
 /// </summary>
+[Trait("Category", "Integration")]
 public sealed class ManualEcoCounterexampleTests
 {
     [Fact]
@@ -107,10 +108,13 @@ public sealed class ManualEcoCounterexampleTests
         Assert.DoesNotContain(w.Engine.Journal(0), r => r.Kind == JournalKind.Prepared && r.Key == PowerPlanModule.ActivePlanKey && r.Before?.ToString() == Saver);
     }
 
-    [Fact]
-    public async Task ManualEco_NormalWithoutAPlanAction_PlanBeforeEcoReturns()
+    [Theory]
+    [InlineData("previous", Balanced)]
+    [InlineData("high", High)]
+    public async Task ManualEco_NormalWithoutAPlanAction_ConfiguredReturnPlanIsBack(string returnPlan, string expected)
     {
-        using var w = new ManualEcoWorld(normalSetsPlan: false, plan: High);
+        using var w = new ManualEcoWorld(normalSetsPlan: false, plan: Balanced);
+        await File.WriteAllTextAsync(Path.Combine(w.MakeFlagFolder(), "power-mode.config.json"), $$"""{ "returnPlan": "{{returnPlan}}" }""", TestContext.Current.CancellationToken);
         await w.StepAsync(mains: true);
         w.DirectEco();
         await w.StepAsync(mains: false);
@@ -119,6 +123,6 @@ public sealed class ManualEcoCounterexampleTests
         w.PassTheEnd();
         await w.StepAsync(mains: true);
 
-        Assert.Equal((DefaultWatts, High), (w.Watts, w.Plan));
+        Assert.Equal((DefaultWatts, expected), (w.Watts, w.Plan));
     }
 }

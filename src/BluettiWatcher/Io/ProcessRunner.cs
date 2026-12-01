@@ -36,8 +36,18 @@ internal sealed class ProcessRunner : IProcessRunner, ICommandLineRunner
         return space < 0 ? (s, "") : (s[..space], s[(space + 1)..].TrimStart());
     }
 
+    private static readonly string[] RealTools = ["nvidia-smi.exe", "schtasks.exe", "powercfg.exe", "shutdown.exe"];
+
+    /// <summary>Under POWER_MODE_TEST=1 (a test's own service) no tool that changes the PC is started, as the switch does.</summary>
+    private static void RefuseRealTool(string exe)
+    {
+        if (string.Equals(Environment.GetEnvironmentVariable("POWER_MODE_TEST"), "1", StringComparison.Ordinal) && RealTools.Contains(Path.GetFileName(exe), StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"POWER_MODE_TEST is set: {Path.GetFileName(exe)} is never started");
+    }
+
     private static ProcessStartInfo StartInfo(string exe, IReadOnlyDictionary<string, string>? env)
     {
+        RefuseRealTool(exe);
         var psi = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
@@ -50,6 +60,7 @@ internal sealed class ProcessRunner : IProcessRunner, ICommandLineRunner
             StandardErrorEncoding = Encoding.UTF8,
         };
         psi.Environment["NO_COLOR"] = "1";
+        psi.Environment[PowerMode.PowerModeSwitch.ServiceChildVariable] = "1";
         if (env is not null)
             foreach (var (k, v) in env) psi.Environment[k] = v;
         return psi;
