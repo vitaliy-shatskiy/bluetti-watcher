@@ -259,7 +259,7 @@ Not configuration files; listed so they are not edited by hand by mistake.
 | `no-hibernate` | you | An empty file: no hibernation. `legacy` engine: read on every poll; `v2`: carried into `autoHibernate` false at start and renamed `no-hibernate.migrated`. |
 | `station.db`, `service.log` | the service | Readings, events and state; the log. |
 
-`power-mode.service.json` beside the flag file is the running service's port for the power-mode command (`v2`); the
+`power-mode.service.json` beside the flag file is the running service's port, process id and start time for the power-mode command (`v2`); the
 service writes it at start and deletes it at stop. `power-mode.config.json` there belongs to the power-mode switch
 ([power-mode/README.md](../power-mode/README.md#configuration)).
 

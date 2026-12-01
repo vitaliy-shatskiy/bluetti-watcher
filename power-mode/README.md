@@ -22,7 +22,7 @@ The installer puts them at `<data dir>\power-mode\`.
 - A manual `eco`, `off` and `end` then ask the running service and write nothing themselves; their answer says
   `(by the service)`. It finds the service by `power-mode.service.json` beside the flag. Service not running: the
   commands do it themselves as below, and the service takes that eco over when it starts (its end time, and what it
-  owes).
+  owes). A command that a mode action of the service runs is refused at once (exit 2): the service waits for it.
 - With `modes.engine` = `legacy` the service runs `eco -Source station` when mains goes off, `off -Source station`
   when it is back, and `on -Source station` at the emergency level.
 - On battery the service writes its reading with `battery` at each level change.
@@ -40,9 +40,9 @@ The exe is a windowless app: PowerShell waits for it and sets `$LASTEXITCODE` on
 
 | Command | What it does |
 |---|---|
-| `status` | One line, `power mode: normal`, `power mode: EMERGENCY since ...` or `power mode: ECO since ... until ...`, then the plan it returns to, the end task, the GPU cap and the last battery reading when there are any. |
+| `status` | One line, `power mode: normal`, `power mode: EMERGENCY since ...` or `power mode: ECO since ... until ...`, then the plan it returns to, the end task, the GPU cap and the last battery reading when there are any. An eco the service applied names who returns the plan and the GPU limit; `service not running`: it does when it starts. |
 | `on` | Emergency on. Already on: `since` kept. |
-| `off` | Normal: the power plan and GPU limit eco changed are put back, the end task removed. Already off: `since` kept. Through the service: ends the eco you started; eco that the service keeps (a power cut, Eco picked on the page) stays, and the line says why (exit 2 when there was nothing of yours to end). |
+| `off` | Normal: the power plan and GPU limit eco changed are put back, the end task removed. Already off: `since` kept. Through the service: ends the eco you started; eco that the service keeps (a power cut, Eco picked on the page) stays, and the line says why (exit 2 when there was nothing of yours to end). Service not running: the plan is set and the GPU limit the service capped stays until it starts (the line says so). |
 | `eco [-For <minutes> \| -Until HH:mm]` | Eco for 240 minutes, or `-For` 1-1440 minutes, or until the next `HH:mm` of the PC's clock (`24:00` = midnight). Activates Power saver, caps the GPU (below) and registers a one-shot task that ends eco then. Refused while emergency is on. Through the service: the built-in Eco mode is held until then, with no task; Eco picked on the page keeps having no end. |
 | `eco -Source station` | Eco with no end time, until `off`. An eco already on is kept; only a step it left unapplied is repaired. |
 | `eco -Adopt -ReturnPlan balanced\|high\|<GUID>` | Gives an eco that is on and has no plan to return to one, and its end task. |

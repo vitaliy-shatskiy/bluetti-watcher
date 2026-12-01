@@ -98,7 +98,9 @@ public sealed class InstanceLockTests : IDisposable
     private (int Exit, string Log) RunWatcher(int lockWaitSec)
     {
         string config = Path.Combine(_dir, "config.json");
-        File.WriteAllText(config, $$"""{"port": {{_port}}, "lockWaitSec": {{lockWaitSec}}, "cloudEnabled": false}""");
+        // Its own flag: a manual eco in the PC's would be taken over.
+        string flag = JsonSerializer.Serialize(Path.Combine(_dir, "flag", "power-mode.json"));
+        File.WriteAllText(config, $$"""{"port": {{_port}}, "lockWaitSec": {{lockWaitSec}}, "cloudEnabled": false, "powerMode": {"flagPath": {{flag}}, "mutex": "Local\\BwLockTest{{_port}}", "taskPrefix": "BwLockTest{{_port}}" } }""");
         using var taken = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, _port) { ExclusiveAddressUse = true };
         taken.Start();
         var psi = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "BluettiWatcher.exe"))

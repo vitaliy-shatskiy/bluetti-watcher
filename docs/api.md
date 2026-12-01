@@ -315,7 +315,7 @@ User-defined modes, the Auto rules and per-action status ([design.md](design.md)
 | `DELETE /api/modes/{id}` | | Removes it. |
 | `PUT /api/modes/rules` | an array of rules | Replaces the Auto rules; order = priority, the first match wins. |
 | `POST /api/modes/select` | `{ "mode": "auto" \| "<id>" }` | Holds that mode until `auto`. |
-| `POST /api/power-mode` | `{ "action": "eco" | "off" \| "end", "flag": "<flag file, full path>", "until": "<ISO 8601>" }` | What `power-mode eco`, `off` and `end` ask (below). |
+| `POST /api/power-mode` | `{ "action": "eco" \| "off" \| "end", "flag": "<flag file, full path>", "until": "<ISO 8601>" }` | What `power-mode eco`, `off` and `end` ask (below). |
 | `PUT /api/settings/hibernate` | `{ "autoHibernate": true \| false }` | Hibernation at the hibernate level on or off; a `no-hibernate` file found at start sets it to `false` once (design.md, section 6). |
 | `GET /api/modes/catalogue` | | Every action type: `{ "modules": [ { "descriptor", "available", "unavailableReason", "discovery" } ] }`. Built at start; each ask is answered from the last build at once and one rebuild runs behind it (each module gets 3 s), so the next ask sees the machine as it is then. |
 | `GET /api/modes/journal` | `?since=<seq>` | `{ "pageSize": 500, "records": [] }`: journal records after that sequence number, at most 500. |
@@ -327,7 +327,7 @@ whole view.
 |---|---|
 | 200 | Done; the view. |
 | 202 | The transition takes longer than 5 s: the view as it stands (`pending` true, `switching` = the mode being entered). It runs on to its end; poll `GET /api/modes` until `pending` is false. |
-| 400 | A bad body or setting (`until` that is not a time with an offset in the next 24 hours included); text naming each field (`actions[0].settings.plan: required`). Also a body id that differs from the path, or `since` that is not a number. |
+| 400 | A bad body or setting (`until` that is not a time with an offset in the next 25 hours included); text naming each field (`actions[0].settings.plan: required`). Also a body id that differs from the path, or `since` that is not a number. |
 | 404 | No such mode (an unknown, reserved or invalid id in the path, or in `select`). `power-mode`: not the flag file of this service. |
 | 405 | Not GET on `catalogue` or `journal`. |
 | 409 | An id taken, more than 32 modes, a built-in deleted, a mode a rule still chooses or the fallback mode deleted, `modes.json` not writable by this build, an eco asked for in an emergency, or the `legacy` engine. |
@@ -347,10 +347,10 @@ View (`GET /api/modes` and every write):
 | `restores` | Resources an earlier mode left that are not back yet: `{ "key", "typeId", "status", "detail" }`. |
 | `problems` | Texts; among them each entry of the active mode the admin broker's policy does not list. |
 | `warnings` | Only after `POST /api/modes` or `PUT /api/modes/{id}`: `{ "action", "kind", "name", "command" }` per entry of that mode the broker's policy does not list (`kind` `service`, `task`, `profile`; `command` = the elevated `--broker-allow` to run). |
-| `settings` | The stored settings: `version`, `modes`, `rules`, `fallbackModeId` (`normal`), `selection` (`kind` `auto` \| `manual`, `manualModeId`, `until` and `manualSince` (only a mode with an end: when it ends, when it was chosen), `autoModeId`, `autoRule`), `autoHibernate`. |
+| `settings` | The stored settings: `version`, `modes`, `rules`, `fallbackModeId` (`normal`), `selection` (`kind` `auto` \| `manual`, `manualModeId`, `until` and `offBefore` (only a mode with an end: when it ends, the `since` of the `off` the flag held when it was chosen), `autoModeId`, `autoRule`), `autoHibernate`. |
 
 `POST /api/power-mode` (write guard): `eco` holds the built-in Eco until `until`, then Auto; an Eco held without an end
-stays so. `off` releases an Eco that has an end; `end` releases it when `until` is its end or its end has passed. Any
+stays so. `off` releases an Eco that has an end; `end` releases it when `until` is its end or its end has passed, both also when `modes.json` cannot be saved (logged). Any
 other selection stays. The answer is the view: a manual Eco with `until`, or the reason eco is kept.
 
 `status` values: `unknown` (not reconciled yet, or the last read failed), `satisfied` (already so: nothing written,

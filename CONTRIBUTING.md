@@ -46,7 +46,7 @@ dotnet test --solution bluetti-watcher.slnx -c Release --filter-class "*.CloudRe
 ```
 
 `dotnet test --project tests/BluettiWatcher.Tests --help` lists the other filters. A filter that matches nothing exits
-8.
+8. `--filter-not-trait "Category=Integration"` leaves out the manual-eco tests that start processes or listen on a port.
 
 `tools/bench.ps1` measures the exe's footprint (startup, memory, threads, idle CPU, API latency, response and file
 sizes) against its budgets, on a test port with scratch data. Run it on a quiet machine; it is not part of CI.

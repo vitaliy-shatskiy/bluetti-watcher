@@ -12,6 +12,7 @@ The release notes on GitHub are this file's section for the tag.
   back to Auto at that time, in a power cut and across a restart too. The header line says until when.
 - `power-mode off` under the `v2` engine ends the eco you started. Eco that the service keeps (a power cut, Eco picked
   on the page) stays, and the command says who keeps it.
+- Going back to 2.0.1 while such an eco runs: 2.0.1 does not know its end and holds Eco until Auto is pressed.
 
 ### Fixed
 
@@ -19,6 +20,7 @@ The release notes on GitHub are this file's section for the tag.
   inside a power cut, or lost its plan to the next poll: two writers kept separate records of what to put back. One
   writer does it now. An eco started while the service is down is taken over when it starts, with its end time and
   what it owes.
+- `power-mode eco -Until HH:mm` in the hour the autumn clock change repeats ended an hour or a day late.
 
 ## [2.0.4] - 2026-12-21
 
