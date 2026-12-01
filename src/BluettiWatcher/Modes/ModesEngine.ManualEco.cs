@@ -73,6 +73,7 @@ internal sealed partial class ModesEngine
         // An emergency switched on by hand keeps the machine as it is until its own off.
         if (f is { Raw: "emergency" } && !string.Equals(f.Source, "station", StringComparison.Ordinal)) return false;
         bool took = TakeSelection(f);
+        if (await LetGoReturnedAsync(f, ct)) took = true;
         if (f.DirectEcoUntil is null && !f.Owes) return took;
         if (!took && time.GetUtcNow() < _settleAfter) return false;
         var plan = f.PrevPlan.Length == 0 ? DebtStep.Keep : StepOf(await _reconciler.HoldsAsync(PowerPlanModule.ActivePlanKey, ct));
@@ -92,6 +93,20 @@ internal sealed partial class ModesEngine
         _settleAfter = time.GetUtcNow() + SettlePause;
         _flagWritten = null;
         return true;
+    }
+
+    /// <summary>
+    /// An end or off past the engine (the service was down) during its eco: what it returned is Eco's to apply again while
+    /// Eco is the mode, and the flag is written again; true = there was some.
+    /// </summary>
+    private async Task<bool> LetGoReturnedAsync(PmFlag f, CancellationToken ct)
+    {
+        if (f is not { Raw: "normal", At: { } endedAt } || string.Equals(f.By, "station", StringComparison.Ordinal)) return false;
+        // The flag's times are whole seconds.
+        bool plan = await _reconciler.LetGoReturnedAsync(PowerPlanModule.ActivePlanKey, BuiltInModes.Eco, endedAt.AddSeconds(1), ct);
+        bool gpu = await _reconciler.LetGoReturnedAsync(GpuPowerLimitModule.FirstGpuKey, BuiltInModes.Eco, endedAt.AddSeconds(1), ct);
+        if (plan || gpu) _flagWritten = null;
+        return plan || gpu;
     }
 
     /// <summary>Owned and as written: the journal restores it, the flag's debt goes. Not the engine's: paid. Unknown: kept.</summary>

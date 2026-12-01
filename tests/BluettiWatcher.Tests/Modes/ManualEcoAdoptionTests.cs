@@ -21,6 +21,23 @@ public sealed class ManualEcoAdoptionTests
     }
 
     [Fact]
+    public async Task Start_InACutAfterADirectEcoEndedThere_EcoInForceAgain()
+    {
+        using var w = new ManualEcoWorld();
+        await w.StepAsync(mains: false);
+        w.DirectEco();
+        w.PassTheEnd();
+        Assert.Equal((High, "normal"), (w.Plan, w.Flag.Mode));   // the end task's return, no service to ask
+        w.Restart();
+
+        await w.StepAsync(mains: false);
+
+        Assert.Equal((Saver, CapWatts, "eco"), (w.Plan, w.Watts, w.Flag.Mode));
+        await w.StepAsync(mains: true);
+        Assert.Equal((Balanced, DefaultWatts, "normal"), (w.Plan, w.Watts, w.Flag.Mode));
+    }
+
+    [Fact]
     public async Task Start_DebtOfAnEcoThatEnded_IsPaidAndTheEndTaskGone()
     {
         using var w = new ManualEcoWorld();

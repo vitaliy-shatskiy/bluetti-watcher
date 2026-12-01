@@ -554,7 +554,8 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
      service was down, an older command line) becomes the selection with its end; an Eco picked on the page stays. Its
      debt leaves the flag: a setting the engine owns is the journal's; any other is paid back, the GPU limit through the
      engine's own module first, then through the switch. One that cannot be paid stays owed and is tried again after 5
-     minutes. The end task is removed. An `off` written past the service later than the eco was chosen releases it. A
+     minutes. The end task is removed. What an `end` or `off` past the service returned during Eco is applied again while
+     Eco is the mode: that return is not a person's change. An `off` written past the service later than the eco was chosen releases it. A
      flag write meets an eco typed since: that eco is taken over, never overwritten.
    - An emergency switched on by hand stays until its `off`; the take-over waits for it, and an eco that ends under it
      writes nothing over it.

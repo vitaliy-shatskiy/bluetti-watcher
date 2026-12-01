@@ -165,6 +165,18 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
         return read.Ok ? Same(m, key, read.Value, own.Written) : null;
     }
 
+    /// <summary>
+    /// A resource of <paramref name="modeId"/> that a power-mode end or off at <paramref name="endedAt"/> returned past the
+    /// engine is let go, so the next pass applies it as new: true = it was. That return is not a person's change.
+    /// </summary>
+    public async Task<bool> LetGoReturnedAsync(string key, string modeId, DateTimeOffset endedAt, CancellationToken ct)
+    {
+        if (!_owned.TryGetValue(key, out var own) || own.At >= endedAt || !string.Equals(own.ModeId, modeId, StringComparison.Ordinal)) return false;
+        if (await HoldsAsync(key, ct) is not false) return false;
+        Close(own, JournalKind.Dropped, "returned by a power-mode end or off");
+        return true;
+    }
+
     /// <summary>One write outside any mode, owned by nobody (a direct eco's debt paid): true = the module set it.</summary>
     public async Task<bool> SetAsync(string typeId, ResourceIntent intent, CancellationToken ct) =>
         registry.TryGet(typeId, out var m) && (await ModuleWriteAsync(m, intent, "set", null, ct)).Ok;
