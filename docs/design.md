@@ -417,7 +417,7 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     `scheduleApprovedSince`, else `createdAt`; collected when read. Any bound broken (rule 19, a repeated date, two
     names for one queue) = `format`, nothing taken in.
 15. **Dataset:** the effective URL (rule 30); by default
-    `https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json` (MIT), the site's
+    `https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json` (MIT), the site's
     `DisconSchedule.fact` unchanged plus `lastUpdated`, or format B (rule 14). Read with `If-None-Match`; 304 keeps all.
 16. **Freshness:** both times shown (distributor update, collection) with the source; the newest update wins, ties by
     collection; `stale` past `staleAfterMin`; `dtek-watcher-changed` when a shown queue's windows change.
