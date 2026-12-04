@@ -41,16 +41,12 @@ workflow in [CONTRIBUTING.md](../CONTRIBUTING.md).
      fills another request.
    - One read at a time. While a read abandoned at the bound is alive, polls start no Bluetooth read (`/api/health`
      `bluetoothStalled`); after max(4 x the bound, 2 min) it is given up and its late end touches no newer read.
-   - A link Windows holds open but nobody can use (every open hangs in the GATT setup, Windows reports the station
-     Connected, the station stops advertising) is dropped only with the process. Bluetooth polls lost to a hung call
-     (an open cut at its cap, a read past its bound or still alive) for 5 min and at least 3 polls in a row, while
-     Windows reports the station Connected, make the service stop cleanly with exit code 4; the logon task
-     `BluettiWatcher` starts it again on its 5-minute repeat trigger (its RestartCount may do so within a minute on a
-     non-zero exit; not verified), so the station is unwatched for up to 5 min after such a restart. A poll that reads,
-     or fails any other way, ends the run, and a station Windows does not report Connected (off, out of reach) never
-     restarts it. At most one restart in 30 min, tried again after it while the run stays hung; `bluetooth-restart` in
-     the data directory holds its time, and one that is no past time (garbage, ahead of the clock) counts as a restart
-     now. A dry run logs it only; a marker that cannot be written refuses it and the service keeps running.
+   - An open cut at its cap closes what it already holds of the station (its `BluetoothLEDevice` and every GATT service)
+     at once, on a pool thread, instead of when the hung call returns: Windows drops a link once no app holds a
+     reference to the device. A device or service the hung call hands over later is disposed at once and never used;
+     a close still running after 2 s is logged. When 2 Bluetooth polls in a row still hang and Windows still reports the
+     station Connected, one line per run says whether this process holds any object of the station; holding none, it
+     names another app or the Bluetooth stack as the holder.
    - A station that opens the encrypted protocol's key exchange (`**`) is a miss and is not connected to again until
      restart (`bluetoothEncrypted`).
    - EP600, EP760, EP800 and EP2000 have no AC input power field: never connected, the cloud answers. A model with no
@@ -84,8 +80,7 @@ workflow in [CONTRIBUTING.md](../CONTRIBUTING.md).
    with its setup card (section 4) and `/api/health` with the problem, and polls nothing. There is no default address.
 
 Exit codes of the service: 0 stopped; 2 did not run (bad arguments, port taken, session 0, another instance holding the
-port's lock past `lockWaitSec`); 3 `winsqlite3.dll` missing or older than 3.24.0; 4 stopped to restart for a held
-Bluetooth link (section 3; the logon task starts it again within 5 min).
+port's lock past `lockWaitSec`); 3 `winsqlite3.dll` missing or older than 3.24.0.
 
 ## 3. Readings
 

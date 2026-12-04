@@ -293,8 +293,7 @@ BluettiWatcher.exe --help | -h | /? | --version
 - A flag that takes a value refuses a missing value or one that starts with `--`; an unknown flag or word exits 2.
 - Exit codes: 0 stopped, printed or token saved; 1 the cloud login failed; 2 could not run (bad arguments, a config
   that does not parse, another instance past `lockWaitSec`, the port taken); 3 Windows' SQLite missing or older than
-  3.24.0; 4 stopped to restart for a held Bluetooth link (design.md §3; the logon task starts it again within 5 min,
-  the station unwatched until then).
+  3.24.0.
 - The exe has no console of its own: it prints into the terminal it was started from. PowerShell does not wait for it,
   so pipe it to read the exit code: `& .\BluettiWatcher.exe --help | Out-Host`.
 

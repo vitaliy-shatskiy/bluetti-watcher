@@ -6,19 +6,31 @@ using Windows.Storage.Streams;
 
 namespace BluettiWatcher.Io.Ble;
 
-internal sealed class WinRtBleLink(BluetoothLEDevice device) : IBleLink
+/// <summary>
+/// One GATT connection; the device and its services belong to <paramref name="handles"/>, which the open's cap may close at
+/// any moment: each step checks it first, so the late end of a hung call never uses a closed object.
+/// </summary>
+internal sealed class WinRtBleLink(BluetoothLEDevice device, BleHandles handles) : IBleLink
 {
     private readonly Channel<byte[]> _notes = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly List<GattDeviceService> _services = [];
     private GattCharacteristic? _notify;
     private GattCharacteristic? _write;
     private bool _watching;
+    private int _disposed;
 
     public ChannelReader<byte[]> Notifications => _notes.Reader;
+
+    /// <summary>Throws when the open was cut (its token) or its objects were closed: nothing of a closed open is touched.</summary>
+    private void Alive(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (handles.Closed) throw new OperationCanceledException("the open was closed at its cap", ct);
+    }
 
     /// <summary>Null when subscribed, otherwise the status. The handler goes on first so no early notification is lost.</summary>
     private async Task<string?> SubscribeAsync(GattCharacteristic notify, CancellationToken ct)
     {
+        Alive(ct);
         bool subscribed = false;
         notify.ValueChanged += OnValueChanged;
         try
@@ -38,6 +50,7 @@ internal sealed class WinRtBleLink(BluetoothLEDevice device) : IBleLink
     {
         var found = await GattDiscovery.RunAsync<GattDeviceService, GattCharacteristic>(ServicesAsync, FindAsync, SubscribeAsync, attempts, TimeSpan.FromSeconds(1), stage, ct);
         if (found is not { Notify: { } notify, Write: { } write }) return found.Failure ?? "the station has no ff01/ff02 characteristic";
+        Alive(ct);
         (_notify, _write) = (notify, write);
         // Windows raises Disconnected during the GATT setup above while the link goes on working: watched only from here on.
         // A link really gone by now ends as a later disconnect does, so none is lost.
@@ -47,16 +60,21 @@ internal sealed class WinRtBleLink(BluetoothLEDevice device) : IBleLink
         return null;
     }
 
-    /// <summary>Every service either lookup returns is kept and disposed with the link.</summary>
+    /// <summary>Every service either lookup returns belongs to the handles; ones that come after the close are disposed at once.</summary>
     private async Task<(GattCommunicationStatus Status, byte? ProtocolError, IReadOnlyList<GattDeviceService> Services)> ServicesAsync(BluetoothCacheMode mode, CancellationToken ct)
     {
+        Alive(ct);
         var r = await device.GetGattServicesAsync(mode).AsTask(ct);
-        _services.AddRange(r.Services);
-        return (r.Status, r.ProtocolError, r.Services is { } list ? [.. list] : []);
+        IReadOnlyList<GattDeviceService> services = r.Services is { } list ? [.. list] : [];
+        bool kept = true;
+        foreach (var s in services) kept &= handles.Add(s);
+        if (!kept) throw new OperationCanceledException("the open was closed at its cap", ct);
+        return (r.Status, r.ProtocolError, services);
     }
 
-    private static async Task<GattCharacteristic?> FindAsync(GattDeviceService service, Guid uuid, BluetoothCacheMode mode, CancellationToken ct)
+    private async Task<GattCharacteristic?> FindAsync(GattDeviceService service, Guid uuid, BluetoothCacheMode mode, CancellationToken ct)
     {
+        Alive(ct);
         var r = await service.GetCharacteristicsForUuidAsync(uuid, mode).AsTask(ct);
         return r.Status == GattCommunicationStatus.Success && r.Characteristics.Count > 0 ? r.Characteristics[0] : null;
     }
@@ -92,11 +110,14 @@ internal sealed class WinRtBleLink(BluetoothLEDevice device) : IBleLink
     /// </summary>
     public ValueTask DisposeAsync()
     {
-        if (_watching) device.ConnectionStatusChanged -= OnConnectionStatusChanged;
-        if (_notify is not null) _notify.ValueChanged -= OnValueChanged;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return ValueTask.CompletedTask;
+        if (!handles.Closed)
+        {
+            if (_watching) device.ConnectionStatusChanged -= OnConnectionStatusChanged;
+            if (_notify is not null) _notify.ValueChanged -= OnValueChanged;
+        }
         _notes.Writer.TryComplete();
-        foreach (var s in _services) s.Dispose();
-        device.Dispose();
+        handles.Close();
         return ValueTask.CompletedTask;
     }
 }

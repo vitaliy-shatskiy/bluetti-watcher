@@ -57,6 +57,9 @@ internal interface IBleConnector
 
     /// <summary>What Windows reports for the station's link (Connected, Disconnected), without connecting; null = unknown.</summary>
     Task<string?> LinkStateAsync(ulong address, CancellationToken ct) => Task.FromResult<string?>(null);
+
+    /// <summary>The station's Bluetooth objects (devices, GATT services) this process holds now; an open cut at its cap holds none.</summary>
+    int LiveHandles => 0;
 }
 
 /// <summary>
@@ -109,8 +112,8 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
     [System.Text.RegularExpressions.GeneratedRegex(@"\(\d+ of \d+ bytes\)|(?<=bytes )\(\d+\)")]
     private static partial System.Text.RegularExpressions.Regex ByteCountsPattern();
 
-    /// <summary>Told each poll's outcome: a run of polls whose open hung restarts the service (none in tests that leave it out).</summary>
-    public BleHangWatch? Hangs { get; init; }
+    /// <summary>Told each poll's outcome: a run of hung polls while Windows still reports the station Connected is logged once.</summary>
+    private readonly BleHeldLink _held = new(log);
     /// <summary>The generation of the last read in which an open was cut at its cap.</summary>
     private long _cutGeneration;
     /// <summary>The wait for Windows' answer on the link's state; a probe that hangs as the opens do says nothing.</summary>
@@ -201,7 +204,7 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
         {
             var reading = await read.WaitAsync(limit, _time, ct);
             if (reading is null && Interlocked.Read(ref _cutGeneration) == generation) await HungAsync(ct);
-            else Hangs?.Ended();
+            else _held.Ended();
             return reading;
         }
         catch (TimeoutException)
@@ -217,7 +220,7 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
     }
 
     /// <summary>A poll lost to a Bluetooth call that did not return (an open cut at its cap, a read past its bound or still alive).</summary>
-    private Task HungAsync(CancellationToken ct) => Hangs?.HungAsync(LinkStateAsync, ct) ?? Task.CompletedTask;
+    private Task HungAsync(CancellationToken ct) => _held.HungAsync(LinkStateAsync, () => connector.LiveHandles, ct);
 
     private async Task<string?> LinkStateAsync(CancellationToken ct)
     {

@@ -101,7 +101,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | Reading sources, every source off included | Page switches or `readingSource` in config | `SourceModulesTests.cs`, `NoStationModeTests.cs`, `ReadingSourceTests.cs` (`Fallback_CloudOnly_NeverOpensBluetooth`) | Page choice wins over config; all off: nothing polled, no automatic eco or hibernation |
 | Cloud fallback and history gap fill | Bluetooth misses with a token | `CloudReaderTests.cs`, `CloudHistoryTests.cs` | At most 40 history reads a day |
 | Encrypted or stalled Bluetooth | A station opening an encrypted handshake | `NativeBleTailTests.cs` | Not retried until restart; cloud answers |
-| Held Bluetooth link healed by a restart | Every open hangs for 5 min | `BleHangWatchTests.cs`, `NativeBleRetryTests.cs` | At most one restart in 30 min; dry run logs only; never while Bluetooth reads |
+| A cut open releases the station | An open hangs past its cap | `BleHandlesTests.cs`, `BleHeldLinkTests.cs`, `NativeBleRetryTests.cs` | Nothing of the station held after the cut; a link Windows still reports Connected is logged once |
 | Outage schedule (two formats) and the `cutWithin` rule | Module on | `DtekWatcher/*Tests.cs`, `Modes/ModesServiceTests.cs` (`Poll_CutWithinRuleAndANearCut_EntersEcoOnMains`) | Never influences battery levels or hibernation |
 | Wake during a cut | `wakeEveryMinutes` > 0 | `WakeTests.cs` | Never armed at or under the floor |
 | First run: no station named | No `mac`, no `station.json` | `FirstRunCloudTests.cs`, `StateActionsTests.cs` | Nothing polled without a cloud sign-in; page and API served |

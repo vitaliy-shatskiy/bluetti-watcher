@@ -11,7 +11,7 @@ using BluettiWatcher.Tray;
 
 // Command line: see Cli.Usage (--help). The service prints nothing (it logs to service.log); every other command prints
 // into the terminal it was started from.
-// Exit: 0 stopped (or token saved, help, version) · 1 the login failed · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0 · 4 (StopRestarter.ExitCode) stopped to restart: a held Bluetooth link.
+// Exit: 0 stopped (or token saved, help, version) · 1 the login failed · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0.
 using var console = ConsoleOut.Attach();
 var outcome = await Cli.ExecuteAsync(args, Console.Out, Console.Error, async cfg =>
 {
@@ -73,16 +73,8 @@ using var historyReader = new CloudHistoryReader(historyHttp);
 using var cloud = BluettiCloudReader.ForService(config, cloudHttp, time, Log, store, historyReader);
 using var backfill = new CloudBackfill(config, historyReader, cloud.HistorySessionAsync, store, time, Log, cloud.ForgetSerial);
 // Bluetooth: the built-in WinRT reader, IoT V1 and V2 models, read only (Io/Ble).
-var connector = new WinRtBleConnector();
-using var stop = new CancellationTokenSource();
-// A Bluetooth link Windows holds but nobody can use is dropped only with this process: the service stops with its own
-// exit code and the logon task starts it again (design.md §3 Bluetooth reader). The stop is cancelled off the poll's
-// flow: its callbacks (the modes' shutdown) never run inside a Bluetooth read.
-var restarter = new StopRestarter(() => _ = stop.CancelAsync());
-var bluetooth = new NativeBleReader(config, connector, Log)
-{
-    Hangs = new BleHangWatch(Path.Combine(config.DataDir, BleHangWatch.MarkerFile), config.DryRun, time, Log, restarter),
-};
+var connector = new WinRtBleConnector(Log);
+var bluetooth = new NativeBleReader(config, connector, Log);
 // The page's first-run scan: one at a time, never beside a Bluetooth read.
 var scan = new StationScan(connector, bluetooth, time, Log);
 // Every reading source, in polling order: the one list (Io/SourceModule.cs); a new source is one more module there.
@@ -103,6 +95,7 @@ var started = time.GetLocalNow();
 using var dtek = DtekWatcherGuard.Create(config, store, time, Log);
 // The Auto rules' cutWithin reads the schedule's next planned outage (the guard never throws; off = no outage known).
 service.NextCut = () => dtek.View(service.State.Cut, null).NextStart;
+using var stop = new CancellationTokenSource();
 // A mode change runs on the engine's lifetime, never a request's: the service's stop is what ends one half-way.
 using var stopModes = stop.Token.Register(() => modes?.Shutdown());
 // The page's sign-in: the --cloud-login flow inside the service, its catcher on a port the OS assigns; the token is written through the reader's lock.
@@ -153,11 +146,6 @@ try { await presses; }
 catch (OperationCanceledException) { /* the press loop ends with the stop */ }
 try { await brokerNotice; }
 catch (OperationCanceledException) { /* a stop within the grace ends the wait */ }
-if (restarter.Requested)
-{
-    Log(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"stopped for a restart (exit {StopRestarter.ExitCode})"));
-    return StopRestarter.ExitCode;
-}
 Log("stopped");
 return 0;
 
