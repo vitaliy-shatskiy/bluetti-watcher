@@ -339,6 +339,8 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
             _streaks[source] = (now, true);
             Tell(now, "dtek-watcher-failed", $"{source}: {after}: {detail}");
         }
+        // A running failure that changes class (format to stale) is the same streak: logged, never a second event.
+        else if (after.Length > 0 && !string.Equals(before, after, StringComparison.Ordinal)) log($"dtek watcher: {source} still fails, now ({after}): {detail}");
         else if (after.Length == 0 && before.Length > 0)
         {
             log($"dtek watcher: {source} is read again");
@@ -409,10 +411,8 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
     private DtekSchedule? Accept(DtekSchedule schedule, DateTimeOffset now, out DtekStatus status, out string problem)
     {
         if (schedule.CollectedAt > now + ClockSlack) schedule.CollectedAt = now;   // a source's clock ahead of ours never makes a schedule fresh for long
-        problem = DtekTime.Problem(schedule, now, _tz) ?? "";
-        if (problem.Length == 0) { status = DtekStatus.Ok; return schedule; }
-        (status, problem) = DtekTime.Behind(schedule, now, _tz) is { } behind ? (DtekStatus.Stale, behind) : (DtekStatus.Format, problem);
-        return null;
+        (status, problem) = DtekTime.Problem(schedule, now, _tz) ?? (DtekStatus.Ok, "");
+        return status == DtekStatus.Ok ? schedule : null;
     }
 
     private void Apply(DtekDatasetResult answer, DateTimeOffset now)

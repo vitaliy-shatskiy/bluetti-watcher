@@ -255,10 +255,11 @@ public sealed class DtekWatcherHardeningTests : IDisposable
         Assert.Equal((1, "failed"), (made, w.View(false, null).DatasetState));
     }
 
+    /// <summary>A dataset body; <paramref name="dayKey"/> may name several days, comma-separated, each with the same cell.</summary>
     private static string Dataset(string dayKey = "1791320400", string update = "07.10.2026 11:43", string collected = "2026-10-07T08:45:00Z", string queue = "GPV1.1", string cell = "\"no\"", string hour = "18") =>
-        """{"lastUpdated":"COLLECTED","fact":{"data":{"DAY":{"QUEUE":{"HOUR":CELL}}},"update":"UPDATE"}}"""
-            .Replace("COLLECTED", collected, StringComparison.Ordinal).Replace("DAY", dayKey, StringComparison.Ordinal).Replace("QUEUE", queue, StringComparison.Ordinal)
-            .Replace("HOUR", hour, StringComparison.Ordinal).Replace("CELL", cell, StringComparison.Ordinal).Replace("UPDATE", update, StringComparison.Ordinal);
+        """{"lastUpdated":"COLLECTED","fact":{"data":{DAYS},"update":"UPDATE"}}"""
+            .Replace("COLLECTED", collected, StringComparison.Ordinal).Replace("UPDATE", update, StringComparison.Ordinal)
+            .Replace("DAYS", string.Join(',', dayKey.Split(',').Select(k => "\"" + k + "\":{\"" + queue + "\":{\"" + hour + "\":" + cell + "}}")), StringComparison.Ordinal);
 
 
     private async Task<DtekView> FeedTo(DtekWatcherService w, string body, string etag = "\"new\"")
@@ -288,6 +289,7 @@ public sealed class DtekWatcherHardeningTests : IDisposable
     [InlineData("1791320400", "09.10.2026 12:01", "an update time in the future")]          // over 24 h ahead
     public async Task An_answer_with_a_day_or_an_update_time_out_of_bounds_is_refused_whole(string dayKey, string update, string why)
     {
+        ArgumentNullException.ThrowIfNull(dayKey);
         using var w = await Holding();
         var v = await FeedTo(w, Dataset(dayKey, update));
         Assert.Equal(("ok", "failed", "07.10.2026 11:43"), (v.State, v.DatasetState, v.Update));
@@ -301,46 +303,95 @@ public sealed class DtekWatcherHardeningTests : IDisposable
 
     // design.md §11 DTEK module, rule 19: a dataset that stopped updating is stale, not a format change; the held schedule stays
     [Theory]
-    [InlineData("""{"1790974800":{"GPV1.1":{"18":"no"}}}""", "03.10.2026")]                                      // 03.10: over 2 days back
-    [InlineData("""{"1790888400":{"GPV1.1":{"18":"no"}},"1790974800":{"GPV1.1":{"18":"no"}}}""", "03.10.2026")]   // 02.10 and 03.10
-    public async Task A_dataset_whose_days_are_all_past_is_a_stale_source_and_the_held_schedule_stays(string data, string newest)
+    [InlineData("1790974800", "03.10.2026")]              // 03.10: over 2 days back
+    [InlineData("1790888400,1790974800", "03.10.2026")]   // 02.10 and 03.10
+    [InlineData("1791061200", "04.10.2026")]              // 04.10: 3 days back
+    [InlineData("1791061200,1791147600", "05.10.2026")]   // 04.10 and 05.10: frozen, one day still inside the 2 days back
+    public async Task Apply_AllDaysPast_StaleAndHeldScheduleKept(string dayKeys, string newest)
     {
+        ArgumentNullException.ThrowIfNull(dayKeys);
         using var w = await Holding();
-        var v = await FeedTo(w, Body(data, "03.10.2026 09:51"));
+        var v = await FeedTo(w, Dataset(dayKeys, "03.10.2026 09:51"));
         Assert.Equal(("ok", "failed", "07.10.2026 11:43"), (v.State, v.DatasetState, v.Update));
         var note = Assert.Single(v.Notes, n => n.Code == "dtek-dataset-stale");
         Assert.Equal(($"the dataset stopped updating: its newest day is {newest} (update 03.10.2026 09:51)", $"{newest}|03.10.2026 09:51"), (note.Text, string.Join('|', note.Args)));
         Assert.DoesNotContain("(format)", v.Note, StringComparison.Ordinal);
         Assert.Equal("17:00-21:00", v.Windows[0].Today);
         Assert.Equal("\"held\"", w.DatasetETag);
-        Assert.Equal("dataset: stale: its newest day is 03.10.2026 (update 03.10.2026 09:51)", Assert.Single(Events("dtek-watcher-failed")).Detail);
+        Assert.Equal($"dataset: stale: its newest day is {newest} (update 03.10.2026 09:51)", Assert.Single(Events("dtek-watcher-failed")).Detail);
+    }
+
+    // design.md §11 DTEK module, rule 19: the upstream dataset frozen at 30.11.2026, read on 03.12.2026
+    [Fact]
+    public async Task Apply_FrozenDatasetOf30November_Stale()
+    {
+        var c = Config(queues: ["GPV1.1"]);
+        c.Site = false;
+        using var w = Watcher(c);
+        _source.Datasets.Enqueue(DtekParser.ParseDataset(Dataset("1795989600,1796076000", "30.11.2026 09:51", "2026-11-30T07:55:00Z"), "\"frozen\""));
+        await TickAt(w, "2026-12-03 12:00");
+        var note = Assert.Single(w.View(false, null).Notes, n => n.Code == "dtek-dataset-stale");
+        Assert.Equal("01.12.2026|30.11.2026 09:51", string.Join('|', note.Args));
     }
 
     // design.md §11 DTEK module, rule 19: a past day beside a day out of bounds is still a format change
     [Theory]
-    [InlineData("""{"1790974800":{"GPV1.1":{"18":"no"}},"1791338400":{"GPV1.1":{"18":"no"}}}""", "07.10.2026 12:10")]   // 03.10 and 07.10 05:00
-    [InlineData("""{"1790974800":{"GPV1.1":{"18":"no"}},"1792098000":{"GPV1.1":{"18":"no"}}}""", "07.10.2026 12:10")]   // 03.10 and 16.10
-    [InlineData("""{"1790974800":{"GPV1.1":{"18":"no"}},"1791320400":{"GPV1.1":{"18":"no"}}}""", "07.10.2026 12:10")]   // 03.10 and today
-    [InlineData("""{"1790974800":{"GPV1.1":{"18":"no"}}}""", "09.10.2026 12:01")]                                       // 03.10, update ahead
-    public async Task A_past_day_with_another_bound_broken_stays_a_format_change(string data, string update)
+    [InlineData("1790974800,1791338400", "07.10.2026 12:10")]   // 03.10 and 07.10 05:00
+    [InlineData("1790974800,1792098000", "07.10.2026 12:10")]   // 03.10 and 16.10
+    [InlineData("1790974800,1791320400", "07.10.2026 12:10")]   // 03.10 and today
+    [InlineData("1790974800", "09.10.2026 12:01")]              // 03.10, update ahead
+    public async Task Apply_PastDayWithOtherBoundBroken_Format(string dayKeys, string update)
     {
+        ArgumentNullException.ThrowIfNull(dayKeys);
         using var w = await Holding();
-        var v = await FeedTo(w, Body(data, update));
+        var v = await FeedTo(w, Dataset(dayKeys, update));
         Assert.Equal(("failed", "07.10.2026 11:43"), (v.DatasetState, v.Update));
         Assert.Contains("dataset read failed (format)", v.Note, StringComparison.Ordinal);
         Assert.DoesNotContain(v.Notes, n => n.Code == "dtek-dataset-stale");
     }
 
-    private static string Body(string data, string update) =>
-        """{"lastUpdated":"2026-10-07T08:45:00Z","fact":{"data":DATA,"update":"UPDATE"}}""".Replace("DATA", data, StringComparison.Ordinal).Replace("UPDATE", update, StringComparison.Ordinal);
+    // design.md §11 DTEK module, rule 19: format then stale is one failure streak: one event, the class change logged
+    [Fact]
+    public async Task Apply_FormatThenStale_OneEventAndTheChangeLogged()
+    {
+        using var w = await Holding();
+        await FeedTo(w, Dataset("1792098000", "07.10.2026 12:10"));
+        _source.Datasets.Enqueue(DtekParser.ParseDataset(Dataset("1790974800", "03.10.2026 09:51"), "\"old\""));
+        await TickAt(w, "2026-10-07 13:00");
+        Assert.Equal("failed", w.View(false, null).DatasetState);
+        Assert.Single(Events("dtek-watcher-failed"));
+        Assert.Single(_log, l => l.Contains("dataset still fails, now (stale): its newest day is 03.10.2026", StringComparison.Ordinal));
+    }
+
+    // design.md §11 DTEK module, rule 19: the site's answer with only past days is stale too
+    [Fact]
+    public async Task ApplySite_AllDaysPast_Stale()
+    {
+        using var w = Watcher(Config(queues: ["GPV1.1"]));
+        _source.Sites.Enqueue(FakeSource.Answer(Updated("2026-10-03 09:51", "2026-10-03 09:55", "site", Day("2026-10-03", ("GPV1.1", "18:0")))));
+        await TickAt(w, "2026-10-07 12:00");
+        Assert.Contains("site read failed (stale): its newest day is 03.10.2026 (update 03.10.2026 09:51)", w.View(false, null).Note, StringComparison.Ordinal);
+    }
+
+    // design.md §11 DTEK module, rule 19: a stale reason that cannot be split is shown as a failed read, never half-worded
+    [Fact]
+    public void Compute_StaleWithUnsplittableDetail_DatasetFailedNote()
+    {
+        var snap = new DtekSnapshot { DatasetTriedAt = At("2026-10-07 11:00"), DatasetError = "stale", DatasetDetail = "garbage" };
+        var notes = DtekOutlook.Compute(Config(queues: ["GPV1.1"]), snap, false, null, _clock, Kyiv).Notes;
+        Assert.Equal("dataset read failed (stale): garbage", Assert.Single(notes, n => n.Code == PageCodes.DtekDatasetFailed).Text);
+        Assert.DoesNotContain(notes, n => n.Code == "dtek-dataset-stale");
+    }
 
     // design.md §11 DTEK module, rule 19: within bounds
     [Theory]
     [InlineData("1791320400", "08.10.2026 12:20")]   // an update under 24 h ahead
     [InlineData("1791324000", "07.10.2026 12:10")]   // a day start an hour off (a clock change)
     [InlineData("1791925200", "07.10.2026 12:10")]   // 14.10: 7 days ahead
+    [InlineData("1791147600", "07.10.2026 12:10")]   // 05.10: 2 days back
     public async Task An_answer_inside_the_bounds_is_taken(string dayKey, string update)
     {
+        ArgumentNullException.ThrowIfNull(dayKey);
         using var w = await Holding();
         var v = await FeedTo(w, Dataset(dayKey, update));
         Assert.Equal(("ok", update), (v.DatasetState, v.Update));
