@@ -10,14 +10,17 @@ namespace BluettiWatcher.Io.Ble;
 /// a plain GATT connection, the notification subscription on ff01 (its client configuration descriptor) and read
 /// requests on ff02.
 /// </summary>
-internal sealed class WinRtBleConnector(Action<string> log) : IBleConnector
+internal sealed class WinRtBleConnector(Action<string> log, TimeProvider time) : IBleConnector
 {
+    /// <summary>Closes what cut opens held, one at a time (<see cref="BleCloser"/>).</summary>
+    private readonly BleCloser _closer = new(log);
+
     /// <summary>The station's WinRT objects this process holds now (devices and services, every open and probe).</summary>
     private int _live;
 
     public int LiveHandles => Volatile.Read(ref _live);
 
-    private BleHandles NewHandles() => new(d => Interlocked.Add(ref _live, d), log);
+    private BleHandles NewHandles() => new(d => Interlocked.Add(ref _live, d), log, _closer);
 
     /// <summary>The station answers on this characteristic (notifications).</summary>
     internal static readonly Guid NotifyUuid = new("0000ff01-0000-1000-8000-00805f9b34fb");
@@ -34,7 +37,7 @@ internal sealed class WinRtBleConnector(Action<string> log) : IBleConnector
     {
         // ct is cancelled at the open's cap: what the open holds is closed then, not when the hung call returns.
         var handles = NewHandles();
-        using var release = handles.CloseOnCancel(TimeProvider.System, ct);
+        using var release = handles.CloseOnCancel(time, ct);
         bool scanned = false;
         var (device, notFound) = await FindAsync(
             async c =>
@@ -57,7 +60,8 @@ internal sealed class WinRtBleConnector(Action<string> log) : IBleConnector
             link = new WinRtBleLink(device, handles);
             string? failure = await link.InitAsync(ServiceAttempts, stage, ct);
             if (failure is not null) return new BleOpen(null, failure);
-            // From here the reader owns the link: a cancellation no longer closes it under the reader.
+            // From here the reader owns the link: a cancellation no longer closes it under the reader. A cut marks the
+            // handles closed inside its callback and DisposeAsync waits for a running callback, so the check below is final.
             await release.DisposeAsync();
             if (handles.Closed) return new BleOpen(null, "the connection was closed at its cap");
             var open = new BleOpen(link, null);

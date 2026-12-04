@@ -225,15 +225,36 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
     private async Task<string?> LinkStateAsync(CancellationToken ct)
     {
         if (!BleAddress.TryParse(config.Station.Address, out ulong address)) return null;
+        Task<string?> probe;
+        lock (_flightLock)
+        {
+            // A probe that ignored its cancellation is not joined by another: at most one pending device lookup.
+            if (_probe is { IsCompleted: false }) return "unknown (the last probe has not returned)";
+            _probe = probe = Task.Run(() => ProbeAsync(address, ct), CancellationToken.None);
+        }
+        // A probe given up at its cap may fail later: observed, so it never surfaces.
+        _ = probe.ContinueWith(static t => t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         try
         {
-            return await connector.LinkStateAsync(address, ct).WaitAsync(LinkStateCap, _time, ct);
+            return await probe.WaitAsync(LinkStateCap, _time, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Diagnosis only: a probe that hangs or throws leaves the decision as it is.
             return $"unknown ({e.GetType().Name})";
         }
+    }
+
+    /// <summary>The probe running or last run; a new one starts only once it has ended.</summary>
+    private Task<string?>? _probe;
+
+    /// <summary>One probe, asked to stop at <see cref="LinkStateCap"/>; its token source lives until the probe ends, as a hung probe still holds the token.</summary>
+    private async Task<string?> ProbeAsync(ulong address, CancellationToken ct)
+    {
+        using var capTimer = new CancellationTokenSource(LinkStateCap, _time);
+        using var capped = CancellationTokenSource.CreateLinkedTokenSource(ct, capTimer.Token);
+        return await connector.LinkStateAsync(address, capped.Token);
     }
 
     /// <summary>The read itself; its generation is released only when it has really ended (its link released), and only if no newer read took over.</summary>
@@ -442,12 +463,23 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
         }
     }
 
-    /// <summary>The open itself, asked to stop at <paramref name="cap"/>; its token source lives until the open ends, as a hung open still holds the token.</summary>
+    /// <summary>
+    /// The open itself, asked to stop at <paramref name="cap"/>; its token source lives until the open ends, as a hung open
+    /// still holds the token. Once that token is cancelled the open's objects are closed under it, so whatever it throws
+    /// then (a disposed object, a COM error of the pending call) is that cut, never a failure that skips the second try.
+    /// </summary>
     private async Task<BleOpen> OpenWithinAsync(IBleConnector connector, ulong address, Action<string> stage, TimeSpan cap, CancellationToken budget)
     {
         using var capTimer = new CancellationTokenSource(cap, _time);
         using var capped = CancellationTokenSource.CreateLinkedTokenSource(budget, capTimer.Token);
-        return await connector.OpenAsync(address, stage, capped.Token);
+        try
+        {
+            return await connector.OpenAsync(address, stage, capped.Token);
+        }
+        catch (Exception e) when (e is not OperationCanceledException && capped.IsCancellationRequested)
+        {
+            throw new OperationCanceledException($"the open was closed at its cap ({e.GetType().Name}: {e.Message})", e, capped.Token);
+        }
     }
 
     /// <summary>An open given up (its cap or the poll's budget ran out): a link it hands over later is disposed; a late failure is dropped, as the open already counted as one.</summary>

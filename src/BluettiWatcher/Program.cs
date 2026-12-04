@@ -73,8 +73,8 @@ using var historyReader = new CloudHistoryReader(historyHttp);
 using var cloud = BluettiCloudReader.ForService(config, cloudHttp, time, Log, store, historyReader);
 using var backfill = new CloudBackfill(config, historyReader, cloud.HistorySessionAsync, store, time, Log, cloud.ForgetSerial);
 // Bluetooth: the built-in WinRT reader, IoT V1 and V2 models, read only (Io/Ble).
-var connector = new WinRtBleConnector(Log);
-var bluetooth = new NativeBleReader(config, connector, Log);
+var connector = new WinRtBleConnector(Log, time);
+var bluetooth = new NativeBleReader(config, connector, Log, time: time);
 // The page's first-run scan: one at a time, never beside a Bluetooth read.
 var scan = new StationScan(connector, bluetooth, time, Log);
 // Every reading source, in polling order: the one list (Io/SourceModule.cs); a new source is one more module there.

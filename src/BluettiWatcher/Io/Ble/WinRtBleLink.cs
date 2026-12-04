@@ -66,9 +66,7 @@ internal sealed class WinRtBleLink(BluetoothLEDevice device, BleHandles handles)
         Alive(ct);
         var r = await device.GetGattServicesAsync(mode).AsTask(ct);
         IReadOnlyList<GattDeviceService> services = r.Services is { } list ? [.. list] : [];
-        bool kept = true;
-        foreach (var s in services) kept &= handles.Add(s);
-        if (!kept) throw new OperationCanceledException("the open was closed at its cap", ct);
+        if (!handles.AddAll(services)) throw new OperationCanceledException("the open was closed at its cap", ct);
         return (r.Status, r.ProtocolError, services);
     }
 
