@@ -86,9 +86,10 @@ public sealed partial class PageI18nTests
     [InlineData("Blocked")]
     [InlineData("Format")]
     [InlineData("Refused")]
+    [InlineData("Stale")]
     public void NoteText_FailedRead_EveryCodeOfTheServiceHasItsWordInBothLanguages(string status)
     {
-        Assert.Equal(["Ok", "Network", "Blocked", "Format", "Refused"], Enum.GetNames<DtekStatus>());
+        Assert.Equal(["Ok", "Network", "Blocked", "Format", "Refused", "Stale"], Enum.GetNames<DtekStatus>());
         var codeOf = typeof(DtekWatcherService).GetMethod("Class", BindingFlags.NonPublic | BindingFlags.Static)!;
         string code = (string)codeOf.Invoke(null, [Enum.Parse<DtekStatus>(status)])!;
         string test = $$"""

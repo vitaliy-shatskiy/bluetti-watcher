@@ -104,12 +104,32 @@ internal static class DtekTime
         foreach (long start in s.Days.Select(day => day.Start))
         {
             if (start is < 0 or > MaxDayStart) return $"a day key out of range ({start})";
-            var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(start), tz);
-            var date = local.AddHours(12).Date;
-            if ((local.DateTime - date).Duration() > TimeSpan.FromHours(2)) return $"a day key that is no Kyiv day start ({start})";
+            if (DayDate(start, tz) is not { } date) return $"a day key that is no Kyiv day start ({start})";
             if (date < today.AddDays(-2) || date > today.AddDays(7)) return $"a day outside the days around today ({start})";
         }
         return s.UpdateAt is { } at && at > now.AddHours(24) ? $"an update time in the future ({s.Update})" : null;
+    }
+
+    /// <summary>
+    /// Why <see cref="Problem"/> refuses a schedule whose every day is a sound Kyiv day before the 2 days back, and nothing
+    /// else is wrong: the source stopped updating, its format did not change. Null for any other schedule.
+    /// </summary>
+    public static string? Behind(DtekSchedule s, DateTimeOffset now, TimeZoneInfo tz)
+    {
+        if (s.Days is not { Count: > 0 and <= MaxDays } || (s.UpdateAt is { } at && at > now.AddHours(24))) return null;
+        var past = TimeZoneInfo.ConvertTime(now, tz).Date.AddDays(-2);
+        var dates = s.Days.Select(d => d.Start is < 0 or > MaxDayStart ? null : DayDate(d.Start, tz)).ToList();
+        return dates.TrueForAll(d => d < past)
+            ? string.Create(CultureInfo.InvariantCulture, $"its newest day is {dates.Max():dd.MM.yyyy} (update {s.Update})")
+            : null;
+    }
+
+    /// <summary>The Kyiv date a day key starts, or null when it is no Kyiv midnight (within 2 hours, for clock changes).</summary>
+    private static DateTime? DayDate(long start, TimeZoneInfo tz)
+    {
+        var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(start), tz);
+        var date = local.AddHours(12).Date;
+        return (local.DateTime - date).Duration() > TimeSpan.FromHours(2) ? null : date;
     }
 
     public const int MaxDays = 4;

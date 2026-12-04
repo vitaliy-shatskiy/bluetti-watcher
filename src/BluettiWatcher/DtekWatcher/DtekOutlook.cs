@@ -189,9 +189,20 @@ internal static class DtekOutlook
     private static void AddSourceNotes(List<PageNote> notes, DtekSnapshot snap, DtekSchedule? schedule, string datasetState, string siteState)
     {
         if (schedule is { UpdateAt: null }) notes.Add(new(PageCodes.DtekUpdateUnreadable, "the distributor's update time cannot be read: the schedule was taken by its collection time"));
-        if (string.Equals(datasetState, "failed", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekDatasetFailed, $"dataset read failed ({snap.DatasetError}){(snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : "")}", snap.DatasetError, snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : ""));
+        if (string.Equals(snap.DatasetError, "stale", StringComparison.Ordinal)) notes.Add(StaleNote(snap.DatasetDetail));
+        else if (string.Equals(datasetState, "failed", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekDatasetFailed, $"dataset read failed ({snap.DatasetError}){(snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : "")}", snap.DatasetError, snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : ""));
         if (string.Equals(siteState, "blocked", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekSiteBlocked, "the site blocks the read"));
         else if (string.Equals(siteState, "failed", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekSiteFailed, $"site read failed ({snap.SiteError}){(snap.SiteDetail.Length > 0 ? ": " + snap.SiteDetail : "")}", snap.SiteError, snap.SiteDetail.Length > 0 ? ": " + snap.SiteDetail : ""));
+    }
+
+    /// <summary>A dataset that stopped updating; the args are the newest day and the update text of the detail <see cref="DtekTime.Behind"/> wrote.</summary>
+    private static PageNote StaleNote(string detail)
+    {
+        const string Lead = "its newest day is ", Update = " (update ";
+        int rest = Lead.Length + 10 + Update.Length;
+        bool split = detail.Length >= rest + 1 && detail.StartsWith(Lead, StringComparison.Ordinal)
+            && string.CompareOrdinal(detail, rest - Update.Length, Update, 0, Update.Length) == 0 && detail.EndsWith(')');
+        return new(PageCodes.DtekDatasetStale, $"the dataset stopped updating: {detail}", split ? detail.Substring(Lead.Length, 10) : detail, split ? detail[rest..^1] : "");
     }
 
     /// <summary>The next planned outage: the first window of <paramref name="q"/> not over yet (one already running starts in the past), when it starts before <paramref name="next"/>.</summary>

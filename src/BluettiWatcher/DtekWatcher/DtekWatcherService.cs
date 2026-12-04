@@ -324,6 +324,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         DtekStatus.Blocked => "blocked",
         DtekStatus.Format => "format",
         DtekStatus.Refused => "failed",
+        DtekStatus.Stale => "stale",
         _ => "",
     };
 
@@ -401,12 +402,17 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         _historyUnsaved = true;
     }
 
-    /// <summary>A schedule a source returned, bounded against the clock; null with the reason when it cannot be used.</summary>
-    private DtekSchedule? Accept(DtekSchedule schedule, DateTimeOffset now, out string problem)
+    /// <summary>
+    /// A schedule a source returned, bounded against the clock; null with the reason when it cannot be used: stale when only
+    /// its days are past (the source stopped updating), else format.
+    /// </summary>
+    private DtekSchedule? Accept(DtekSchedule schedule, DateTimeOffset now, out DtekStatus status, out string problem)
     {
         if (schedule.CollectedAt > now + ClockSlack) schedule.CollectedAt = now;   // a source's clock ahead of ours never makes a schedule fresh for long
         problem = DtekTime.Problem(schedule, now, _tz) ?? "";
-        return problem.Length == 0 ? schedule : null;
+        if (problem.Length == 0) { status = DtekStatus.Ok; return schedule; }
+        (status, problem) = DtekTime.Behind(schedule, now, _tz) is { } behind ? (DtekStatus.Stale, behind) : (DtekStatus.Format, problem);
+        return null;
     }
 
     private void Apply(DtekDatasetResult answer, DateTimeOffset now)
@@ -418,12 +424,12 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         if (answer is { Status: DtekStatus.Ok, NotModified: false, Schedule: { } schedule })
         {
             if (string.Equals(schedule.Source, "endpoint", StringComparison.Ordinal)) schedule.CollectedAt = now;   // format B carries no collection time: the read is it
-            if (Accept(schedule, now, out string problem) is { } sound)
+            if (Accept(schedule, now, out var refused, out string problem) is { } sound)
             {
                 _snap.DatasetETag = DtekParser.Clean(answer.ETag, 200) is { Length: > 0 } tag ? tag : null;   // only for a body taken in
                 TakeIn(sound, now);
             }
-            else (status, detail) = (DtekStatus.Format, problem);
+            else (status, detail) = (refused, problem);
         }
         // Not modified: collected by the dataset no later than before, so the collection time stays the dataset's own.
         _snap.DatasetError = Class(status);
@@ -441,7 +447,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         if (answer.Page is { Status: DtekStatus.Ok, Schedule: { } schedule })
         {
             schedule.CollectedAt = now;
-            if (Accept(schedule, now, out string problem) is { } sound)
+            if (Accept(schedule, now, out var refused, out string problem) is { } sound)
             {
                 TakeIn(sound, now);
                 if (answer.House is { Status: DtekStatus.Ok, House: { } house })
@@ -452,7 +458,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
                 }
                 else if (answer.House is { } failed) (error, detail) = (Class(failed.Status), failed.Detail);
             }
-            else (error, detail) = ("format", problem);
+            else (error, detail) = (Class(refused), problem);
         }
         _snap.SiteError = error;
         _snap.SiteDetail = error.Length > 0 ? DtekParser.Clean(detail, DtekSnapshot.MaxDetail) : "";

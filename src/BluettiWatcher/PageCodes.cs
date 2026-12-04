@@ -44,6 +44,7 @@ internal static class PageCodes
     public const string DtekGroupNotHouse = "dtek-group-not-house";
     public const string DtekUpdateUnreadable = "dtek-update-unreadable";
     public const string DtekDatasetFailed = "dtek-dataset-failed";
+    public const string DtekDatasetStale = "dtek-dataset-stale";
     public const string DtekSiteBlocked = "dtek-site-blocked";
     public const string DtekSiteFailed = "dtek-site-failed";
     public const string DtekConfig = "dtek-config";
@@ -91,7 +92,7 @@ internal static class PageCodes
     [
         StationSilent, HibernateHeld, MaxHeld, ReadingRejected, ReadingRejectedIncomplete, ReadingRejectedImplausible, WakeDisarmFailed, EcoHeld, AutoHeld, FlagUnreadable, ModeDroppedBack, ModeDroppedLost, ModeDropped,
         ModeFailed, ModeOther, MaxPinnedCut, MaxPinnedMains, EcoPinnedCut, EcoPinnedMains, AutoNext, EcoEmergency, EcoEmergencyOver, EcoMains, EcoUntil, DtekQueuesUnknown, DtekNoSchedule, DtekStale, DtekQueueNotFixed,
-        DtekGroupRefuted, DtekGroupNotHouse, DtekUpdateUnreadable, DtekDatasetFailed, DtekSiteBlocked, DtekSiteFailed, DtekConfig, DtekNotStarted,
+        DtekGroupRefuted, DtekGroupNotHouse, DtekUpdateUnreadable, DtekDatasetFailed, DtekDatasetStale, DtekSiteBlocked, DtekSiteFailed, DtekConfig, DtekNotStarted,
         DtekModuleError,
     ];
 
