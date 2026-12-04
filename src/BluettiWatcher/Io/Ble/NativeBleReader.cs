@@ -217,7 +217,7 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
     }
 
     /// <summary>A poll lost to a Bluetooth call that did not return (an open cut at its cap, a read past its bound or still alive).</summary>
-    private Task HungAsync(CancellationToken ct) => Hangs?.HungAsync(() => LinkStateAsync(ct)) ?? Task.CompletedTask;
+    private Task HungAsync(CancellationToken ct) => Hangs?.HungAsync(LinkStateAsync, ct) ?? Task.CompletedTask;
 
     private async Task<string?> LinkStateAsync(CancellationToken ct)
     {

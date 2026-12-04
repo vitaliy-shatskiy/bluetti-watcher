@@ -94,17 +94,14 @@ public class NativeBleRetryTests
             Assert.Single(log), StringComparison.Ordinal);
     }
 
+    private static readonly DateTimeOffset WatchStart = new(2026, 12, 4, 14, 31, 0, TimeSpan.Zero);
+
     /// <summary>Polls whose every open is cut at its cap are told to the hang watch: five minutes of them restart the service.</summary>
     [Fact]
     public async Task ReadAsync_EveryOpenHangsForFiveMinutes_TheHangWatchRestarts()
     {
         var decisions = new List<string>();
-        var reader = HangingReader(_ => new TaskCompletionSource<BleOpen>().Task, decisions, out var watchClock);
-        for (int m = 0; m <= 5; m++)
-        {
-            watchClock.Now = watchClock.Now.AddMinutes(m == 0 ? 0 : 1);
-            Assert.Null(await reader.ReadAsync(CancellationToken.None));
-        }
+        await PollEveryMinute(HangingReader(new SequenceConnector(_ => new TaskCompletionSource<BleOpen>().Task), decisions, out var watchClock), watchClock, 6);
         Assert.Contains("dry run, would restart the service process", Assert.Single(decisions), StringComparison.Ordinal);
     }
 
@@ -115,25 +112,73 @@ public class NativeBleRetryTests
         await using var link = new ScriptedLink(Mtu20);
         var decisions = new List<string>();
         // Opens 5 and 6 are the third poll's: the first hangs, the retry reads.
-        var reader = HangingReader(n => n == 6 ? Task.FromResult(new BleOpen(link, null)) : new TaskCompletionSource<BleOpen>().Task, decisions, out var watchClock);
-        for (int m = 0; m <= 5; m++)
-        {
-            watchClock.Now = watchClock.Now.AddMinutes(m == 0 ? 0 : 1);
-            _ = await reader.ReadAsync(CancellationToken.None);
-        }
+        var conn = new SequenceConnector(n => n == 6 ? Task.FromResult(new BleOpen(link, null)) : new TaskCompletionSource<BleOpen>().Task);
+        await PollEveryMinute(HangingReader(conn, decisions, out var watchClock), watchClock, 6);
         Assert.Empty(decisions);
     }
 
-    private static NativeBleReader HangingReader(Func<int, Task<BleOpen>> open, List<string> decisions, out ManualClock watchClock)
+    /// <summary>A poll whose opens fail without hanging (the station not found) ends the run: a restart does not bring a station back.</summary>
+    [Fact]
+    public async Task ReadAsync_APollFailsWithoutAHang_NoRestart()
     {
-        var clock = new ManualClock(new DateTimeOffset(2026, 12, 4, 14, 31, 0, TimeSpan.Zero));
-        watchClock = clock;
-        string marker = Path.Combine(Path.GetTempPath(), $"bw-hang-{Guid.NewGuid():N}");
-        return new NativeBleReader(new StationConfig { Mac = "AA:BB:CC:DD:EE:FF", Type = "AC200PL", ReaderTimeoutSec = 1 }, new SequenceConnector(open), _ => { },
-            TimeSpan.FromSeconds(0.3), time: new CapsOnlyClock(TimeSpan.FromSeconds(1)))
+        var decisions = new List<string>();
+        // Opens 5 and 6 are the third poll's: not found, not hung.
+        var conn = new SequenceConnector(n => n is 5 or 6 ? Task.FromResult(new BleOpen(null, "the station was not found at its address")) : new TaskCompletionSource<BleOpen>().Task);
+        await PollEveryMinute(HangingReader(conn, decisions, out var watchClock), watchClock, 6);
+        Assert.Empty(decisions);
+    }
+
+    /// <summary>
+    /// A read past its hard bound (a write that never returns) and the polls that find it still running are hung polls too.
+    /// Every timer fires at once here, the hard bound's included; the 2-minute give-up runs on the real clock and is not reached.
+    /// </summary>
+    [Fact]
+    public async Task ReadAsync_AReadPastItsBoundAndStillRunning_CountsAsHung()
+    {
+        await using var link = new GatedLink(new TaskCompletionSource().Task, _ => []);
+        var decisions = new List<string>();
+        var reader = HangingReader(new SequenceConnector(_ => Task.FromResult(new BleOpen(link, null))), decisions, out var watchClock, new CapsOnlyClock(TimeSpan.FromHours(1)));
+        await PollEveryMinute(reader, watchClock, 6);
+        Assert.True(reader.BluetoothStalled);
+        Assert.Contains("dry run, would restart the service process", Assert.Single(decisions), StringComparison.Ordinal);
+    }
+
+    /// <summary>The page's station scan holds the radio: a poll during it is no Bluetooth read and no hung poll.</summary>
+    [Fact]
+    public async Task ReadAsync_DuringAStationScan_NotAHungPoll()
+    {
+        var decisions = new List<string>();
+        var reader = HangingReader(new SequenceConnector(_ => new TaskCompletionSource<BleOpen>().Task), decisions, out var watchClock);
+        Assert.True(reader.TryStartScan());
+        await PollEveryMinute(reader, watchClock, 6);
+        Assert.Empty(decisions);
+    }
+
+    private static async Task PollEveryMinute(NativeBleReader reader, ManualClock watchClock, int polls)
+    {
+        for (int m = 0; m < polls; m++)
         {
-            Hangs = new BleHangWatch(marker, dryRun: true, clock, decisions.Add, () => "never asked in a dry run"),
+            watchClock.Now = WatchStart.AddMinutes(m);
+            _ = await reader.ReadAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>A reader with a dry-run hang watch whose decisions go to <paramref name="decisions"/>.</summary>
+    private static NativeBleReader HangingReader(SequenceConnector conn, List<string> decisions, out ManualClock watchClock, TimeProvider? readerClock = null)
+    {
+        watchClock = new ManualClock(WatchStart);
+        string marker = Path.Combine(Path.GetTempPath(), $"bw-hang-{Guid.NewGuid():N}");
+        return new NativeBleReader(new StationConfig { Mac = "AA:BB:CC:DD:EE:FF", Type = "AC200PL", ReaderTimeoutSec = 1 }, conn, _ => { },
+            TimeSpan.FromSeconds(0.3), time: readerClock ?? new CapsOnlyClock(TimeSpan.FromSeconds(1)))
+        {
+            Hangs = new BleHangWatch(marker, dryRun: true, watchClock, decisions.Add, new NeverRestarter()),
         };
+    }
+
+    /// <summary>A dry run never asks it.</summary>
+    private sealed class NeverRestarter : BluettiWatcher.Io.IServiceRestarter
+    {
+        public string? Restart() => throw new InvalidOperationException("a dry run restarted");
     }
 
     /// <summary>A clock whose timers shorter than <c>hold</c> fire at once and whose longer ones never fire.</summary>
@@ -197,6 +242,9 @@ public class NativeBleRetryTests
     private sealed class SequenceConnector(Func<int, Task<BleOpen>> open, params string[] stages) : IBleConnector
     {
         public int Opens { get; private set; }
+
+        /// <summary>Windows reports the link Connected: the held-link case the hang watch restarts for.</summary>
+        public Task<string?> LinkStateAsync(ulong address, CancellationToken ct) => Task.FromResult<string?>("Connected");
 
         public Task<BleOpen> OpenAsync(ulong address, Action<string> stage, CancellationToken ct)
         {

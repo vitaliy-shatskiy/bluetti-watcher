@@ -76,18 +76,12 @@ using var backfill = new CloudBackfill(config, historyReader, cloud.HistorySessi
 var connector = new WinRtBleConnector();
 using var stop = new CancellationTokenSource();
 // A Bluetooth link Windows holds but nobody can use is dropped only with this process: the service starts a fresh one
-// of itself (design.md §3 Bluetooth reader). The new one waits for this one's lock, so the wait must allow the exit.
-bool relaunch = false;
+// of itself (design.md §3 Bluetooth reader). The stop is cancelled off the poll's flow: its callbacks (the modes'
+// shutdown) never run inside a Bluetooth read.
 var bluetooth = new NativeBleReader(config, connector, Log)
 {
-    Hangs = new BleHangWatch(Path.Combine(config.DataDir, BleHangWatch.MarkerFile), config.DryRun, time, Log, () =>
-    {
-        if (lockWait < ProgramSteps.RelaunchLockWaitSec) return $"lockWaitSec is {lockWait}: a new process could not wait for this one to exit (at least {ProgramSteps.RelaunchLockWaitSec} s)";
-        relaunch = true;
-        // Off the poll's flow: the stop's callbacks (the modes' shutdown) never run inside a Bluetooth read.
-        _ = stop.CancelAsync();
-        return null;
-    }),
+    Hangs = new BleHangWatch(Path.Combine(config.DataDir, BleHangWatch.MarkerFile), config.DryRun, time, Log,
+        new RelaunchRestarter(Environment.ProcessPath, args, lockWait, () => _ = stop.CancelAsync())),
 };
 // The page's first-run scan: one at a time, never beside a Bluetooth read.
 var scan = new StationScan(connector, bluetooth, time, Log);
@@ -160,7 +154,6 @@ catch (OperationCanceledException) { /* the press loop ends with the stop */ }
 try { await brokerNotice; }
 catch (OperationCanceledException) { /* a stop within the grace ends the wait */ }
 Log("stopped");
-if (relaunch) ProgramSteps.Relaunch(args, Log);
 return 0;
 
 namespace BluettiWatcher
@@ -226,29 +219,6 @@ namespace BluettiWatcher
             return new BluettiWatcher.Modes.Broker.BrokerStaleNotice(brokerState, (typeof(StationService).Assembly.GetName().Version ?? new Version(0, 0, 0)).ToString(3),
                 Path.Combine(config.DataDir, "broker-stale-noticed"), (d, c) => Task.Delay(d, time, c),
                 addEvent, log, config.DryRun).RunAsync(ct);
-        }
-
-        /// <summary>The shortest lockWaitSec a relaunch runs under: this process releases its lock a moment after it starts the new one.</summary>
-        public const int RelaunchLockWaitSec = 5;
-
-        /// <summary>
-        /// A fresh process of this exe with the same arguments, started as this one ends; it takes the port's lock once this
-        /// one has let go (<see cref="InstanceLock"/>). It runs outside the logon task: an upgrade stops it by its path.
-        /// </summary>
-        public static void Relaunch(string[] args, Action<string> log)
-        {
-            if (Environment.ProcessPath is not { } exe) { log("restart failed: the exe's path is unknown"); return; }
-            var start = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.CurrentDirectory };
-            foreach (var a in args) start.ArgumentList.Add(a);
-            try
-            {
-                using var p = System.Diagnostics.Process.Start(start);
-                log($"restart: started process {p?.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"}; it waits for this one to exit");
-            }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-            {
-                log($"restart failed: {e.GetType().Name}: {e.Message}");
-            }
         }
 
         public static string StartedLine(StationConfig config) =>
