@@ -6,6 +6,11 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- The DTEK outage schedule: a dataset that stopped updating (every day in it already past) is reported as stale, "the
+  dataset stopped updating: its newest day is …", instead of a format error; the last good schedule stays in use.
+
 ## [2.0.1] - 2026-11-30
 
 ### Fixed
