@@ -418,8 +418,11 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     per message an hour, one `dtek-watcher-failed` per streak, view `state: none`). Damaged saved state starts fresh.
     Bounds, refused whole as `format`: at most 4 days, 24 queues, names `GPV<1-2 digits>.<1-2 digits>`, hours 1-24,
     day keys at a Kyiv day start within 2 days back and 7 ahead, update times at most 24 hours ahead; texts cut to 40
-    and 120 characters. `dtek-watcher-changed` at most one per queue and day in 10 minutes. A cut whose plan changed
-    while it ran neither counts nor contradicts.
+    and 120 characters. An answer broken only by days too far back, none today or later, is refused as `stale` (the
+    source stopped updating: note `dtek-dataset-stale` with its newest day and update), never as `format`; the held
+    schedule stays in use. A failure that changes class is logged, never a second `dtek-watcher-failed`.
+    `dtek-watcher-changed` at most one per queue and day in 10 minutes. A cut whose plan changed while it ran neither
+    counts nor contradicts.
 20. **Manual queue** (`dtekWatcher.group`) is a hint: followed from the start, compared with every counted cut. Two
     cuts in a row matching one other queue refute it (`dtek-watcher-queue-changed`); the detected queue is followed
     from then on.

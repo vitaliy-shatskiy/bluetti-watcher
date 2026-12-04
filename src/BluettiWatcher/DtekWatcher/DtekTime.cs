@@ -93,23 +93,51 @@ internal static class DtekTime
     }
 
     /// <summary>
-    /// Why a schedule a source returned (or one saved) cannot be used; null when it can. Each day must begin at a Kyiv
-    /// midnight (within 2 hours, for clock changes) no more than 2 days back or 7 ahead; the distributor's update time may
-    /// not be more than a day ahead of now (it would outrank every later real schedule).
+    /// Why a schedule a source returned (or one saved) cannot be used, and its class; null when it can. Each day must begin
+    /// at a Kyiv midnight (within 2 hours, for clock changes) no more than 2 days back or 7 ahead; the distributor's update
+    /// time may not be more than a day ahead of now (it would outrank every later real schedule). Stale: only days too far
+    /// back break a bound and none is today or later, so the source stopped updating; any other broken bound is format.
     /// </summary>
-    public static string? Problem(DtekSchedule s, DateTimeOffset now, TimeZoneInfo tz)
+    public static (DtekStatus Status, string Reason)? Problem(DtekSchedule s, DateTimeOffset now, TimeZoneInfo tz)
     {
-        if (s.Days is not { Count: > 0 and <= MaxDays }) return "the schedule has no days or too many";
+        if (s.Days is not { Count: > 0 and <= MaxDays }) return (DtekStatus.Format, "the schedule has no days or too many");
         var today = TimeZoneInfo.ConvertTime(now, tz).Date;
+        long? past = null;
+        bool current = false;
+        DateTime newest = DateTime.MinValue;
         foreach (long start in s.Days.Select(day => day.Start))
         {
-            if (start is < 0 or > MaxDayStart) return $"a day key out of range ({start})";
-            var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(start), tz);
-            var date = local.AddHours(12).Date;
-            if ((local.DateTime - date).Duration() > TimeSpan.FromHours(2)) return $"a day key that is no Kyiv day start ({start})";
-            if (date < today.AddDays(-2) || date > today.AddDays(7)) return $"a day outside the days around today ({start})";
+            if (start is < 0 or > MaxDayStart) return (DtekStatus.Format, $"a day key out of range ({start})");
+            if (DayDate(start, tz) is not { } date) return (DtekStatus.Format, $"a day key that is no Kyiv day start ({start})");
+            if (date > today.AddDays(7)) return (DtekStatus.Format, $"a day outside the days around today ({start})");
+            if (date < today.AddDays(-2)) past ??= start;
+            current |= date >= today;
+            if (date > newest) newest = date;
         }
-        return s.UpdateAt is { } at && at > now.AddHours(24) ? $"an update time in the future ({s.Update})" : null;
+        if (s.UpdateAt is { } at && at > now.AddHours(24)) return (DtekStatus.Format, $"an update time in the future ({s.Update})");
+        if (past is not { } first) return null;
+        return current
+            ? (DtekStatus.Format, $"a day outside the days around today ({first})")
+            : (DtekStatus.Stale, string.Create(CultureInfo.InvariantCulture, $"{StaleLead}{newest:dd.MM.yyyy}{StaleUpdate}{s.Update})"));
+    }
+
+    private const string StaleLead = "its newest day is ", StaleUpdate = " (update ";
+
+    /// <summary>The newest day and the update text of a stale reason <see cref="Problem"/> wrote; null for any other text.</summary>
+    public static (string Day, string Update)? StaleParts(string reason)
+    {
+        int rest = StaleLead.Length + 10 + StaleUpdate.Length;
+        return reason.Length > rest && reason.StartsWith(StaleLead, StringComparison.Ordinal) && reason.EndsWith(')')
+            && string.CompareOrdinal(reason, rest - StaleUpdate.Length, StaleUpdate, 0, StaleUpdate.Length) == 0
+            ? (reason.Substring(StaleLead.Length, 10), reason[rest..^1])
+            : null;
+    }
+
+    /// <summary>The Kyiv date a day key starts, or null when it is no Kyiv midnight (within 2 hours, for clock changes).</summary>
+    private static DateTime? DayDate(long start, TimeZoneInfo tz)
+    {
+        var date = DateOf(start, tz);
+        return (TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(start), tz).DateTime - date).Duration() > TimeSpan.FromHours(2) ? null : date;
     }
 
     public const int MaxDays = 4;

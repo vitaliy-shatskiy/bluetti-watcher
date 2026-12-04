@@ -18,14 +18,14 @@ internal sealed class DtekSnapshot
     public string? SourceUrl { get; set; }
 
     public DateTimeOffset? DatasetTriedAt { get; set; }
-    /// <summary>"" or the reason class of the dataset's running failure: network, format, failed.</summary>
+    /// <summary>"" or the reason class of the dataset's running failure: network, format, failed, stale.</summary>
     public string DatasetError { get; set; } = "";
     public string DatasetDetail { get; set; } = "";
     /// <summary>The validator of the dataset answer last taken in, sent back to save traffic.</summary>
     public string? DatasetETag { get; set; }
 
     public DateTimeOffset? SiteTriedAt { get; set; }
-    /// <summary>"" or the reason class of the site's running failure: network, blocked, format, failed.</summary>
+    /// <summary>"" or the reason class of the site's running failure: network, blocked, format, failed, stale.</summary>
     public string SiteError { get; set; } = "";
     public string SiteDetail { get; set; } = "";
     /// <summary>Challenge answers in a row; from 24 on the site is tried every 6 hours.</summary>
