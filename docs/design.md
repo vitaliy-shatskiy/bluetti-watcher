@@ -41,6 +41,16 @@ workflow in [CONTRIBUTING.md](../CONTRIBUTING.md).
      fills another request.
    - One read at a time. While a read abandoned at the bound is alive, polls start no Bluetooth read (`/api/health`
      `bluetoothStalled`); after max(4 x the bound, 2 min) it is given up and its late end touches no newer read.
+   - An open cut at its cap closes what it already holds of the station (its `BluetoothLEDevice` and every GATT service)
+     at once instead of when the hung call returns: Windows drops a link once no app holds a reference to the device.
+     The cut marks the open closed at once, so a link is never handed over after it. The objects are disposed on the
+     reader's one close worker, one close at a time (32 more may wait; a cut past that leaves its objects open and says
+     so); a close still running after 2 s is logged with the closes pending. Whatever a cut open throws after its close
+     is that cut, so the second try still runs. A device or service the hung call hands over later is disposed at once
+     and never used. When 2 Bluetooth polls in a row still hang, Windows is asked once per run for the station's link
+     (cut at 5 s, never while an earlier probe is pending): Connected is one line saying how many device or service
+     objects of the station this process still holds (pending calls and characteristics are not counted); a probe that
+     hung or threw is one line saying the state is unknown.
    - A station that opens the encrypted protocol's key exchange (`**`) is a miss and is not connected to again until
      restart (`bluetoothEncrypted`).
    - EP600, EP760, EP800 and EP2000 have no AC input power field: never connected, the cloud answers. A model with no

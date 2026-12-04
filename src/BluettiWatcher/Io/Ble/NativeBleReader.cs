@@ -54,6 +54,12 @@ internal interface IBleConnector
     /// </summary>
     Task<(IReadOnlyList<(ulong Address, string Name, IReadOnlyList<byte[]> Data, short Rssi)> Heard, string Radio)> ScanAllAsync(TimeSpan duration, CancellationToken ct) =>
         Task.FromResult<(IReadOnlyList<(ulong, string, IReadOnlyList<byte[]>, short)>, string)>(([], "none"));
+
+    /// <summary>What Windows reports for the station's link (Connected, Disconnected), without connecting; null = unknown.</summary>
+    Task<string?> LinkStateAsync(ulong address, CancellationToken ct) => Task.FromResult<string?>(null);
+
+    /// <summary>The station's Bluetooth objects (devices, GATT services) this process holds now; an open cut at its cap holds none.</summary>
+    int LiveHandles => 0;
 }
 
 /// <summary>
@@ -105,6 +111,13 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\(\d+ of \d+ bytes\)|(?<=bytes )\(\d+\)")]
     private static partial System.Text.RegularExpressions.Regex ByteCountsPattern();
+
+    /// <summary>Told each poll's outcome: a run of hung polls while Windows still reports the station Connected is logged once.</summary>
+    private readonly BleHeldLink _held = new(log);
+    /// <summary>The generation of the last read in which an open was cut at its cap.</summary>
+    private long _cutGeneration;
+    /// <summary>The wait for Windows' answer on the link's state; a probe that hangs as the opens do says nothing.</summary>
+    private static readonly TimeSpan LinkStateCap = TimeSpan.FromSeconds(5);
 
     /// <summary>True once the station opened the encrypted handshake: it is read through the cloud only until the service restarts or the station changes.</summary>
     public bool StationEncrypted => _encrypted;
@@ -180,14 +193,19 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
             }
         }
         if (generation == 0)
-            return Miss(scanning
-                ? "a station scan of the page is running: no Bluetooth read until it ends"
-                : "the previous Bluetooth read is still running (a Bluetooth call ignored its timeout); no new one starts until it ends");
+        {
+            if (scanning) return Miss("a station scan of the page is running: no Bluetooth read until it ends");
+            await HungAsync(ct);
+            return Miss("the previous Bluetooth read is still running (a Bluetooth call ignored its timeout); no new one starts until it ends");
+        }
         if (gaveUp is not null) Note(gaveUp);
         var read = SingleFlightAsync(generation, ct);
         try
         {
-            return await read.WaitAsync(limit, _time, ct);
+            var reading = await read.WaitAsync(limit, _time, ct);
+            if (reading is null && Interlocked.Read(ref _cutGeneration) == generation) await HungAsync(ct);
+            else _held.Ended();
+            return reading;
         }
         catch (TimeoutException)
         {
@@ -195,9 +213,48 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
             // The abandoned read ends on its own, or never; its outcome is dropped (observed, so it never surfaces).
             _ = read.ContinueWith(static t => t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            await HungAsync(ct);
             return Miss(string.Create(CultureInfo.InvariantCulture,
                 $"the Bluetooth stack did not return within {limit.TotalSeconds:0.#} s (readerTimeoutSec {config.ReaderTimeoutSec} + {_hardMargin.TotalSeconds:0.#} s)"));
         }
+    }
+
+    /// <summary>A poll lost to a Bluetooth call that did not return (an open cut at its cap, a read past its bound or still alive).</summary>
+    private Task HungAsync(CancellationToken ct) => _held.HungAsync(LinkStateAsync, () => connector.LiveHandles, ct);
+
+    private async Task<string?> LinkStateAsync(CancellationToken ct)
+    {
+        if (!BleAddress.TryParse(config.Station.Address, out ulong address)) return null;
+        Task<string?> probe;
+        lock (_flightLock)
+        {
+            // A probe that ignored its cancellation is not joined by another: at most one pending device lookup.
+            if (_probe is { IsCompleted: false }) return "unknown (the last probe has not returned)";
+            _probe = probe = Task.Run(() => ProbeAsync(address, ct), CancellationToken.None);
+        }
+        // A probe given up at its cap may fail later: observed, so it never surfaces.
+        _ = probe.ContinueWith(static t => t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
+        {
+            return await probe.WaitAsync(LinkStateCap, _time, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Diagnosis only: a probe that hangs or throws leaves the decision as it is.
+            return $"unknown ({e.GetType().Name})";
+        }
+    }
+
+    /// <summary>The probe running or last run; a new one starts only once it has ended.</summary>
+    private Task<string?>? _probe;
+
+    /// <summary>One probe, asked to stop at <see cref="LinkStateCap"/>; its token source lives until the probe ends, as a hung probe still holds the token.</summary>
+    private async Task<string?> ProbeAsync(ulong address, CancellationToken ct)
+    {
+        using var capTimer = new CancellationTokenSource(LinkStateCap, _time);
+        using var capped = CancellationTokenSource.CreateLinkedTokenSource(ct, capTimer.Token);
+        return await connector.LinkStateAsync(address, capped.Token);
     }
 
     /// <summary>The read itself; its generation is released only when it has really ended (its link released), and only if no newer read took over.</summary>
@@ -395,6 +452,7 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
         catch (Exception e) when (e is TimeoutException || (e is OperationCanceledException && !budget.IsCancellationRequested))
         {
             _ = ReleaseLateAsync(open);
+            Interlocked.Exchange(ref _cutGeneration, FlowGeneration.Value);
             string step = Volatile.Read(ref stage.Value) is { } s ? $" (hung in: {s})" : "";
             return new BleOpen(null, string.Create(CultureInfo.InvariantCulture, $"the connection did not open within {cap.TotalSeconds:0.#} s{step}"));
         }
@@ -405,12 +463,23 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
         }
     }
 
-    /// <summary>The open itself, asked to stop at <paramref name="cap"/>; its token source lives until the open ends, as a hung open still holds the token.</summary>
+    /// <summary>
+    /// The open itself, asked to stop at <paramref name="cap"/>; its token source lives until the open ends, as a hung open
+    /// still holds the token. Once that token is cancelled the open's objects are closed under it, so whatever it throws
+    /// then (a disposed object, a COM error of the pending call) is that cut, never a failure that skips the second try.
+    /// </summary>
     private async Task<BleOpen> OpenWithinAsync(IBleConnector connector, ulong address, Action<string> stage, TimeSpan cap, CancellationToken budget)
     {
         using var capTimer = new CancellationTokenSource(cap, _time);
         using var capped = CancellationTokenSource.CreateLinkedTokenSource(budget, capTimer.Token);
-        return await connector.OpenAsync(address, stage, capped.Token);
+        try
+        {
+            return await connector.OpenAsync(address, stage, capped.Token);
+        }
+        catch (Exception e) when (e is not OperationCanceledException && capped.IsCancellationRequested)
+        {
+            throw new OperationCanceledException($"the open was closed at its cap ({e.GetType().Name}: {e.Message})", e, capped.Token);
+        }
     }
 
     /// <summary>An open given up (its cap or the poll's budget ran out): a link it hands over later is disposed; a late failure is dropped, as the open already counted as one.</summary>
