@@ -195,7 +195,7 @@ See [design.md](design.md#4-cloud-fallback).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `port` | int | 18940 | HTTP port on 127.0.0.1 (also `--port`). |
-| `lockWaitSec` | int | 30 | Clamped to 0-600. A start waits this long for an older instance to release the port's lock; past it the exe exits 2. |
+| `lockWaitSec` | int | 30 | Clamped to 0-600. A start waits this long for an older instance to release the port's lock; past it the exe exits 2. Under 5 the service never restarts itself for a held Bluetooth link (design.md §3). |
 | `dataDir` | string | `%LOCALAPPDATA%\bluetti-watcher` | Database, log and state files. `--data-dir` sets it too, and also moves where `config.json` is looked up; this key does not. |
 | `rawRetentionDays` | int | 30 | Raw readings are kept this many days, then folded into 5-minute aggregates. |
 | `tray` | bool | true | The notification-area icon and the Windows notifications; shown only in an interactive session. `false` or `--no-tray` = neither. Which notifications show: [notifications.json](#notifications-notificationsjson). |

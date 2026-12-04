@@ -54,6 +54,9 @@ internal interface IBleConnector
     /// </summary>
     Task<(IReadOnlyList<(ulong Address, string Name, IReadOnlyList<byte[]> Data, short Rssi)> Heard, string Radio)> ScanAllAsync(TimeSpan duration, CancellationToken ct) =>
         Task.FromResult<(IReadOnlyList<(ulong, string, IReadOnlyList<byte[]>, short)>, string)>(([], "none"));
+
+    /// <summary>What Windows reports for the station's link (Connected, Disconnected), without connecting; null = unknown.</summary>
+    Task<string?> LinkStateAsync(ulong address, CancellationToken ct) => Task.FromResult<string?>(null);
 }
 
 /// <summary>
@@ -105,6 +108,13 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\(\d+ of \d+ bytes\)|(?<=bytes )\(\d+\)")]
     private static partial System.Text.RegularExpressions.Regex ByteCountsPattern();
+
+    /// <summary>Told each poll's outcome: a run of polls whose open hung restarts the service (none in tests that leave it out).</summary>
+    public BleHangWatch? Hangs { get; init; }
+    /// <summary>The generation of the last read in which an open was cut at its cap.</summary>
+    private long _cutGeneration;
+    /// <summary>The wait for Windows' answer on the link's state; a probe that hangs as the opens do says nothing.</summary>
+    private static readonly TimeSpan LinkStateCap = TimeSpan.FromSeconds(5);
 
     /// <summary>True once the station opened the encrypted handshake: it is read through the cloud only until the service restarts or the station changes.</summary>
     public bool StationEncrypted => _encrypted;
@@ -180,14 +190,19 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
             }
         }
         if (generation == 0)
-            return Miss(scanning
-                ? "a station scan of the page is running: no Bluetooth read until it ends"
-                : "the previous Bluetooth read is still running (a Bluetooth call ignored its timeout); no new one starts until it ends");
+        {
+            if (scanning) return Miss("a station scan of the page is running: no Bluetooth read until it ends");
+            await HungAsync(ct);
+            return Miss("the previous Bluetooth read is still running (a Bluetooth call ignored its timeout); no new one starts until it ends");
+        }
         if (gaveUp is not null) Note(gaveUp);
         var read = SingleFlightAsync(generation, ct);
         try
         {
-            return await read.WaitAsync(limit, _time, ct);
+            var reading = await read.WaitAsync(limit, _time, ct);
+            if (reading is null && Interlocked.Read(ref _cutGeneration) == generation) await HungAsync(ct);
+            else Hangs?.Ended();
+            return reading;
         }
         catch (TimeoutException)
         {
@@ -195,8 +210,26 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
             // The abandoned read ends on its own, or never; its outcome is dropped (observed, so it never surfaces).
             _ = read.ContinueWith(static t => t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            await HungAsync(ct);
             return Miss(string.Create(CultureInfo.InvariantCulture,
                 $"the Bluetooth stack did not return within {limit.TotalSeconds:0.#} s (readerTimeoutSec {config.ReaderTimeoutSec} + {_hardMargin.TotalSeconds:0.#} s)"));
+        }
+    }
+
+    /// <summary>A poll lost to a Bluetooth call that did not return (an open cut at its cap, a read past its bound or still alive).</summary>
+    private Task HungAsync(CancellationToken ct) => Hangs?.HungAsync(() => LinkStateAsync(ct)) ?? Task.CompletedTask;
+
+    private async Task<string?> LinkStateAsync(CancellationToken ct)
+    {
+        if (!BleAddress.TryParse(config.Station.Address, out ulong address)) return null;
+        try
+        {
+            return await connector.LinkStateAsync(address, ct).WaitAsync(LinkStateCap, _time, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Diagnosis only: a probe that hangs or throws leaves the decision as it is.
+            return $"unknown ({e.GetType().Name})";
         }
     }
 
@@ -395,6 +428,7 @@ internal sealed partial class NativeBleReader(StationConfig config, IBleConnecto
         catch (Exception e) when (e is TimeoutException || (e is OperationCanceledException && !budget.IsCancellationRequested))
         {
             _ = ReleaseLateAsync(open);
+            Interlocked.Exchange(ref _cutGeneration, FlowGeneration.Value);
             string step = Volatile.Read(ref stage.Value) is { } s ? $" (hung in: {s})" : "";
             return new BleOpen(null, string.Create(CultureInfo.InvariantCulture, $"the connection did not open within {cap.TotalSeconds:0.#} s{step}"));
         }

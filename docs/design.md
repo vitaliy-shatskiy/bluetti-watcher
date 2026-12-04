@@ -41,6 +41,13 @@ workflow in [CONTRIBUTING.md](../CONTRIBUTING.md).
      fills another request.
    - One read at a time. While a read abandoned at the bound is alive, polls start no Bluetooth read (`/api/health`
      `bluetoothStalled`); after max(4 x the bound, 2 min) it is given up and its late end touches no newer read.
+   - A link Windows holds open but nobody can use (every open hangs in the GATT setup, Windows reports the station
+     Connected, the station stops advertising) is dropped only with the process. Bluetooth polls lost to a hung call
+     (an open cut at its cap, a read past its bound or still alive) for 5 min and at least 3 polls in a row make the
+     service start a fresh copy of itself and exit; a poll that reads, or fails any other way, ends the run. At most
+     one restart in 30 min (`bluetooth-restart` in the data directory holds its time); a dry run logs it only; a
+     `lockWaitSec` under 5 s refuses it. The log line says what Windows reports for the link. The new process runs
+     outside the logon task and waits for the old one's lock.
    - A station that opens the encrypted protocol's key exchange (`**`) is a miss and is not connected to again until
      restart (`bluetoothEncrypted`).
    - EP600, EP760, EP800 and EP2000 have no AC input power field: never connected, the cloud answers. A model with no

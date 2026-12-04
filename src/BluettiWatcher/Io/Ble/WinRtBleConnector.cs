@@ -55,6 +55,13 @@ internal sealed class WinRtBleConnector : IBleConnector
         }
     }
 
+    /// <summary>Asks for the device object only, which connects nothing: a station Windows reports Connected while no open completes is a link this PC holds.</summary>
+    public async Task<string?> LinkStateAsync(ulong address, CancellationToken ct)
+    {
+        using var device = await BluetoothLEDevice.FromBluetoothAddressAsync(address).AsTask(ct);
+        return device?.ConnectionStatus.ToString();
+    }
+
     /// <summary>
     /// Windows answers null for an unpaired device it has not seen advertise since boot, and nothing else makes it look:
     /// on null, a short scan for the address, then one more open.

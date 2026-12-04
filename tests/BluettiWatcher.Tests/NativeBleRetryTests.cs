@@ -94,6 +94,48 @@ public class NativeBleRetryTests
             Assert.Single(log), StringComparison.Ordinal);
     }
 
+    /// <summary>Polls whose every open is cut at its cap are told to the hang watch: five minutes of them restart the service.</summary>
+    [Fact]
+    public async Task ReadAsync_EveryOpenHangsForFiveMinutes_TheHangWatchRestarts()
+    {
+        var decisions = new List<string>();
+        var reader = HangingReader(_ => new TaskCompletionSource<BleOpen>().Task, decisions, out var watchClock);
+        for (int m = 0; m <= 5; m++)
+        {
+            watchClock.Now = watchClock.Now.AddMinutes(m == 0 ? 0 : 1);
+            Assert.Null(await reader.ReadAsync(CancellationToken.None));
+        }
+        Assert.Contains("dry run, would restart the service process", Assert.Single(decisions), StringComparison.Ordinal);
+    }
+
+    /// <summary>A poll that reads (here after one hung open) ends the run: hung polls around it never add up to a restart.</summary>
+    [Fact]
+    public async Task ReadAsync_APollReadsBetweenHungOnes_NoRestart()
+    {
+        await using var link = new ScriptedLink(Mtu20);
+        var decisions = new List<string>();
+        // Opens 5 and 6 are the third poll's: the first hangs, the retry reads.
+        var reader = HangingReader(n => n == 6 ? Task.FromResult(new BleOpen(link, null)) : new TaskCompletionSource<BleOpen>().Task, decisions, out var watchClock);
+        for (int m = 0; m <= 5; m++)
+        {
+            watchClock.Now = watchClock.Now.AddMinutes(m == 0 ? 0 : 1);
+            _ = await reader.ReadAsync(CancellationToken.None);
+        }
+        Assert.Empty(decisions);
+    }
+
+    private static NativeBleReader HangingReader(Func<int, Task<BleOpen>> open, List<string> decisions, out ManualClock watchClock)
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 4, 14, 31, 0, TimeSpan.Zero));
+        watchClock = clock;
+        string marker = Path.Combine(Path.GetTempPath(), $"bw-hang-{Guid.NewGuid():N}");
+        return new NativeBleReader(new StationConfig { Mac = "AA:BB:CC:DD:EE:FF", Type = "AC200PL", ReaderTimeoutSec = 1 }, new SequenceConnector(open), _ => { },
+            TimeSpan.FromSeconds(0.3), time: new CapsOnlyClock(TimeSpan.FromSeconds(1)))
+        {
+            Hangs = new BleHangWatch(marker, dryRun: true, clock, decisions.Add, () => "never asked in a dry run"),
+        };
+    }
+
     /// <summary>A clock whose timers shorter than <c>hold</c> fire at once and whose longer ones never fire.</summary>
     private sealed class CapsOnlyClock(TimeSpan hold) : TimeProvider
     {
