@@ -48,7 +48,7 @@ public sealed class BleHangWatchTests : IDisposable
         Assert.Equal(1, _restarter.Restarts);
         string line = Assert.Single(_log);
         Assert.Contains("every Bluetooth open hung for 5 min (6 polls); Windows reports the station Connected while no open completes", line, StringComparison.Ordinal);
-        Assert.Contains("restarting the service process", line, StringComparison.Ordinal);
+        Assert.Contains("restarting: the logon task BluettiWatcher brings the service back within 5 min", line, StringComparison.Ordinal);
         Assert.Equal(T0.AddMinutes(5), DateTimeOffset.Parse(await File.ReadAllTextAsync(Marker, TestContext.Current.CancellationToken), CultureInfo.InvariantCulture));
     }
 
@@ -96,7 +96,7 @@ public sealed class BleHangWatchTests : IDisposable
         await WriteMarker(T0.ToString("O", CultureInfo.InvariantCulture));
         await HungAt(Watch(), Minutes(0, 31));
         Assert.Equal(1, _restarter.Restarts);
-        Assert.Contains("restarting the service process", _log[^1], StringComparison.Ordinal);
+        Assert.Contains("restarting: the logon task BluettiWatcher brings the service back within 5 min", _log[^1], StringComparison.Ordinal);
     }
 
     [Fact]

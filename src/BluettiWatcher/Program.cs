@@ -11,7 +11,7 @@ using BluettiWatcher.Tray;
 
 // Command line: see Cli.Usage (--help). The service prints nothing (it logs to service.log); every other command prints
 // into the terminal it was started from.
-// Exit: 0 stopped (or token saved, help, version) · 1 the login failed · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0.
+// Exit: 0 stopped (or token saved, help, version) · 1 the login failed · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0 · 4 (StopRestarter.ExitCode) stopped to restart: a held Bluetooth link.
 using var console = ConsoleOut.Attach();
 var outcome = await Cli.ExecuteAsync(args, Console.Out, Console.Error, async cfg =>
 {
@@ -75,13 +75,13 @@ using var backfill = new CloudBackfill(config, historyReader, cloud.HistorySessi
 // Bluetooth: the built-in WinRT reader, IoT V1 and V2 models, read only (Io/Ble).
 var connector = new WinRtBleConnector();
 using var stop = new CancellationTokenSource();
-// A Bluetooth link Windows holds but nobody can use is dropped only with this process: the service starts a fresh one
-// of itself (design.md §3 Bluetooth reader). The stop is cancelled off the poll's flow: its callbacks (the modes'
-// shutdown) never run inside a Bluetooth read.
+// A Bluetooth link Windows holds but nobody can use is dropped only with this process: the service stops with its own
+// exit code and the logon task starts it again (design.md §3 Bluetooth reader). The stop is cancelled off the poll's
+// flow: its callbacks (the modes' shutdown) never run inside a Bluetooth read.
+var restarter = new StopRestarter(() => _ = stop.CancelAsync());
 var bluetooth = new NativeBleReader(config, connector, Log)
 {
-    Hangs = new BleHangWatch(Path.Combine(config.DataDir, BleHangWatch.MarkerFile), config.DryRun, time, Log,
-        new RelaunchRestarter(Environment.ProcessPath, args, lockWait, () => _ = stop.CancelAsync())),
+    Hangs = new BleHangWatch(Path.Combine(config.DataDir, BleHangWatch.MarkerFile), config.DryRun, time, Log, restarter),
 };
 // The page's first-run scan: one at a time, never beside a Bluetooth read.
 var scan = new StationScan(connector, bluetooth, time, Log);
@@ -153,6 +153,11 @@ try { await presses; }
 catch (OperationCanceledException) { /* the press loop ends with the stop */ }
 try { await brokerNotice; }
 catch (OperationCanceledException) { /* a stop within the grace ends the wait */ }
+if (restarter.Requested)
+{
+    Log(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"stopped for a restart (exit {StopRestarter.ExitCode})"));
+    return StopRestarter.ExitCode;
+}
 Log("stopped");
 return 0;
 

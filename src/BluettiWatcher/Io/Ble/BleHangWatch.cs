@@ -84,7 +84,7 @@ internal sealed class BleHangWatch(string markerPath, bool dryRun, TimeProvider 
         }
         // A refusal (no new process) leaves the marker: the guard spaces the next try.
         if (restarter.Restart() is { } refused) Say(what, refused);
-        else Decide(string.Create(CultureInfo.InvariantCulture, $"{what}; restarting the service process to drop the link (at most once in {Guard.TotalMinutes:0} min)"));
+        else Decide(string.Create(CultureInfo.InvariantCulture, $"{what}; restarting: the logon task BluettiWatcher brings the service back within 5 min (at most once in {Guard.TotalMinutes:0} min)"));
     }
 
     /// <summary>A refusal that may pass, logged once per run while its reason stays the same (the counts in <paramref name="what"/> grow each poll).</summary>

@@ -195,7 +195,7 @@ See [design.md](design.md#4-cloud-fallback).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `port` | int | 18940 | HTTP port on 127.0.0.1 (also `--port`). |
-| `lockWaitSec` | int | 30 | Clamped to 0-600. A start waits this long for an older instance to release the port's lock; past it the exe exits 2. Under 5 the service never restarts itself for a held Bluetooth link (design.md §3). |
+| `lockWaitSec` | int | 30 | Clamped to 0-600. A start waits this long for an older instance to release the port's lock; past it the exe exits 2. |
 | `dataDir` | string | `%LOCALAPPDATA%\bluetti-watcher` | Database, log and state files. `--data-dir` sets it too, and also moves where `config.json` is looked up; this key does not. |
 | `rawRetentionDays` | int | 30 | Raw readings are kept this many days, then folded into 5-minute aggregates. |
 | `tray` | bool | true | The notification-area icon and the Windows notifications; shown only in an interactive session. `false` or `--no-tray` = neither. Which notifications show: [notifications.json](#notifications-notificationsjson). |
@@ -293,7 +293,8 @@ BluettiWatcher.exe --help | -h | /? | --version
 - A flag that takes a value refuses a missing value or one that starts with `--`; an unknown flag or word exits 2.
 - Exit codes: 0 stopped, printed or token saved; 1 the cloud login failed; 2 could not run (bad arguments, a config
   that does not parse, another instance past `lockWaitSec`, the port taken); 3 Windows' SQLite missing or older than
-  3.24.0.
+  3.24.0; 4 stopped to restart for a held Bluetooth link (design.md §3; the logon task starts it again within 5 min,
+  the station unwatched until then).
 - The exe has no console of its own: it prints into the terminal it was started from. PowerShell does not wait for it,
   so pipe it to read the exit code: `& .\BluettiWatcher.exe --help | Out-Host`.
 
