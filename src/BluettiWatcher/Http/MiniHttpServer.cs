@@ -45,12 +45,14 @@ internal sealed class MiniHttpServer(IPAddress address, int port, Func<HttpReque
 
     public async Task RunAsync(CancellationToken ct)
     {
+        // The stop is the one way out of a pending accept: an accept given the token as well raced the stop and could end in
+        // a SocketException (operation aborted) that escaped the loop as a fault.
         using var reg = ct.Register(() => _listener?.Stop());
         while (!ct.IsCancellationRequested)
         {
             TcpClient client;
-            try { client = await _listener!.AcceptTcpClientAsync(ct); }
-            catch (OperationCanceledException) { break; }
+            try { client = await _listener!.AcceptTcpClientAsync(CancellationToken.None); }
+            catch (SocketException) when (ct.IsCancellationRequested) { break; }
             catch (ObjectDisposedException) { break; }
             await _slots.WaitAsync(ct);
             _ = Task.Run(async () =>

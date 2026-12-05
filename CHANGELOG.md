@@ -6,6 +6,11 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- The page's server could end its stop with an error instead of a clean exit: a pending accept raced the stop and its
+  "operation aborted" escaped. The stop is now the one way out of a pending accept.
+
 ## [2.0.2] - 2026-12-05
 
 ### Fixed
