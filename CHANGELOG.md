@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-06
+
 ### Fixed
 
 - The page's server could end its stop with an error instead of a clean exit: a pending accept raced the stop and its
