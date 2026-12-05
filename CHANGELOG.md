@@ -6,6 +6,18 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-05
+
+### Fixed
+
+- Bluetooth: a connection that hangs no longer leaves Windows holding a link nobody can use. An open cut at its time
+  limit closes the station's device and services at once, inside the service, and keeps its second try; when Windows
+  still reports the station connected after repeated hangs, one log line says whether this service holds anything of it.
+- The DTEK outage schedule: the default dataset moved to `uapowerguardkit/outage-data-ua` (the old
+  `Baskerville42/outage-data-ua` repository is gone and answered 404).
+- The DTEK outage schedule: a dataset that stopped updating (every day in it already past) is reported as stale, "the
+  dataset stopped updating: its newest day is …", instead of a format error; the last good schedule stays in use.
+
 ## [2.0.1] - 2026-11-30
 
 ### Fixed

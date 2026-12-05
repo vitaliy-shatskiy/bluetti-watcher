@@ -210,7 +210,7 @@ with the reason on the page; the service runs on. See
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `enabled` | bool | false | Turns the module on. A schedule URL saved on the page turns it on too. |
-| `datasetUrl` | string | `https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json` | The primary schedule source; plain https on the default port, no user info. Either the DTEK dataset (`fact` and `lastUpdated`) or a root array of days by queue number (format B, such as `https://be-svitlo.oe.if.ua/schedule-by-queue?queue=4.1`; queue `4.1` is `GPV4.1`). A URL saved on the page (`outage-source.json`) wins until it is cleared; a changed URL drops the schedule held and its history. |
+| `datasetUrl` | string | `https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json` | The primary schedule source; plain https on the default port, no user info. Either the DTEK dataset (`fact` and `lastUpdated`) or a root array of days by queue number (format B, such as `https://be-svitlo.oe.if.ua/schedule-by-queue?queue=4.1`; queue `4.1` is `GPV4.1`). A URL saved on the page (`outage-source.json`) wins until it is cleared; a changed URL drops the schedule held and its history. |
 | `staleAfterMin` | int | 90 | The schedule is stale when its newest collection is older than this. |
 | `minCutMin` | int | 15 | 0-1440. A cut shorter than this many minutes counts in no schedule statistic (the usual lateness, the queue search, the manual queue's hint); it stays in the chart and the cut history. 0 = every cut counts. |
 | `queues` | string[] | null | The house's queues, such as `GPV1.1`. Without them (and without `site`) the module cannot tell which queue is yours. |

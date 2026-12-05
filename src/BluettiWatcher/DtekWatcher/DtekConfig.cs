@@ -9,7 +9,7 @@ namespace BluettiWatcher.DtekWatcher;
 internal sealed class DtekConfig
 {
     public const string DefaultHost = "www.dtek-krem.com.ua";
-    public const string DefaultDatasetUrl = "https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json";
+    public const string DefaultDatasetUrl = "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json";
 
     public const int DefaultMinCutMin = 15;
     public const int MaxMinCutMin = 1440;

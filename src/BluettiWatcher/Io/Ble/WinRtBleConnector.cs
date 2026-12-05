@@ -10,8 +10,18 @@ namespace BluettiWatcher.Io.Ble;
 /// a plain GATT connection, the notification subscription on ff01 (its client configuration descriptor) and read
 /// requests on ff02.
 /// </summary>
-internal sealed class WinRtBleConnector : IBleConnector
+internal sealed class WinRtBleConnector(Action<string> log, TimeProvider time) : IBleConnector
 {
+    /// <summary>Closes what cut opens held, one at a time (<see cref="BleCloser"/>).</summary>
+    private readonly BleCloser _closer = new(log);
+
+    /// <summary>The station's WinRT objects this process holds now (devices and services, every open and probe).</summary>
+    private int _live;
+
+    public int LiveHandles => Volatile.Read(ref _live);
+
+    private BleHandles NewHandles() => new(d => Interlocked.Add(ref _live, d), log, _closer);
+
     /// <summary>The station answers on this characteristic (notifications).</summary>
     internal static readonly Guid NotifyUuid = new("0000ff01-0000-1000-8000-00805f9b34fb");
     /// <summary>Read requests go to this characteristic.</summary>
@@ -25,6 +35,9 @@ internal sealed class WinRtBleConnector : IBleConnector
         Justification = "The link is disposed in finally unless handed over in BleOpen; the reader disposes it (await using).")]
     public async Task<BleOpen> OpenAsync(ulong address, Action<string> stage, CancellationToken ct)
     {
+        // ct is cancelled at the open's cap: what the open holds is closed then, not when the hung call returns.
+        var handles = NewHandles();
+        using var release = handles.CloseOnCancel(time, ct);
         bool scanned = false;
         var (device, notFound) = await FindAsync(
             async c =>
@@ -39,12 +52,18 @@ internal sealed class WinRtBleConnector : IBleConnector
                 return ScanAsync(address, cap, c);
             }, ct);
         if (device is null) return new BleOpen(null, notFound);
+        // A device that came after the cap is disposed by Add and never used.
+        if (!handles.Add(device)) throw new OperationCanceledException("the open was closed at its cap", ct);
         WinRtBleLink? link = null;
         try
         {
-            link = new WinRtBleLink(device);
+            link = new WinRtBleLink(device, handles);
             string? failure = await link.InitAsync(ServiceAttempts, stage, ct);
             if (failure is not null) return new BleOpen(null, failure);
+            // From here the reader owns the link: a cancellation no longer closes it under the reader. A cut marks the
+            // handles closed inside its callback and DisposeAsync waits for a running callback, so the check below is final.
+            await release.DisposeAsync();
+            if (handles.Closed) return new BleOpen(null, "the connection was closed at its cap");
             var open = new BleOpen(link, null);
             link = null;   // handed over: the reader disposes it
             return open;
@@ -52,6 +71,21 @@ internal sealed class WinRtBleConnector : IBleConnector
         finally
         {
             if (link is not null) await link.DisposeAsync();
+        }
+    }
+
+    /// <summary>Asks for the device object only, which connects nothing: a station Windows reports Connected while no open completes is a link this PC holds.</summary>
+    public async Task<string?> LinkStateAsync(ulong address, CancellationToken ct)
+    {
+        var handles = NewHandles();
+        try
+        {
+            var device = await BluetoothLEDevice.FromBluetoothAddressAsync(address).AsTask(ct);
+            return device is not null && handles.Add(device) ? device.ConnectionStatus.ToString() : null;
+        }
+        finally
+        {
+            handles.Close();
         }
     }
 

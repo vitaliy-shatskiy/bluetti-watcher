@@ -450,7 +450,7 @@ public sealed class DtekWatcherServiceTests : IDisposable
 
 public sealed class DtekWatcherHttpTests
 {
-    private const string Dataset = "https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json";
+    private const string Dataset = "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json";
 
     private sealed class Stub(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
     {
@@ -813,7 +813,7 @@ public sealed class DtekWatcherHostTests : IDisposable
     public void The_modules_config_comes_from_config_json_and_it_is_off_without_it()
     {
         var d = new StationConfig().DtekWatcher;
-        Assert.Equal((false, false, 90, "www.dtek-krem.com.ua", "https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json"),
+        Assert.Equal((false, false, 90, "www.dtek-krem.com.ua", "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json"),
             (d.Enabled, d.Site, d.StaleAfterMin, d.Host, d.DatasetUrl));
         Assert.Null(d.Queues);
         string file = Path.Combine(_dir, "config.json");

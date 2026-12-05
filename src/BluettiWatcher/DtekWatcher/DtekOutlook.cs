@@ -189,7 +189,9 @@ internal static class DtekOutlook
     private static void AddSourceNotes(List<PageNote> notes, DtekSnapshot snap, DtekSchedule? schedule, string datasetState, string siteState)
     {
         if (schedule is { UpdateAt: null }) notes.Add(new(PageCodes.DtekUpdateUnreadable, "the distributor's update time cannot be read: the schedule was taken by its collection time"));
-        if (string.Equals(datasetState, "failed", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekDatasetFailed, $"dataset read failed ({snap.DatasetError}){(snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : "")}", snap.DatasetError, snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : ""));
+        if (string.Equals(snap.DatasetError, "stale", StringComparison.Ordinal) && DtekTime.StaleParts(snap.DatasetDetail) is var (day, update))
+            notes.Add(new(PageCodes.DtekDatasetStale, $"the dataset stopped updating: {snap.DatasetDetail}", day, update));
+        else if (string.Equals(datasetState, "failed", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekDatasetFailed, $"dataset read failed ({snap.DatasetError}){(snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : "")}", snap.DatasetError, snap.DatasetDetail.Length > 0 ? ": " + snap.DatasetDetail : ""));
         if (string.Equals(siteState, "blocked", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekSiteBlocked, "the site blocks the read"));
         else if (string.Equals(siteState, "failed", StringComparison.Ordinal)) notes.Add(new(PageCodes.DtekSiteFailed, $"site read failed ({snap.SiteError}){(snap.SiteDetail.Length > 0 ? ": " + snap.SiteDetail : "")}", snap.SiteError, snap.SiteDetail.Length > 0 ? ": " + snap.SiteDetail : ""));
     }

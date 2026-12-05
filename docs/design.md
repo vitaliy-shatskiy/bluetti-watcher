@@ -41,6 +41,16 @@ workflow in [CONTRIBUTING.md](../CONTRIBUTING.md).
      fills another request.
    - One read at a time. While a read abandoned at the bound is alive, polls start no Bluetooth read (`/api/health`
      `bluetoothStalled`); after max(4 x the bound, 2 min) it is given up and its late end touches no newer read.
+   - An open cut at its cap closes what it already holds of the station (its `BluetoothLEDevice` and every GATT service)
+     at once instead of when the hung call returns: Windows drops a link once no app holds a reference to the device.
+     The cut marks the open closed at once, so a link is never handed over after it. The objects are disposed on the
+     reader's one close worker, one close at a time (32 more may wait; a cut past that leaves its objects open and says
+     so); a close still running after 2 s is logged with the closes pending. Whatever a cut open throws after its close
+     is that cut, so the second try still runs. A device or service the hung call hands over later is disposed at once
+     and never used. When 2 Bluetooth polls in a row still hang, Windows is asked once per run for the station's link
+     (cut at 5 s, never while an earlier probe is pending): Connected is one line saying how many device or service
+     objects of the station this process still holds (pending calls and characteristics are not counted); a probe that
+     hung or threw is one line saying the state is unknown.
    - A station that opens the encrypted protocol's key exchange (`**`) is a miss and is not connected to again until
      restart (`bluetoothEncrypted`).
    - EP600, EP760, EP800 and EP2000 have no AC input power field: never connected, the cloud answers. A model with no
@@ -407,7 +417,7 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     `scheduleApprovedSince`, else `createdAt`; collected when read. Any bound broken (rule 19, a repeated date, two
     names for one queue) = `format`, nothing taken in.
 15. **Dataset:** the effective URL (rule 30); by default
-    `https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json` (MIT), the site's
+    `https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json` (MIT), the site's
     `DisconSchedule.fact` unchanged plus `lastUpdated`, or format B (rule 14). Read with `If-None-Match`; 304 keeps all.
 16. **Freshness:** both times shown (distributor update, collection) with the source; the newest update wins, ties by
     collection; `stale` past `staleAfterMin`; `dtek-watcher-changed` when a shown queue's windows change.
@@ -418,8 +428,11 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     per message an hour, one `dtek-watcher-failed` per streak, view `state: none`). Damaged saved state starts fresh.
     Bounds, refused whole as `format`: at most 4 days, 24 queues, names `GPV<1-2 digits>.<1-2 digits>`, hours 1-24,
     day keys at a Kyiv day start within 2 days back and 7 ahead, update times at most 24 hours ahead; texts cut to 40
-    and 120 characters. `dtek-watcher-changed` at most one per queue and day in 10 minutes. A cut whose plan changed
-    while it ran neither counts nor contradicts.
+    and 120 characters. An answer broken only by days too far back, none today or later, is refused as `stale` (the
+    source stopped updating: note `dtek-dataset-stale` with its newest day and update), never as `format`; the held
+    schedule stays in use. A failure that changes class is logged, never a second `dtek-watcher-failed`.
+    `dtek-watcher-changed` at most one per queue and day in 10 minutes. A cut whose plan changed while it ran neither
+    counts nor contradicts.
 20. **Manual queue** (`dtekWatcher.group`) is a hint: followed from the start, compared with every counted cut. Two
     cuts in a row matching one other queue refute it (`dtek-watcher-queue-changed`); the detected queue is followed
     from then on.
