@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-05
+
 ### Fixed
 
 - Bluetooth: a connection that hangs no longer leaves Windows holding a link nobody can use. An open cut at its time
