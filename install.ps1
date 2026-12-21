@@ -13,7 +13,9 @@ step, install.ps1 -Broker -Apply in an elevated shell (the service never needs e
 bin\ (SYSTEM never runs the copy in the user's bin) and policy.json when there is none (nothing allowed; the user is the
 one the service task runs as; BluettiWatcher.exe --broker-allow adds services, tasks, profiles, elevated); the copy only
 when its SHA-256 is the one this elevated run took itself (the release's exe, or the exe this run published; never a
-value the user could write): -Broker from a checkout is refused (run install.ps1 -Apply elevated instead);
+value read from a file the user can write). It protects the exe from the moment this run hashes it: the release folder
+or checkout this run executes is trusted as it stands then. -Broker from a checkout is refused (run install.ps1 -Apply
+elevated instead);
 %ProgramData%\BluettiWatcherBroker for the requests (the user may only add request files); refused when an ancestor of
 either lets the user rename or re-permission it; a pre-release broker in %ProgramData%\BluettiWatcher\broker is carried
 out and removed; and the task

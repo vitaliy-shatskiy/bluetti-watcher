@@ -8,7 +8,8 @@ are removed: the broker's GPU limit replaces them. A failed registration keeps t
 What runs as SYSTEM takes nothing the user can write: the exe and the policy sit in %ProgramFiles%\BluettiWatcher\broker
 (bin\ holds the exe's copy; the user's own bin under %LOCALAPPDATA% is never run elevated). The copy is taken
 only with the SHA-256 the elevated caller verified (held in its memory, never read from a file the user can write):
-copied into the admin-only bin\, hashed there, refused on a mismatch, hashed again after the read-back. The requests and responses
+copied into the admin-only bin\, hashed there, refused on a mismatch, hashed again after the read-back. The hash guards
+the exe from the moment the elevated run took it; the release folder or checkout that run executes is trusted as it is. The requests and responses
 sit in their own root, %ProgramData%\BluettiWatcherBroker, never inside the power-mode flag's folder (the user may change
 that one). Both roots: owned by Administrators, inheritance cut, Administrators and SYSTEM full control, the user read; in
 requests\ the user may also add files (never folders); every child reset to inherit only that. Before anything changes,
