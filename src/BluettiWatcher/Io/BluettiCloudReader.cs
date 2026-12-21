@@ -33,7 +33,7 @@ internal sealed partial class BluettiCloudReader(StationConfig config, HttpMessa
     /// <summary>The station's serial from the last device list: the history API's <c>deviceSn</c>, never logged.</summary>
     private string? _serial;
     private double? _staleSoc;
-    private DateTimeOffset _staleSocSince;
+    private DateTimeOffset? _staleSocSince;
     /// <summary>
     /// The refresh token the server refused (HTTP 400, 401 or 403: a dead grant, not a hiccup) and when; until a new sign-in
     /// or <see cref="RefusedHold"/> passes it is not sent again, nor a read with the access token that answered 805.
@@ -286,13 +286,15 @@ internal sealed partial class BluettiCloudReader(StationConfig config, HttpMessa
 
     /// <summary>
     /// design.md §4 AC9: the cloud may serve a frozen cache with the device online. Off mains under a real load the SOC must move:
-    /// unchanged for staleAfterMin it is a miss. The clock of an SOC value starts when the cloud first gave it.
+    /// unchanged for staleAfterMin it is a miss. The clock of an SOC value starts with the first reading off mains under load
+    /// that gave it: an SOC held at full on mains for hours is not stale at the cut.
     /// </summary>
     private string? Stale(Reading r, DateTimeOffset now)
     {
-        if (r.Soc != _staleSoc) { _staleSoc = r.Soc; _staleSocSince = now; }
-        if (config.StaleAfterMin <= 0 || r.InAc != 0 || !(r.OutAc >= config.StaleLoadW)) return null;
-        var held = now - _staleSocSince;
+        bool loaded = config.StaleAfterMin > 0 && r.InAc == 0 && r.OutAc >= config.StaleLoadW;
+        if (!loaded) { _staleSocSince = null; return null; }
+        if (_staleSocSince is null || r.Soc != _staleSoc) { _staleSoc = r.Soc; _staleSocSince = now; }
+        var held = now - _staleSocSince.Value;
         return held >= TimeSpan.FromMinutes(config.StaleAfterMin)
             ? Invariant($"cloud reading stale: SOC {r.Soc} % unchanged for {(int)held.TotalMinutes} min at {r.OutAc} W out, no AC input")
             : null;

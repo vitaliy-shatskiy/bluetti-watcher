@@ -215,7 +215,8 @@ file. No answer or log line carries a token.
 - AC7: cloud readings pass the same plausibility and agreement rules.
 - AC8: logs and errors never contain a token.
 - AC9: off mains with OutAc >= `staleLoadW` and the cloud SOC unchanged for `staleAfterMin`: a miss ("cloud reading
-  stale"), as the cloud may serve a frozen cache.
+  stale"), as the cloud may serve a frozen cache. The clock starts with the first reading off mains under that load
+  and restarts when the SOC changes or the condition stops: an SOC held at full on mains is not stale at the cut.
 - AC10: a refresh answered 400, 401 or 403 is refused: `sign-in-needed`, that refresh token is not sent again for 6
   hours, and while the access token is known dead no device-list call goes out. A new token ends the hold. Other
   failures are retried.

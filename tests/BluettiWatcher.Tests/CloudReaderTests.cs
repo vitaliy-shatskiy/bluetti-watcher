@@ -374,6 +374,23 @@ public sealed class CloudReaderTests : IDisposable
         Assert.Equal(70, (await Cloud.ReadAsync(CancellationToken.None))?.Soc);
     }
 
+    // design.md §4 AC9: the clock of an unchanged SOC starts when the station goes off mains under load, not when the SOC was first seen
+    [Fact]
+    public async Task A_soc_held_on_mains_is_not_stale_at_the_cut_and_its_clock_starts_there()
+    {
+        Token(Now);
+        _http.Json(Alive(soc: "100", grid: "250"));
+        Assert.NotNull(await Cloud.ReadAsync(CancellationToken.None));
+        _clock.Now = T0.AddMinutes(45);
+        _http.Json(Alive(soc: "100"));
+        Assert.NotNull(await Cloud.ReadAsync(CancellationToken.None));   // the cut's first reading is accepted
+        Assert.Empty(_log);
+        _clock.Now = T0.AddMinutes(75);
+        _http.Json(Alive(soc: "100"));
+        Assert.Null(await Cloud.ReadAsync(CancellationToken.None));      // a frozen cache under load still is a miss
+        Assert.Contains("unchanged for 30 min", Assert.Single(_log), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("0", "99")]    // a light load may hold the SOC for long
     [InlineData("250", "169")] // on mains the SOC may hold at full
