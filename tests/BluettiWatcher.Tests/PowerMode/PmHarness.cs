@@ -310,7 +310,7 @@ internal static class Pm
         File.WriteAllText(Path.Combine(sim, "calls.log"), "");
         File.WriteAllText(Path.Combine(sim, "fake-powercfg.ps1"), FakePowercfg);
         File.WriteAllText(Path.Combine(sim, "fake-schtasks.ps1"), FakeSchtasks);
-        Dictionary<string, string> env = Env(("FAKE_PM_DIR", sim), ("POWER_MODE_POWERCFG", Path.Combine(sim, "fake-powercfg.ps1")), ("POWER_MODE_SCHTASKS", Path.Combine(sim, "fake-schtasks.ps1")));
+        Dictionary<string, string> env = Env(("FAKE_PM_DIR", sim), ("POWER_MODE_POWERCFG", Path.Combine(sim, "fake-powercfg.ps1")), ("POWER_MODE_SCHTASKS", Path.Combine(sim, "fake-schtasks.ps1")), ("POWER_MODE_TEST", "1"));
         if (gpu is not null)
         {
             File.WriteAllText(Path.Combine(sim, "gpu.txt"), string.Join(',', gpu));

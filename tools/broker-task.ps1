@@ -6,7 +6,9 @@ broker is registered, the old GPU cap tasks "<prefix>GpuCap" and "<prefix>GpuRes
 are removed: the broker's GPU limit replaces them. A failed registration keeps them.
 
 What runs as SYSTEM takes nothing the user can write: the exe and the policy sit in %ProgramFiles%\BluettiWatcher\broker
-(bin\ holds the exe's copy; the user's own bin under %LOCALAPPDATA% is never run elevated). The requests and responses
+(bin\ holds the exe's copy; the user's own bin under %LOCALAPPDATA% is never run elevated). The copy is taken
+only with the SHA-256 the elevated caller verified (held in its memory, never read from a file the user can write):
+copied into the admin-only bin\, hashed there, refused on a mismatch, hashed again after the read-back. The requests and responses
 sit in their own root, %ProgramData%\BluettiWatcherBroker, never inside the power-mode flag's folder (the user may change
 that one). Both roots: owned by Administrators, inheritance cut, Administrators and SYSTEM full control, the user read; in
 requests\ the user may also add files (never folders); every child reset to inherit only that. Before anything changes,
@@ -67,13 +69,16 @@ function New-WatcherBrokerPolicyText([string] $Sid) {
     @{ version = 1; userSid = $Sid; services = @(); tasks = @(); profiles = @(); profileInspector = '' } | ConvertTo-Json -Compress
 }
 
+# The SHA-256 of a file, upper-case hex; throws when it cannot be read (a hash that cannot be taken never passes).
+function Get-WatcherExeSha256([string] $Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash }
+
 # The steps, as the dry run prints them and -Apply runs them.
 function Get-WatcherBrokerSteps([string] $Root, [string] $SourceExe, [string] $User, [string] $Exchange = (Get-WatcherBrokerExchange), [string] $OldRoot = (Get-WatcherOldBrokerRoot)) {
     @(
         "check that no ancestor of $Root or $Exchange lets $User rename, re-own, re-permission or add into it (else refused, nothing changed)"
         "create $Root with profiles\, exports\, bin\ and $Exchange with requests\, responses\: Administrators and SYSTEM full control, $User read; requests\ also lets $User add files (never folders); owner Administrators throughout; the ACLs read back"
         "carry the policy and profiles Administrators own out of a pre-release broker in $OldRoot (inside the flag folder), then remove it"
-        "copy $SourceExe to $Root\bin\BluettiWatcher.exe (SYSTEM runs this copy, never the one in the user's bin)"
+        "copy $SourceExe to $Root\bin\BluettiWatcher.exe (SYSTEM runs this copy, never the one in the user's bin) only when the copy has the SHA-256 this elevated run verified (else refused); read back after"
         "write $Root\policy.json when there is none: $User's requests, no service, task or profile allowed (BluettiWatcher.exe --broker-allow adds them, elevated)"
         "register the task '$script:WatcherBrokerTask': SYSTEM, no trigger, started on demand, $Root\bin\BluettiWatcher.exe --broker, at most 2 minutes, queued; security: Administrators, SYSTEM, $User read and run; read back after registering"
     )
@@ -144,9 +149,9 @@ function Remove-WatcherOldGpuTasks([string] $Prefix, [hashtable] $Ops) {
 }
 
 # The broker installed, then, only when it is registered, the old GPU tasks removed. @{ ok; text }, never throws.
-function Complete-WatcherBroker([string] $Root, [string] $Exchange, [string] $SourceExe, [string] $Sid, [string] $Prefix, [hashtable] $Ops = $null, [string] $OldRoot = '') {
+function Complete-WatcherBroker([string] $Root, [string] $Exchange, [string] $SourceExe, [string] $Sid, [string] $Prefix, [hashtable] $Ops = $null, [string] $OldRoot = '', [string] $Sha256 = '') {
     if (-not $Ops) { $Ops = Get-WatcherBrokerOps }
-    $done = Install-WatcherBroker -Root $Root -Exchange $Exchange -SourceExe $SourceExe -Sid $Sid -Ops $Ops -OldRoot $OldRoot
+    $done = Install-WatcherBroker -Root $Root -Exchange $Exchange -SourceExe $SourceExe -Sid $Sid -Ops $Ops -OldRoot $OldRoot -Sha256 $Sha256
     if (-not $done.ok) { return @{ ok = $false; text = "$($done.text); the old GPU tasks were kept" } }
     $gone = Remove-WatcherOldGpuTasks -Prefix $Prefix -Ops $Ops
     @{ ok = $gone.ok; text = (@($done.text) + $gone.lines) -join '; ' }
@@ -154,10 +159,10 @@ function Complete-WatcherBroker([string] $Root, [string] $Exchange, [string] $So
 
 # The normal install's broker step. Elevated: Complete-WatcherBroker. Not elevated: nothing changes and the one line
 # names the elevated step; ok, since the service needs no elevation and its install decides the exit.
-function Invoke-WatcherBrokerStep([bool] $Elevated, [string] $Root, [string] $Exchange, [string] $SourceExe, [string] $Sid, [string] $Prefix, [hashtable] $Ops = $null, [string] $OldRoot = '') {
+function Invoke-WatcherBrokerStep([bool] $Elevated, [string] $Root, [string] $Exchange, [string] $SourceExe, [string] $Sid, [string] $Prefix, [hashtable] $Ops = $null, [string] $OldRoot = '', [string] $Sha256 = '') {
     if (-not $Ops) { $Ops = Get-WatcherBrokerOps }
     if ($Elevated -and -not $Sid) { return @{ ok = $false; text = 'the admin broker was not installed: the service task''s user cannot be read (install.ps1 -Apply registers it first)' } }
-    if ($Elevated) { return Complete-WatcherBroker -Root $Root -Exchange $Exchange -SourceExe $SourceExe -Sid $Sid -Prefix $Prefix -Ops $Ops -OldRoot $OldRoot }
+    if ($Elevated) { return Complete-WatcherBroker -Root $Root -Exchange $Exchange -SourceExe $SourceExe -Sid $Sid -Prefix $Prefix -Ops $Ops -OldRoot $OldRoot -Sha256 $Sha256 }
     $text = if ($null -ne (& $Ops.Query $script:WatcherBrokerTask)) {
         "the admin broker's copy of the exe is stale (the previous version) until this step runs: install.ps1 -Broker -Apply in an elevated shell"
     }
@@ -272,10 +277,11 @@ function Set-WatcherBrokerRootAcl([string] $Path, [string] $Sid, [hashtable] $Op
 
 # The ancestors checked, the folders and their ACLs, the old broker carried out, the exe copy, the policy, the owner, the
 # ACLs read back, the task. @{ ok; text }, never throws; any check that fails or cannot run refuses.
-function Install-WatcherBroker([string] $Root, [string] $Exchange, [string] $SourceExe, [string] $Sid, [hashtable] $Ops = $null, [string] $OldRoot = '') {
+function Install-WatcherBroker([string] $Root, [string] $Exchange, [string] $SourceExe, [string] $Sid, [hashtable] $Ops = $null, [string] $OldRoot = '', [string] $Sha256 = '') {
     if (-not $Ops) { $Ops = Get-WatcherBrokerOps }
     try {
         if (-not $Exchange) { return @{ ok = $false; text = 'the broker was not installed: no exchange folder' } }
+        if ($Sha256 -cnotmatch '^[0-9A-F]{64}$') { return @{ ok = $false; text = 'the broker was not installed, refused: no verified SHA-256 of the exe to copy' } }
         $why = Test-WatcherBrokerAncestors @($Root, $Exchange) $Sid $Ops
         if ($why) { return @{ ok = $false; text = "the broker was not installed, refused: $why" } }
         foreach ($d in @('', 'profiles', 'exports', 'bin')) { $null = New-Item -ItemType Directory -Force -Path (Join-Path $Root $d) }
@@ -283,16 +289,23 @@ function Install-WatcherBroker([string] $Root, [string] $Exchange, [string] $Sou
         Set-WatcherBrokerRootAcl $Root $Sid $Ops
         Set-WatcherBrokerRootAcl $Exchange $Sid $Ops
         & $Ops.Icacls @((Join-Path $Exchange 'requests'), '/grant', "*${Sid}:(WD)", "*${Sid}:(OI)(IO)(RX,W,D)", '/Q')
-        $moved = @(Move-WatcherOldBroker $OldRoot $Root $Ops)
+        # The copy lands in the admin-only bin first and is hashed there: the bytes checked are the bytes SYSTEM runs.
         $exe = Join-Path $Root 'bin\BluettiWatcher.exe'
         Copy-Item -LiteralPath $SourceExe -Destination "$exe.new" -Force
+        $got = Get-WatcherExeSha256 "$exe.new"
+        if ($got -cne $Sha256) {
+            Remove-Item -LiteralPath "$exe.new" -Force
+            return @{ ok = $false; text = "the broker was not installed, refused: $SourceExe (SHA-256 $got) is not the exe this install verified ($Sha256): something changed it since" }
+        }
         Move-Item -LiteralPath "$exe.new" -Destination $exe -Force
+        $moved = @(Move-WatcherOldBroker $OldRoot $Root $Ops)
         $policy = Join-Path $Root 'policy.json'
         if (-not (Test-Path -LiteralPath $policy)) { [IO.File]::WriteAllText($policy, (New-WatcherBrokerPolicyText $Sid) + "`n", [Text.UTF8Encoding]::new($false)) }
         # A file an elevated admin creates may be owned by its creator: Administrators own everything here.
         & $Ops.Icacls @($Root, '/setowner', '*S-1-5-32-544', '/T', '/C', '/L', '/Q')
         & $Ops.Icacls @($Exchange, '/setowner', '*S-1-5-32-544', '/T', '/C', '/L', '/Q')
         $why = Test-WatcherBrokerReadBack $Root $Exchange $Sid $Ops
+        if (-not $why -and ($back = Get-WatcherExeSha256 $exe) -cne $Sha256) { $why = "read back: $exe has the SHA-256 $back, not the verified $Sha256" }
         if ($why) { return @{ ok = $false; text = "the broker was not installed: $why" } }
         $null = & $Ops.Register $script:WatcherBrokerTask (New-WatcherBrokerTaskXml $exe) (Get-WatcherBrokerTaskSddl $Sid)
         $back = "$(& $Ops.Query $script:WatcherBrokerTask)"

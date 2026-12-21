@@ -565,6 +565,13 @@ started on demand (`schtasks /run`), and wait up to 10 s for the answer.
 - **Install** (`install.ps1 -Broker -Apply`, elevated): refused when an ancestor of either root is owned by the user,
   lets the user delete, rename or re-permission it, or cannot be read; ACLs are read back after setting. The policy's
   user is the logon task's user. The switch's GPU cap tasks are removed once the broker is registered.
+- **Exe copy:** the user's bin is writable by any process of the user, so its exe is copied only with a SHA-256 the
+  elevated run took itself and keeps in memory: the release's own exe (`-Broker -Apply` from the release folder) or the
+  exe it just published (`install.ps1 -Apply` elevated, from a checkout too). The copy lands in the admin-only `bin\`
+  as `.new`, is hashed there and replaces the old copy only on a match; the installed copy is hashed again with the
+  ACL read-back. A mismatch, or a hash that cannot be taken, refuses and keeps the old copy. `-Broker -Apply` from a
+  checkout is refused: nothing trusted names the exe it should have. Out of scope: an elevated run of a release or
+  checkout the user had already changed (that is the code the admin chose to run).
 - **Request:** `requests\<id>.json` (`{ v, id, op, args, issued }`, 32 hex digits, written as `.tmp` and renamed);
   answer `responses\<id>.json`, pruned after 10 minutes.
 - **Default deny:** `policy.json` must be a plain file owned by Administrators or SYSTEM, writable by no one else,
