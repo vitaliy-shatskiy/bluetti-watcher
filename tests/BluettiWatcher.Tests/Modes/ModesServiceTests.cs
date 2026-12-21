@@ -266,4 +266,14 @@ public sealed class ModesServiceTests : IDisposable
     [InlineData(false, null, null)]
     public void MinutesToCut_ScheduleAndCut_AreMinutesOrUnknown(bool cutOn, double? inMinutes, double? expected) =>
         Assert.Equal(expected, StationService.MinutesToCut(cutOn, inMinutes is { } m ? T0.AddMinutes(m) : null, T0));
+
+    // Window 60 min ago, the next one in 300 min. Mains back 30 min ago (inside the window): the cut is over early, the next
+    // window counts. Mains on since before the window (back 90 min ago) or never cut: the cut is late, still due now.
+    [Theory]
+    [InlineData(30.0, 300.0)]
+    [InlineData(90.0, -60.0)]
+    [InlineData(null, -60.0)]
+    public void CutAhead_RunningWindowWithMainsOn_IsDueUnlessMainsCameBackInsideIt(double? backMinutesAgo, double expectedInMinutes) =>
+        Assert.Equal(T0.AddMinutes(expectedInMinutes),
+            StationService.CutAhead(T0.AddMinutes(-60), T0.AddMinutes(300), backMinutesAgo is { } b ? T0.AddMinutes(-b) : null, T0));
 }

@@ -448,15 +448,20 @@ function Invoke-PowerModeSeam([string] $standIn, [string] $exe, [string[]] $list
         return @{ code = $LASTEXITCODE; out = @($out | ForEach-Object { "$_" } | Where-Object { $_.Trim() }) }
     } catch { return @{ code = -1; out = @($_.Exception.Message) } }
 }
-function Invoke-PowerCfg([string[]] $list) { Invoke-PowerModeSeam $env:POWER_MODE_POWERCFG 'powercfg.exe' $list }
-function Invoke-SchTasks([string[]] $list) { Invoke-PowerModeSeam $env:POWER_MODE_SCHTASKS 'schtasks.exe' $list }
+# A stand-in named by an env var counts only under POWER_MODE_TEST=1: in an elevated shell the user's environment
+# (HKCU\Environment, writable by any process of the user) would otherwise name the exe that runs elevated.
+function Get-PowerModeStandIn([string] $value) { if ($env:POWER_MODE_TEST -ceq '1') { return $value } return $null }
+function Invoke-PowerCfg([string[]] $list) { Invoke-PowerModeSeam (Get-PowerModeStandIn $env:POWER_MODE_POWERCFG) 'powercfg.exe' $list }
+function Invoke-SchTasks([string[]] $list) { Invoke-PowerModeSeam (Get-PowerModeStandIn $env:POWER_MODE_SCHTASKS) 'schtasks.exe' $list }
 function Get-LastLine($result) { if ($result.out.Count) { $result.out[-1] } else { "exit $($result.code)" } }
 # The third seam, nvidia-smi. A simulated machine (a powercfg or schtasks stand-in is named) that names no nvidia-smi
 # stand-in never reaches the real GPU: Test-GpuSeam is false there and the callers skip the GPU without a word.
-function Test-GpuSeam { return [bool] $env:POWER_MODE_NVIDIASMI -or -not ($env:POWER_MODE_POWERCFG -or $env:POWER_MODE_SCHTASKS) }
+function Test-GpuSeam {
+    return [bool] (Get-PowerModeStandIn $env:POWER_MODE_NVIDIASMI) -or -not ((Get-PowerModeStandIn $env:POWER_MODE_POWERCFG) -or (Get-PowerModeStandIn $env:POWER_MODE_SCHTASKS))
+}
 function Invoke-NvidiaSmi([string[]] $list) {
     if (-not (Test-GpuSeam)) { return @{ code = -1; out = @('nvidia-smi is not reached from a simulated machine') } }
-    Invoke-PowerModeSeam $env:POWER_MODE_NVIDIASMI 'nvidia-smi.exe' $list
+    Invoke-PowerModeSeam (Get-PowerModeStandIn $env:POWER_MODE_NVIDIASMI) 'nvidia-smi.exe' $list
 }
 function Format-Watts($w) { return ([double] $w).ToString('0.##', [Globalization.CultureInfo]::InvariantCulture) }
 
@@ -470,8 +475,9 @@ function Test-RealElevation {
     catch { return $false }
 }
 function Test-PowerModeElevated {
-    if ($env:POWER_MODE_ELEVATED -ceq '1') { return $true }
-    if ($env:POWER_MODE_ELEVATED -ceq '0') { return $false }
+    $seam = Get-PowerModeStandIn $env:POWER_MODE_ELEVATED
+    if ($seam -ceq '1') { return $true }
+    if ($seam -ceq '0') { return $false }
     return (Test-RealElevation)
 }
 # A GPU task as registered: @{ state = ok | missing | foreign; watts }. ok only for the action install writes.

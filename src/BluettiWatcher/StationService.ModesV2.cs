@@ -37,6 +37,14 @@ internal sealed partial class StationService
         catch (Exception e) when (e is not OperationCanceledException) { log($"modes: next cut unknown: {e.GetType().Name}: {e.Message}"); return null; }
     }
 
+    /// <summary>
+    /// The planned outage the cutWithin rules wait for. Inside a running window with mains on, a cut that has not come yet is
+    /// still due (it is late): the window's own start, 0 minutes. Mains back after the window began means the cut is over
+    /// early: the next window that starts after now.
+    /// </summary>
+    internal static DateTimeOffset? CutAhead(DateTimeOffset? running, DateTimeOffset? upcoming, DateTimeOffset? mainsBackAt, DateTimeOffset now) =>
+        running is { } start && start <= now && mainsBackAt is { } back && back > start ? upcoming : running;
+
     /// <summary>Minutes until the next planned outage: 0 while a cut is on, null when no outage is known.</summary>
     internal static double? MinutesToCut(bool cutOn, DateTimeOffset? nextStart, DateTimeOffset now)
     {

@@ -89,7 +89,7 @@ A fuller file. Every value shown is the default except `mac`, `capacityWh`, `act
 | `fastBelow` | number | 25 | Battery percent under which `fastPollSec` applies. |
 | `readerTimeoutSec` | int | 30 | Time limit of one Bluetooth read (connect, every request, disconnect). |
 | `stationTempHighC` | int | 60 | V2 stations: a station temperature above this, °C, writes a `station-hot` event and runs its action; re-armed 5 °C under it. |
-| `maxGapSec` | int | 600 | A gap between accepted readings longer than this resets the decision state. At least 3 x the longer of `pollSec` and `fastPollSec`, so a missed reading never resets it: raise it with a longer interval (`pollSec` 600 needs `maxGapSec` 1800). A config that breaks this or the 1-second floor is refused at start: `COULD NOT RUN: ...`, exit 2. |
+| `maxGapSec` | int | 600 | A gap between accepted readings longer than this resets the decision state. At least 3 x the longer of `pollSec` and `fastPollSec`, so a missed reading never resets it: raise it with a longer interval (`pollSec` 600 needs `maxGapSec` 1800). A shorter one is raised to that at start and named in `/api/health` `problem` and the log (`CONFIG - ...`); an interval under 1 second is refused at start: `COULD NOT RUN: ...`, exit 2. |
 | `socRatePerMin` | number | 5 | Largest plausible SOC change, points per minute. |
 | `socJumpFloor` | number | 3 | The allowed SOC change is never under this many points. |
 | `jumpWindowSec` | int | 120 | A reading accepted after a silence whose SOC change exceeds the rate over this many seconds counts as a rebase for hibernate. |

@@ -92,9 +92,10 @@ port's lock past `lockWaitSec`); 3 `winsqlite3.dll` missing or older than 3.24.0
   max(`socJumpFloor`, `socRatePerMin` x elapsed minutes) of the last accepted one. A rejected reading is stored with
   its reason and never used for a level or timer.
 - A gap over `maxGapSec` between accepted readings resets the decision state (cut, levels, timers, streaks).
-  Plausibility still applies across it: the allowance grows with the elapsed time. A config whose `maxGapSec` is
-  under 3 x the longer poll interval, or with an interval under 1 s, is refused at start (exit 2): one missed reading
-  would start the state over and a cut would never begin.
+  Plausibility still applies across it: the allowance grows with the elapsed time. A `maxGapSec` under 3 x the longer
+  poll interval is raised to that at start and named on `/api/health` (one missed reading would otherwise start the
+  state over, and a cut would never begin); refusing it would stop the service and every protection with it. An
+  interval under 1 s is refused at start (exit 2).
 - **Rebase:** three rejected readings in a row that agree within the rate make the newest the baseline. A rebased
   reading only moves the baseline: it never counts toward or breaks a level, advances no mains timer and writes no
   battery report. The latest rebase in a cut is remembered until mains is confirmed back, gap resets included, and
@@ -513,7 +514,7 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
    `modes.openRgbPath` or the install folders, never from a mode.
 3. **Selection:** a manual pick holds until Auto. Auto takes the first rule whose condition holds: `mainsOffFor` /
    `mainsOnFor` (confirmed mains), `socBelow`, `cutWithin` (the DTEK module's next outage; never when the module is
-   off), `timeWindow` (local, may wrap midnight). A rule in force keeps matching within its hysteresis; with none
+   off; inside a running window it is due now unless mains came back after the window began, then the next window), `timeWindow` (local, may wrap midnight). A rule in force keeps matching within its hysteresis; with none
    matching, the last mode stays; unknown inputs match nothing. Defaults reproduce section 5.
 4. **Battery emergency** overrides: the mode's actions stay and the engine never writes over the flag's `emergency`
    while the emergency level holds in the current cut.

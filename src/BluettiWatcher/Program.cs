@@ -94,7 +94,11 @@ var started = time.GetLocalNow();
 // The guard is the module's whole boundary: no call into it ever throws into this loop or into /api/now.
 using var dtek = DtekWatcherGuard.Create(config, store, time, Log);
 // The Auto rules' cutWithin reads the schedule's next planned outage (the guard never throws; off = no outage known).
-service.NextCut = () => dtek.View(service.State.Cut, null).NextStart;
+service.NextCut = () =>
+{
+    var v = dtek.View(service.State.Cut, null);
+    return StationService.CutAhead(v.NextStart, v.UpcomingStart, service.State.MainsBackAt, time.GetUtcNow());
+};
 using var stop = new CancellationTokenSource();
 // A mode change runs on the engine's lifetime, never a request's: the service's stop is what ends one half-way.
 using var stopModes = stop.Token.Register(() => modes?.Shutdown());
@@ -162,6 +166,7 @@ namespace BluettiWatcher
         {
             if (config.ExtraReadersProblem is { } badReaders) log($"CONFIG - {badReaders}");
             if (config.IgnoredKeysNote is { } ignored) log($"CONFIG - {ignored}");
+        if (config.IntervalProblem is { } interval) log($"CONFIG - {interval}");
             if (config.PollProblem is { } noPoll) log($"NOT POLLING - {noPoll}");
             else if (config.BluetoothProblem is { } noBluetooth) log($"CLOUD ONLY - {noBluetooth}");
         }
