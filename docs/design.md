@@ -92,7 +92,9 @@ port's lock past `lockWaitSec`); 3 `winsqlite3.dll` missing or older than 3.24.0
   max(`socJumpFloor`, `socRatePerMin` x elapsed minutes) of the last accepted one. A rejected reading is stored with
   its reason and never used for a level or timer.
 - A gap over `maxGapSec` between accepted readings resets the decision state (cut, levels, timers, streaks).
-  Plausibility still applies across it: the allowance grows with the elapsed time.
+  Plausibility still applies across it: the allowance grows with the elapsed time. A config whose `maxGapSec` is
+  under 3 x the longer poll interval, or with an interval under 1 s, is refused at start (exit 2): one missed reading
+  would start the state over and a cut would never begin.
 - **Rebase:** three rejected readings in a row that agree within the rate make the newest the baseline. A rebased
   reading only moves the baseline: it never counts toward or breaks a level, advances no mains timer and writes no
   battery report. The latest rebase in a cut is remembered until mains is confirmed back, gap resets included, and

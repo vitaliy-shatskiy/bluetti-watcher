@@ -422,7 +422,25 @@ internal sealed class StationConfig
         if (flags.TryGetValue("power-mode", out var pm)) cfg.PowerMode.Script = pm;
         if (flags.ContainsKey("dry-run")) cfg.DryRun = true;
         if (flags.ContainsKey("no-tray")) cfg.Tray = false;
+        cfg.CheckIntervals();
         return cfg;
+    }
+
+    /// <summary>How many poll intervals a gap may span before the decision starts over: one missed reading and the read's own time.</summary>
+    internal const int GapIntervals = 3;
+
+    /// <summary>
+    /// A gap over maxGapSec starts the decision over (cut, levels, timers): with no room for a missed reading a cut never
+    /// begins, and an interval under one second spins the loop. Refused at start, as a bad flag is.
+    /// </summary>
+    private void CheckIntervals()
+    {
+        if (PollSec < 1) throw new ArgumentException($"pollSec must be at least 1 second (it is {PollSec})");
+        if (FastPollSec < 1) throw new ArgumentException($"fastPollSec must be at least 1 second (it is {FastPollSec})");
+        int least = GapIntervals * Math.Max(PollSec, FastPollSec);
+        if (MaxGapSec < least)
+            throw new ArgumentException($"maxGapSec ({MaxGapSec}) must be at least {GapIntervals} x the longer of pollSec and fastPollSec ({least}): "
+                + "a shorter one starts the decision over after a missed reading, so a power cut is never seen");
     }
 
     private static readonly HashSet<string> SwitchFlags = new(["dry-run", "no-tray", "cloud-login", "version", "help"], StringComparer.OrdinalIgnoreCase);
