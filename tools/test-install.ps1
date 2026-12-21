@@ -28,7 +28,7 @@ function Get-FreePort { $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loo
 
 # The dry run in a child pwsh whose LOCALAPPDATA is a fresh temp folder. Config: $null = none, else its text. Dirs: folders
 # (relative to the data directory) that exist before the run.
-function Invoke-DryRun([string] $Script = $installer, $Config = $null, [string[]] $Extra = @(), [hashtable] $Env = @{}, [string[]] $Dirs = @()) {
+function Invoke-DryRun([string] $Script = $installer, $Config = $null, [string[]] $Extra = @(), [hashtable] $Env = @{}, [string[]] $Dirs = @(), [hashtable] $Files = @{}) {
     $script:n++
     $local = Join-Path $base "local$script:n"
     $null = New-Item -ItemType Directory -Path $local
@@ -37,6 +37,11 @@ function Invoke-DryRun([string] $Script = $installer, $Config = $null, [string[]
         [IO.File]::WriteAllText((Join-Path $local 'bluetti-watcher\config.json'), $Config)
     }
     foreach ($d in $Dirs) { $null = New-Item -ItemType Directory -Force -Path (Join-Path $local "bluetti-watcher\$d") }
+    foreach ($f in $Files.Keys) {
+        $to = Join-Path $local "bluetti-watcher\$f"
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $to)
+        [IO.File]::WriteAllText($to, $Files[$f])
+    }
     # Only the data directory: pwsh itself may write its caches under LOCALAPPDATA.
     $data = Join-Path $local 'bluetti-watcher'
     $list = { if (Test-Path -LiteralPath $data) { @($data) + @(Get-ChildItem -LiteralPath $data -Recurse -Force | ForEach-Object FullName) } else { @() } }
@@ -177,6 +182,12 @@ try {
     Check 'broker: no exe blocks, exit 1' ($r.Code -eq 1 -and $r.Text -match 'blocked: no installed .+BluettiWatcher\.exe to copy') "exit $($r.Code)"
     Check 'broker: nothing written' $r.Unchanged
     Check 'broker: no service steps' ($r.Text -notmatch 'swap|shortcut') $r.Text
+    Check 'broker: from a checkout refused (nothing to verify the installed exe against)' ($r.Text -match 'blocked: from a source checkout the installed .+ cannot be verified') $r.Text
+    # from a release: the installed exe must be the release's exe (its SHA-256), else blocked
+    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Broker') -Files @{ 'bin\BluettiWatcher.exe' = 'stand-in' }
+    Check 'broker, release: the installed exe is the release''s, not blocked' ($r.Code -eq 0 -and $r.Text -notmatch 'blocked:') $r.Text
+    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Broker') -Files @{ 'bin\BluettiWatcher.exe' = 'trojan' }
+    Check 'broker, release: an installed exe that differs is blocked' ($r.Code -eq 1 -and $r.Text -match 'blocked: the installed .+ is not this release''s exe') $r.Text
     # a normal dry run lists the broker's steps as the elevated part, and how to run it from a shell that is not elevated
     $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', '2048')
     Check 'install: names the broker step' ($r.Text -match 'install\.ps1 -Broker -Apply in an elevated shell') $r.Text
@@ -299,6 +310,7 @@ try {
         $src = Join-Path $base 'src-bin\BluettiWatcher.exe'
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $src)
         [IO.File]::WriteAllText($src, 'exe')
+        $srcSha = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
         $sid = 'S-1-5-21-1-2-3-1001'
         $calls = [Collections.Generic.List[string]]::new()
         $registered = @{}
@@ -308,7 +320,7 @@ try {
             Query    = { param($name) $registered.xml }.GetNewClosure()
             ReadAcl  = $goodAcl
         }
-        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Ops $ops
+        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Ops $ops
         Check 'broker: installed' $r.ok $r.text
         Check 'broker: the exe is copied into the admin folder' ((Get-Content -Raw (Join-Path $root 'bin\BluettiWatcher.exe')) -eq 'exe')
         Check 'broker: the task runs that copy as SYSTEM with --broker' ($registered.xml -match '<UserId>S-1-5-18</UserId>' -and $registered.xml.Contains("<Command>$root\bin\BluettiWatcher.exe</Command>") -and $registered.xml -match '<Arguments>--broker</Arguments>') $registered.xml
@@ -320,11 +332,30 @@ try {
         $policy = Get-Content -Raw (Join-Path $root 'policy.json') | ConvertFrom-Json
         Check 'broker: the policy names the user and allows nothing' ($policy.userSid -eq $sid -and @($policy.services).Count -eq 0 -and @($policy.tasks).Count -eq 0 -and @($policy.profiles).Count -eq 0) (Get-Content -Raw (Join-Path $root 'policy.json'))
         [IO.File]::WriteAllText((Join-Path $root 'policy.json'), '{"keep":1}')
-        $null = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Ops $ops
+        $null = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Ops $ops
         Check 'broker: an existing policy is never replaced' ((Get-Content -Raw (Join-Path $root 'policy.json')) -eq '{"keep":1}')
         $ops.Query = { param($name) '<Task><Principals><Principal><UserId>S-1-5-21-9</UserId></Principal></Principals></Task>' }
-        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Ops $ops
+        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Ops $ops
         Check 'broker: a task read back as another account fails' (-not $r.ok -and $r.text -match 'not registered as written') $r.text
+
+        # BW-1: the user's bin exe changed after the elevated run took its SHA-256: refused, the copy SYSTEM runs untouched
+        $ops.Query = { param($name) $registered.xml }.GetNewClosure()
+        $registered.Clear()
+        [IO.File]::WriteAllText($src, 'trojan')
+        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Ops $ops
+        Check 'broker: a source whose SHA-256 differs is refused' (-not $r.ok -and $r.text -match 'refused: .+SHA-256') $r.text
+        Check 'broker: a refused source never replaces the copy SYSTEM runs' ((Get-Content -Raw (Join-Path $root 'bin\BluettiWatcher.exe')) -eq 'exe' -and -not (Test-Path -LiteralPath (Join-Path $root 'bin\BluettiWatcher.exe.new')))
+        Check 'broker: a refused source registers nothing' ($registered.Count -eq 0)
+        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 '' -Sid $sid -Ops $ops
+        Check 'broker: no verified SHA-256 is refused' (-not $r.ok -and $r.text -match 'refused: no verified SHA-256' -and $registered.Count -eq 0) $r.text
+        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe (Join-Path $base 'no-such.exe') -Sha256 $srcSha -Sid $sid -Ops $ops
+        Check 'broker: a source that cannot be read is refused' (-not $r.ok -and $registered.Count -eq 0) $r.text
+        # the installed copy changed after its check (here: during the last icacls): the read-back refuses, nothing registered
+        [IO.File]::WriteAllText($src, 'exe')
+        $installed = Join-Path $root 'bin\BluettiWatcher.exe'
+        $ops.Icacls = { param([string[]] $list) if ($list[0] -ceq $exchange -and $list[1] -ceq '/setowner') { [IO.File]::WriteAllText($installed, 'swapped') } }.GetNewClosure()
+        $r = Install-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Ops $ops
+        Check 'broker: an installed copy that differs from the verified one fails the read-back' (-not $r.ok -and $r.text -match 'read back: .+SHA-256' -and $registered.Count -eq 0) $r.text
     }
 
     # The broker's two folders and their ancestors, against fake icacls / ACL reads / Task Scheduler: what SYSTEM runs sits
@@ -335,6 +366,7 @@ try {
         $src = Join-Path $base 'src-bin2\BluettiWatcher.exe'
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $src)
         [IO.File]::WriteAllText($src, 'exe')
+        $srcSha = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
         $world = {
             param([string] $name)
             $w = Join-Path $base $name
@@ -361,7 +393,7 @@ try {
                 RemoveTree = { param([string] $path) $removed.Add($path); [IO.Directory]::Delete($path, $true) }.GetNewClosure()
             }
         }
-        $install = { param($w, $ops) Install-WatcherBroker -Root $w.Root -Exchange $w.Exchange -OldRoot $w.Old -SourceExe $src -Sid $sid -Ops $ops }
+        $install = { param($w, $ops) Install-WatcherBroker -Root $w.Root -Exchange $w.Exchange -OldRoot $w.Old -SourceExe $src -Sha256 $srcSha -Sid $sid -Ops $ops }
 
         # a clean install: the exe and the policy under the admin root, requests and responses under the exchange root
         $w = & $world 'c1-clean'
@@ -443,7 +475,7 @@ try {
         Check 'w1: no service task, no SID' ($null -eq (Get-WatcherServiceUserSid -TaskName 'Missing' -Ops $q))
         $q2 = @{ Query = { param($name) '<Task><Principals><Principal id="Author"><UserId>NT AUTHORITY\SYSTEM</UserId></Principal></Principals></Task>' } }
         Check 'w1: a service task run as SYSTEM gives no user SID' ($null -eq (Get-WatcherServiceUserSid -TaskName 'BluettiWatcher' -Ops $q2))
-        $r = Invoke-WatcherBrokerStep -Elevated $true -Root 'x' -Exchange 'y' -SourceExe $src -Sid '' -Prefix 'MyEco' -Ops $q2
+        $r = Invoke-WatcherBrokerStep -Elevated $true -Root 'x' -Exchange 'y' -SourceExe $src -Sha256 $srcSha -Sid '' -Prefix 'MyEco' -Ops $q2
         Check 'w1: elevated with no service user: not installed, named' (-not $r.ok -and $r.text -match 'service task''s user cannot be read') $r.text
 
         # the old GPU cap tasks, below, against a broker in its own temp folders
@@ -489,43 +521,43 @@ try {
 
         # when the broker registers, then the present old task goes and the missing one is not touched
         $deleted.Clear()
-        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix 'MyEco' -Ops (& $newOps)
+        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix 'MyEco' -Ops (& $newOps)
         Check 'old gpu: removed after the broker registered' ($r.ok -and ($deleted -join ',') -ceq 'MyEcoGpuCap') "$($r.text) | $($deleted -join ',')"
         Check 'old gpu: the removal is named' ($r.text -match "removed the old GPU task 'MyEcoGpuCap'") $r.text
         # when the broker registration fails, then the old tasks stay (the only GPU cap path left)
         $deleted.Clear()
-        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix 'MyEco' -Ops (& $newOps $false)
+        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix 'MyEco' -Ops (& $newOps $false)
         Check 'old gpu: kept when the broker was not registered' (-not $r.ok -and $deleted.Count -eq 0) "$($r.text) | $($deleted -join ',')"
         Check 'old gpu: kept is named' ($r.text -match 'old GPU tasks .*kept') $r.text
         # when the broker install throws, then the old tasks stay
         $deleted.Clear()
         $ops2 = & $newOps
         $ops2.Icacls = { param([string[]] $list) throw 'icacls failed' }
-        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix 'MyEco' -Ops $ops2
+        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix 'MyEco' -Ops $ops2
         Check 'old gpu: kept when the broker install threw' (-not $r.ok -and $deleted.Count -eq 0) $r.text
         # when the prefix is unknown, then nothing is removed and that is named
         $deleted.Clear()
-        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix $null -Ops (& $newOps)
+        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix $null -Ops (& $newOps)
         Check 'old gpu: no prefix, nothing removed' ($deleted.Count -eq 0 -and $r.text -match 'old GPU tasks') $r.text
         # when the removal fails, then it is named and the step fails
         $deleted.Clear()
-        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix 'MyEco' -Ops (& $newOps $true $false)
+        $r = Complete-WatcherBroker -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix 'MyEco' -Ops (& $newOps $true $false)
         Check 'old gpu: a failed removal fails the step, named' (-not $r.ok -and $r.text -match "could not remove the old GPU task 'MyEcoGpuCap'") $r.text
 
         # the normal install's broker step: not elevated = one line naming the elevated step, nothing registered, not a failure
         $deleted.Clear()
         $ops3 = & $newOps
-        $r = Invoke-WatcherBrokerStep -Elevated $false -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix 'MyEco' -Ops $ops3
+        $r = Invoke-WatcherBrokerStep -Elevated $false -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix 'MyEco' -Ops $ops3
         Check 'not elevated: ok (the service install decides the exit)' ($r.ok) $r.text
         Check 'not elevated: names the elevated step' ($r.text -match 'run install\.ps1 -Broker -Apply in an elevated shell') $r.text
         Check 'not elevated: no broker yet, nothing about a stale copy' ($r.text -notmatch 'stale') $r.text
         Check 'not elevated: nothing registered or removed' ($null -eq (& $ops3.Query 'BluettiWatcherBroker') -and $deleted.Count -eq 0)
         # an upgrade with the broker registered: its copy of the exe is stale until the elevated step runs
         $ops3.Query = { param($name) if ($name -ceq 'BluettiWatcherBroker') { '<Task>broker</Task>' } else { $null } }
-        $r = Invoke-WatcherBrokerStep -Elevated $false -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix 'MyEco' -Ops $ops3
+        $r = Invoke-WatcherBrokerStep -Elevated $false -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix 'MyEco' -Ops $ops3
         Check 'not elevated, broker registered: the copy is stale until the step runs' ($r.ok -and $r.text -match 'stale' -and $r.text -match 'install\.ps1 -Broker -Apply in an elevated shell') $r.text
         # elevated: the broker installed and the old GPU task removed
-        $r = Invoke-WatcherBrokerStep -Elevated $true -Root $root -Exchange $exchange -SourceExe $src -Sid $sid -Prefix 'MyEco' -Ops (& $newOps)
+        $r = Invoke-WatcherBrokerStep -Elevated $true -Root $root -Exchange $exchange -SourceExe $src -Sha256 $srcSha -Sid $sid -Prefix 'MyEco' -Ops (& $newOps)
         Check 'elevated: the broker installed, the old GPU task removed' ($r.ok -and ($deleted -join ',') -ceq 'MyEcoGpuCap') "$($r.text) | $($deleted -join ',')"
     }
 }
