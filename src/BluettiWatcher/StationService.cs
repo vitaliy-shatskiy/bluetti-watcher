@@ -116,14 +116,39 @@ internal sealed partial class StationService(StationConfig config, IStationReade
     {
         var next = _backoff.Failed(key, now);
         string text = $"{key} failed: {detail} - next try {Clock(next)}";
-        store.AddEvent(now, "action-failed", text);
+        AddEvent(now, "action-failed", text);
         log(text);
     }
+
+    private bool _storeFailing;
+
+    /// <summary>
+    /// A write to station.db, best effort (design.md §6): a full disk or an I/O error leaves the state in memory, the
+    /// actions and the hibernation running. Said once per streak of failures and once when writes work again.
+    /// </summary>
+    private void Persist(Action write)
+    {
+        try { write(); }
+        catch (System.Data.Common.DbException e)
+        {
+            if (!_storeFailing) log($"storage: write failed - {e.GetType().Name}: {e.Message}; the decision, actions and hibernate go on unsaved");
+            _storeFailing = true;
+            return;
+        }
+        if (_storeFailing) log("storage: writes work again");
+        _storeFailing = false;
+    }
+
+    private void AddEvent(DateTimeOffset at, string kind, string detail) => Persist(() => store.AddEvent(at, kind, detail));
+
+    private void AddReading(DateTimeOffset at, Reading? r, ReadingStatus status, string reason) => Persist(() => store.AddReading(at, r, status, reason));
+
+    private void SaveState() => Persist(() => store.SaveState(_state));
 
     private void Complete(StationAction a, DateTimeOffset now)
     {
         _state = StationDecision.Complete(_state, a, now);
-        store.SaveState(_state);
+        SaveState();
     }
 
     /// <summary>
@@ -185,7 +210,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
         if (extras?.TempMax is { } t) _stationTempMax = t;
         foreach (var e in events)
         {
-            store.AddEvent(now, e.Kind, e.Detail);
+            AddEvent(now, e.Kind, e.Detail);
             log(e.Detail);
             onState?.Fire(e.Kind);
         }
@@ -268,7 +293,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
             if (cut || s.Silent || s.Misses > 0 || s.Level != Level.Ok || _last is not null)
             {
                 _state = new StationState { Manual = s.Manual, ManualAt = s.ManualAt, ModePending = s.ModePending, ModeError = s.ModeError };
-                store.SaveState(_state);
+                SaveState();
                 (_last, _lastAt, _drain, _battery) = (null, null, null, null);
                 if (cut) onState?.CutEnded();
                 log($"every reading source is switched off: the decision state is reset{(cut ? " (the cut is cleared)" : "")}");
@@ -295,13 +320,13 @@ internal sealed partial class StationService(StationConfig config, IStationReade
             now = time.GetLocalNow();
             why = HibernateGuard.AfterRead(d, fresh, now, config);
             string rejected = fresh is null ? "" : StationDecision.Check(fresh, d.State, now, config);
-            store.AddReading(now, fresh, StatusOf(fresh, rejected), rejected);
+            AddReading(now, fresh, StatusOf(fresh, rejected), rejected);
         }
         (Reading, bool)? taken = fresh is null ? null : (fresh, StationDecision.Check(fresh, d.State, now, config).Length == 0);
-        if (why is not null) { store.AddEvent(now, RefusedKey, why); log($"hibernate: refused - {why}"); return taken; }
+        if (why is not null) { AddEvent(now, RefusedKey, why); log($"hibernate: refused - {why}"); return taken; }
         // The wake first: once shutdown runs nothing after it may. A wake that cannot be armed never holds this back.
         if (wake is not null) await wake.BeforeHibernateAsync(now, fresh!.Soc, ct);
-        store.AddEvent(now, HibernateKey, $"battery {Fmt(fresh!.Soc!.Value)} %, on battery");
+        AddEvent(now, HibernateKey, $"battery {Fmt(fresh!.Soc!.Value)} %, on battery");
         await RunHibernateAsync(now, ct);
         return taken;
     }
@@ -316,7 +341,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
         }
         if (!_backoff.Open(RefusedKey, now)) return true;
         var next = _backoff.Failed(RefusedKey, now);
-        store.AddEvent(now, RefusedKey, $"{why} - said again {Clock(next)}");
+        AddEvent(now, RefusedKey, $"{why} - said again {Clock(next)}");
         log($"hibernate: refused - {why}");
         return true;
     }
@@ -338,10 +363,10 @@ internal sealed partial class StationService(StationConfig config, IStationReade
             var fresh = await reader.ReadAsync(ct);
             now = time.GetLocalNow();
             string rejected = fresh is null ? "" : StationDecision.Check(fresh, _state, now, config);
-            store.AddReading(now, fresh, StatusOf(fresh, rejected), rejected);
+            AddReading(now, fresh, StatusOf(fresh, rejected), rejected);
             if (HibernateGuard.Fresh(fresh, _state, now, config) is { } refused)
             {
-                store.AddEvent(now, RefusedKey, $"{refused} (after the wake timer)");
+                AddEvent(now, RefusedKey, $"{refused} (after the wake timer)");
                 log($"hibernate: refused after the wake timer - {refused}");
                 if (fresh is not null && rejected.Length == 0) await wake!.AfterPollAsync(now, fresh, true, ct);   // mains on ends what the wake owed
                 return;
@@ -350,7 +375,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
         }
         await wake!.BeforeHibernateAsync(now, soc, ct);
         string why = RehibernateWhy(step, soc, wake.ReadWithin);
-        store.AddEvent(now, HibernateKey, why);
+        AddEvent(now, HibernateKey, why);
         log($"hibernate: {why}");
         await RunHibernateAsync(now, ct);
     }
@@ -370,12 +395,12 @@ internal sealed partial class StationService(StationConfig config, IStationReade
             return;
         }
         _state = before;
-        store.SaveState(_state);
+        SaveState();
         if (config.DryRun)
         {
             // Not a failure, but backed off like one: no fresh reading and no event at the poll rate.
             var next = _backoff.Failed(HibernateKey, now);
-            store.AddEvent(now, "hibernate-skipped", $"dry run - next try {Clock(next)}");
+            AddEvent(now, "hibernate-skipped", $"dry run - next try {Clock(next)}");
         }
         else Failed(HibernateKey, now, "shutdown /h");
     }
@@ -404,7 +429,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
             if (mode is ManualMode.Max or ManualMode.Eco && EmergencyHolds(await flagReader.ReadOffPoolAsync(now)))
             {
                 string held = mode == ManualMode.Max ? MaxHeldBack : EcoHeldBack;
-                store.AddEvent(now, "mode-refused", held);
+                AddEvent(now, "mode-refused", held);
                 return new ModeChange(false, 409, held, _state.Manual, _state.ModePending);
             }
             bool liftEco = mode == ManualMode.Auto && _state.Manual == ManualMode.Eco && !_state.Cut;
@@ -413,13 +438,13 @@ internal sealed partial class StationService(StationConfig config, IStationReade
             _state = StationDecision.SetManual(_state, mode, now);
             _state.ModePending = mode != ManualMode.Auto || liftEco ? mode : null;
             _state.ModeError = "";
-            store.SaveState(_state);
-            store.AddEvent(now, "mode", Lower(mode));
+            SaveState();
+            AddEvent(now, "mode", Lower(mode));
             // The latest press wins, never silently: the one it replaces before its command ran is on record.
             if (waiting is { } replaced && replaced != _state.ModePending)
             {
                 string text = $"{Lower(replaced)} replaced by {Lower(mode)} before it ran";
-                store.AddEvent(now, "mode-superseded", text);
+                AddEvent(now, "mode-superseded", text);
                 log($"mode: {text}");
             }
             // Auto after a pinned Max or Eco runs no command of its own: the battery rules decide, so the loop reads the
@@ -464,7 +489,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
                 ? await GatedAsync(key, now, () => actions.StationEcoAsync(ct))
                 : await GatedAsync(key, now, () => actions.LiftAsync(ct));
             if (r is null) { BackingOff(mode, key); return; }
-            if (!r.Ok && !r.DryRun) { _modeFailure[key] = r.LastLine; _state.ModeError = $"{mode}: {r.LastLine}"; store.SaveState(_state); return; }
+            if (!r.Ok && !r.DryRun) { _modeFailure[key] = r.LastLine; _state.ModeError = $"{mode}: {r.LastLine}"; SaveState(); return; }
             _modeFailure.Remove(key);
             // The page shows the flag the command wrote now, not the poll's of up to a minute ago.
             _flag = await flagReader.ReadOffPoolAsync(time.GetLocalNow());
@@ -472,8 +497,8 @@ internal sealed partial class StationService(StationConfig config, IStationReade
             if (r.Ok) onState?.Enter(mode == ManualMode.Eco ? StateActions.Eco : StateActions.Normal);
             _state.ModePending = null;
             _state.ModeError = "";
-            store.SaveState(_state);
-            store.AddEvent(now, "mode-applied", Lower(mode) + (r.DryRun ? " (dry run)" : ""));
+            SaveState();
+            AddEvent(now, "mode-applied", Lower(mode) + (r.DryRun ? " (dry run)" : ""));
         }
         finally
         {
@@ -488,8 +513,8 @@ internal sealed partial class StationService(StationConfig config, IStationReade
         if (_state.Manual == mode && mode != ManualMode.Auto) _state = StationDecision.SetManual(_state, ManualMode.Auto, now);
         _state.ModePending = null;
         _state.ModeError = mode switch { ManualMode.Max => MaxHeldBack, ManualMode.Eco => EcoHeldBack, _ => AutoLiftHeldBack };
-        store.SaveState(_state);
-        store.AddEvent(now, "mode-refused", _state.ModeError);
+        SaveState();
+        AddEvent(now, "mode-refused", _state.ModeError);
     }
 
     /// <summary>A lift with the flag unreadable: refused, kept pending and retried with the backoff. Under the gate.</summary>
@@ -498,7 +523,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
         if (!_backoff.Open(ModeLiftKey, now)) { BackingOff(mode, ModeLiftKey); return; }
         _state.ModeError = $"{mode}: {FlagUnreadable}";
         _modeFailure[ModeLiftKey] = FlagUnreadable;
-        store.SaveState(_state);
+        SaveState();
         Failed(ModeLiftKey, now, FlagUnreadable);
     }
 
@@ -539,7 +564,7 @@ internal sealed partial class StationService(StationConfig config, IStationReade
     {
         if (_backoff.NextAt(key) is not { } next) return;
         _state.ModeError = $"{mode}: {(_modeFailure.TryGetValue(key, out var last) ? last : "failed")} - retry at {Clock(next)}";
-        store.SaveState(_state);
+        SaveState();
     }
 
     private long _planEpoch;

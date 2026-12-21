@@ -92,7 +92,9 @@ port's lock past `lockWaitSec`); 3 `winsqlite3.dll` missing or older than 3.24.0
   max(`socJumpFloor`, `socRatePerMin` x elapsed minutes) of the last accepted one. A rejected reading is stored with
   its reason and never used for a level or timer.
 - A gap over `maxGapSec` between accepted readings resets the decision state (cut, levels, timers, streaks).
-  Plausibility still applies across it: the allowance grows with the elapsed time.
+  Plausibility still applies across it: the allowance grows with the elapsed time. A config whose `maxGapSec` is
+  under 3 x the longer poll interval, or with an interval under 1 s, is refused at start (exit 2): one missed reading
+  would start the state over and a cut would never begin.
 - **Rebase:** three rejected readings in a row that agree within the rate make the newest the baseline. A rebased
   reading only moves the baseline: it never counts toward or breaks a level, advances no mains timer and writes no
   battery report. The latest rebase in a cut is remembered until mains is confirmed back, gap resets included, and
@@ -287,6 +289,9 @@ Levels apply always, manual Max included.
 - **Hibernate** only on battery, at or under `hibernateAt`, at least `hibernateAfterWarnSec` after the warning in the
   same cut, and only after a fresh reading taken right before acting agrees. It depends only on readings and time:
   a failed flag write, emergency or stop never holds it back; the warning counts once attempted.
+- **Storage is best effort on this path:** a station.db write that fails (a full disk, an I/O error) leaves the
+  reading, the state and the events unsaved, while the decision, its state in memory, eco, emergency, the battery
+  flag and hibernate go on. `service.log` says it once per streak of failures and once when writes work again.
 - **Rebase rule:** while a rebase is remembered, hibernate needs `rebaseHibernateConfirmSec` of agreeing readings at
   or under `hibernateAt`, counted from the later of the streak's start and the latest rebase; each reading adds at
   most twice the poll interval. A station that keeps rebasing never hibernates the PC (known cost). One
