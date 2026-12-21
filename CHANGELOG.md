@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-21
+
 ### Changed
 
 - `power-mode eco` under the `v2` engine is a mode selection with an end time: the running service applies it and goes
