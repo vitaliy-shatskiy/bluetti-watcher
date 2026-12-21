@@ -222,7 +222,8 @@ internal sealed partial class StationApi(StationConfig config, StationService se
         Num(w, "outDc", row.OutDc);
         Num(w, "volt", row.Volt);
         Num(w, "hz", row.Hz, 2);
-        w.WriteBoolean("mains", row.Mains >= 0.5);
+        if (row.Mains is { } mains) w.WriteBoolean("mains", mains >= 0.5);
+        else w.WriteNull("mains");
         w.WriteEndObject();
     }
 

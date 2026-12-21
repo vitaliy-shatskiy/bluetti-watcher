@@ -52,7 +52,7 @@ internal static class RuntimeEstimator
             var r = rows[i];
             if (r.At > nowSec) continue;   // ahead of the clock (a step back): not evidence
             if (r.At < from) break;
-            if (r.Mains >= 0.5 || r.Soc is not { } soc || !double.IsFinite(soc)) break;
+            if (r.Mains is not < 0.5 || r.Soc is not { } soc || !double.IsFinite(soc)) break;   // mains, or unknown: not the cut's run
             if (run.Count > 0 && run[^1].At - r.At > c.MaxGapSec) break;
             run.Add(r);
         }

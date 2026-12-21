@@ -417,7 +417,7 @@ public sealed class RuntimeEstimatorTests : IDisposable
         return new StationStore(Path.Combine(dir, "station.db"));
     }
 
-    private static (long, double?, double?, double?, double?, double?, double) Key(HistoryRow r) => (r.At, r.Soc, r.InAc, r.InDc, r.OutAc, r.OutDc, r.Mains);
+    private static (long, double?, double?, double?, double?, double?, double?) Key(HistoryRow r) => (r.At, r.Soc, r.InAc, r.InDc, r.OutAc, r.OutDc, r.Mains);
 
     [Fact]
     public void Readings_match_the_history_at_step_1_for_status_aggregates_missing_soc_order_and_limit()
