@@ -52,9 +52,9 @@ public sealed class PowerModeSwitchTests : IDisposable
     {
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["POWER_MODE_POWERCFG"] = @"C:\Users\u\evil.exe",
-            ["POWER_MODE_SCHTASKS"] = @"C:\Users\u\evil.exe",
-            ["POWER_MODE_NVIDIASMI"] = @"C:\Users\u\evil.exe",
+            ["POWER_MODE_POWERCFG"] = @"D:\stand-in\evil.exe",
+            ["POWER_MODE_SCHTASKS"] = @"D:\stand-in\evil.exe",
+            ["POWER_MODE_NVIDIASMI"] = @"D:\stand-in\evil.exe",
             ["POWER_MODE_ELEVATED"] = claimElevated ? "1" : "0",
         };
         if (test) env["POWER_MODE_TEST"] = "1";
@@ -82,7 +82,7 @@ public sealed class PowerModeSwitchTests : IDisposable
     {
         bool real = RealElevation();
         using var sw = new PowerModeSwitch(SeamEnv(test: true, claimElevated: !real), TextWriter.Null);
-        Assert.Equal(@"C:\Users\u\evil.exe", sw.StandIn("POWER_MODE_POWERCFG"));
+        Assert.Equal(@"D:\stand-in\evil.exe", sw.StandIn("POWER_MODE_POWERCFG"));
         Assert.Equal(!real, sw.Elevated);
     }
 
