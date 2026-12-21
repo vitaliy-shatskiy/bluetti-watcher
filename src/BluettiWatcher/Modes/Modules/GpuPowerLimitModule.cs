@@ -79,6 +79,11 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
         return [new ResourceIntent($"gpu/{JsonNumber.Text(settings["gpu"])}/powerLimit", target)];
     }
 
+    /// <summary>The limit of the first GPU (the one the power-mode switch caps) set to <paramref name="watts"/>.</summary>
+    public static ResourceIntent FirstGpu(double watts) => new(FirstGpuKey, new JsonObject { [WattsKey] = watts });
+
+    public const string FirstGpuKey = "gpu/0/powerLimit";
+
     private static string? GpuOf(string key)
     {
         var parts = key.Split('/');

@@ -234,7 +234,7 @@ internal sealed partial class PowerModeSwitch
         string text;
         try { text = ReadText(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { Skip(e); return null; }
-        return ParseFlag(text, flag, DateTimeOffset.Now);
+        return ParseFlag(text, flag, Now);
     }
 
     private static bool TryTime(object? value, out string text, out DateTimeOffset at)
@@ -363,7 +363,7 @@ internal sealed partial class PowerModeSwitch
     /// </summary>
     private PmFlag WriteFlag(string path, PmWrite f)
     {
-        var now = DateTimeOffset.Now;
+        var now = Now;
         string since = Iso(now);
         if (f.Since.Length > 0)
         {
@@ -417,7 +417,7 @@ internal sealed partial class PowerModeSwitch
     {
         if (string.Equals(flag.Mode, "emergency", StringComparison.Ordinal))
         {
-            string over = flag.Replaced is { } r && r.UntilAt > DateTimeOffset.Now ? $" (over the user's eco until {FormatTime(r.UntilAt)})" : "";
+            string over = flag.Replaced is { } r && r.UntilAt > Now ? $" (over the user's eco until {FormatTime(r.UntilAt)})" : "";
             return $"power mode: EMERGENCY since {FormatTime(flag.At!.Value)}{over}";
         }
         if (string.Equals(flag.Mode, "eco", StringComparison.Ordinal) && flag.UntilAt is null) return $"power mode: ECO since {FormatTime(flag.At!.Value)} while mains is off (station; everything else as usual)";

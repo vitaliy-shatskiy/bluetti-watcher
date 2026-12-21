@@ -9,11 +9,15 @@ internal sealed class FakeFlagWriter : IFlagWordWriter
     public List<FlagWord> Written { get; } = [];
     public string Fail { get; set; } = "";
 
-    public Task<string> WriteAsync(FlagWord word, CancellationToken ct)
+    public Task<string> WriteAsync(FlagWordWrite write, CancellationToken ct)
     {
-        if (Fail.Length == 0) Written.Add(word);
+        if (Fail.Length == 0) Written.Add(write.Word);
         return Task.FromResult(Fail);
     }
+
+    public Task<PmFlag?> ReadAsync(CancellationToken ct) => Task.FromResult<PmFlag?>(null);
+
+    public Task<string> SettleAsync(PmFlag seen, DebtStep plan, DebtStep gpu, CancellationToken ct) => Task.FromResult("");
 }
 
 public sealed class ModesStorageTests : IDisposable

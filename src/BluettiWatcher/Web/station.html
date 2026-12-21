@@ -352,6 +352,7 @@ en: {
   modeNormal: "Normal",
   modeMore: "More modes",
   modeAutoIs: "Auto picked {m}",
+  modeUntil: "{m} until {at}",
   modeAutoTip: "Eco during a power cut",
   modeEco: "Eco",
   modeEcoTip: "Eco now",
@@ -970,6 +971,7 @@ uk: {
   modeNormal: "Звичайний",
   modeMore: "Інші режими",
   modeAutoIs: "Авто обрав {m}",
+  modeUntil: "{m} до {at}",
   modeAutoTip: "Еко-режим під час відключення",
   modeEco: "Еко",
   modeEcoTip: "Еко-режим зараз",
@@ -2850,7 +2852,8 @@ const MODE_SEG_MAX = 4;
 function modeChoice(v, press) {
   const sel = ((v && v.settings) || {}).selection || {};
   const chosen = press || (sel.kind === 'manual' ? sel.manualModeId : 'auto');
-  return { chosen, applying: press || (v && v.switching) || (v && v.pending ? chosen : null) || null, autoTo: sel.autoModeId || (v && v.activeModeId) || null };
+  return { chosen, applying: press || (v && v.switching) || (v && v.pending ? chosen : null) || null, autoTo: sel.autoModeId || (v && v.activeModeId) || null,
+    until: (!press && sel.kind === 'manual' && sel.until) || null };
 }
 // A built-in mode under its own name speaks the page's language; a renamed or custom one keeps the user's name.
 function modeName(m) {
@@ -2890,7 +2893,8 @@ function paintModesV2() {
   if (selError && selDownView && selDownView !== v) selError = '';   // the service answered since
   const name = (id) => (items.find((m) => m.id === id) || { name: id }).name, line = $('modeLine');
   const l = selError ? ['bad', selError] : c.applying ? ['pend', t('modeApplying', { m: name(c.applying) })]
-    : c.chosen === 'auto' && c.autoTo ? ['', t('modeAutoIs', { m: name(c.autoTo) })] : ['', ''];
+    : c.chosen === 'auto' && c.autoTo ? ['', t('modeAutoIs', { m: name(c.autoTo) })]
+    : c.until ? ['', t('modeUntil', { m: name(c.chosen), at: hm(c.until) })] : ['', ''];
   if (line.textContent !== l[1]) line.textContent = l[1];
   setAttr(line, 'class', `hint ${l[0]}`.trim());
   if (line.hidden) line.hidden = false;   // the line keeps its height: the header does not jump when it fills

@@ -512,10 +512,13 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
    journal after a restart (`IRecallsWrites`). `rgb.lighting` starts a headless `OpenRGB.exe --server
    --noautoconnect` on a write when no server answers and leaves it running; OpenRGB.exe comes from
    `modes.openRgbPath` or the install folders, never from a mode.
-3. **Selection:** a manual pick holds until Auto. Auto takes the first rule whose condition holds: `mainsOffFor` /
-   `mainsOnFor` (confirmed mains), `socBelow`, `cutWithin` (the DTEK module's next outage; never when the module is
-   off; inside a running window it is due now unless mains came back after the window began, then the next window), `timeWindow` (local, may wrap midnight). A rule in force keeps matching within its hysteresis; with none
-   matching, the last mode stays; unknown inputs match nothing. Defaults reproduce section 5.
+3. **Selection:** a manual pick holds until Auto. `power-mode eco` is a pick of Eco with an end (`until`, saved with
+   the settings): at it, at once by a timer and at the first poll (or loop pass with nothing to poll) after a restart or
+   a sleep, Auto chooses again. An end more than 25 hours ahead (a clock set back) is dropped. Auto takes the first rule
+   whose condition holds: `mainsOffFor` / `mainsOnFor` (confirmed mains), `socBelow`, `cutWithin` (the DTEK module's
+   next outage; never when the module is off; inside a running window it is due now unless mains came back after the
+   window began, then the next window), `timeWindow` (local, may wrap midnight). A rule in force keeps matching within
+   its hysteresis; with none matching, the last mode stays; unknown inputs match nothing. Defaults reproduce section 5.
 4. **Battery emergency** overrides: the mode's actions stay and the engine never writes over the flag's `emergency`
    while the emergency level holds in the current cut.
 5. **Reconciler:** each poll and after each API change, per resource: read (a failed read writes and claims nothing);
@@ -543,6 +546,29 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
    and defaults run in memory.
 8. **Flag:** the active mode's word goes through the switch's own flag code, so flag readers are unchanged. The
    station's eco and mains-back run no switch command under `v2`; the emergency and the battery report still do.
+   - The engine is the one writer of plan, GPU limit and flag. A manual eco is written `mode` eco, `until`, `by`
+     `station`, no `source` and nothing owed: the journal holds what to put back.
+   - The service publishes its port, process id and start time in `power-mode.service.json` beside the flag while it runs
+     (not in a dry run, not under `legacy`). `power-mode eco`, `off` and `end` ask it (`POST /api/power-mode`), wait until
+     the change ran, and report what the flag then says. A process that is gone (a file a crash left, whoever has its port
+     or id now), nothing listening, or not this flag's service: the direct command. No answer, or still applying:
+     `COULD NOT CONFIRM`, exit 2, and no second writer.
+   - A program the service starts carries `BLUETTI_WATCHER_CHILD`: `eco`, `off` and `end` from there are refused at once,
+     since the change that runs the program waits for it. What that program starts inherits the mark.
+   - `off` and an eco's end release the selection even when `modes.json` cannot be saved; a restart then reads the old one.
+   - **Take-over**, at start, on each poll and before each change: an eco in the flag that the engine did not write (the
+     service was down, an older command line) becomes the selection with its end; an Eco picked on the page stays. Its
+     debt leaves the flag: a setting the engine owns is the journal's; any other is paid back, the GPU limit through the
+     engine's own module first, then through the switch. One that cannot be paid stays owed and is tried again after 5
+     minutes. The end task is removed. What an `end` or `off` past the service returned during Eco is applied again while
+     Eco is the mode: that return is not a person's change. An `off` written past the service releases the selection,
+     unless it is the one the flag held when the eco was chosen (no times compared: a clock can step back). A flag write
+     meets an eco typed since: that eco is taken over, never overwritten. A settle is waited for to its end, and a change
+     refused after a take-over still applies what was taken over.
+   - An emergency switched on by hand stays until its `off`; the take-over waits for it, and an eco that ends under it
+     writes nothing over it. An emergency that begins while a manual eco is applied or ended is left, whoever switched it
+     on. A station emergency the flag lost to a word of the service is written again at the next poll; one switched off by
+     hand is not.
 9. **Policy warnings:** a saved mode answers with the entries the broker policy does not allow and the elevated
    command that allows each.
 10. **Page:** the header switch picks Auto or a mode. The Power modes panel (only under `v2`; `/#modes`) shows each

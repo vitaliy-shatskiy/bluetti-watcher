@@ -24,10 +24,10 @@ public sealed partial class PageI18nTests
             """;
         using var doc = JsonDocument.Parse(RunScript(script));
         var got = doc.RootElement.EnumerateArray().Select(e => e.GetRawText()).ToArray();
-        Assert.Equal("""{"chosen":"eco","applying":null,"autoTo":"normal"}""", got[0]);   // the owner's Eco click stays Eco
-        Assert.Equal("""{"chosen":"auto","applying":null,"autoTo":"eco"}""", got[1]);
-        Assert.Equal("""{"chosen":"max","applying":"max","autoTo":"eco"}""", got[2]);    // a press in flight: pressed and switching
-        Assert.Equal("""{"chosen":"max","applying":"max","autoTo":"eco"}""", got[3]);    // a 202 still switching
+        Assert.Equal("""{"chosen":"eco","applying":null,"autoTo":"normal","until":null}""", got[0]);   // the owner's Eco click stays Eco
+        Assert.Equal("""{"chosen":"auto","applying":null,"autoTo":"eco","until":null}""", got[1]);
+        Assert.Equal("""{"chosen":"max","applying":"max","autoTo":"eco","until":null}""", got[2]);    // a press in flight: pressed and switching
+        Assert.Equal("""{"chosen":"max","applying":"max","autoTo":"eco","until":null}""", got[3]);    // a 202 still switching
     }
 
     /// <summary>A minimal DOM: elements with attributes, children and a count of every attribute write.</summary>
@@ -87,6 +87,36 @@ public sealed partial class PageI18nTests
         Assert.Equal("""["eco"]""", r.GetProperty("picked").GetRawText());   // the header goes through the panel's select
         Assert.Equal(2, r.GetProperty("changed").GetInt32());   // only the two buttons whose state changed
         Assert.Equal("""["eco"]""", r.GetProperty("pressed").GetRawText());
+    }
+
+    [Fact]
+    public void PaintModesV2_ManualEcoWithAnEnd_LineSaysUntilWhen()
+    {
+        string page = Page();
+        string script = $$"""
+            {{HeaderDom}}
+            var lang = 'en', mpPress = null, selError = '';
+            var mpView = { activeModeId: 'eco', switching: '', pending: false, settings: { selection: { kind: 'manual', manualModeId: 'eco', autoModeId: 'normal', until: '2026-12-01T21:30:00' },
+              modes: [{ id: 'normal', name: 'Normal', builtIn: true }, { id: 'eco', name: 'Eco', builtIn: true }] } };
+            function mpModes() { return mpView.settings.modes; }
+            function mpSelect() {}
+            {{Const(page, "MODE_BUILT_IN")}}
+            {{Const(page, "MODE_SEG_MAX")}}
+            {{Const(page, "pad")}}
+            {{Const(page, "hm")}}
+            eval({{Js(FunctionText(page, "modeChoice"))}});
+            eval({{Js(FunctionText(page, "modeName"))}});
+            eval({{Js(FunctionText(page, "setAttr"))}});
+            eval({{Js(FunctionText(page, "paintModesV2"))}});
+            paintModesV2();
+            const timed = els.modeLine.textContent;
+            mpView.settings.selection = { kind: 'manual', manualModeId: 'eco', autoModeId: 'normal' };
+            paintModesV2();
+            console.log(JSON.stringify([timed, els.modeLine.textContent]));
+            """;
+        using var doc = JsonDocument.Parse(RunScript(script));
+        Assert.Equal("""modeUntil{"m":"modeEco","at":"21:30"}""", doc.RootElement[0].GetString());
+        Assert.Equal("", doc.RootElement[1].GetString());   // held with no end: nothing to say
     }
 
     [Fact]
