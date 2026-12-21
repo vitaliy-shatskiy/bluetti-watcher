@@ -72,9 +72,9 @@ line. An invalid value stops the command with exit 2.
 | Variable | Default | Names |
 |---|---|---|
 | `POWER_MODE_FILE` | the service's flag from `%LOCALAPPDATA%\bluetti-watcher\config.json` (`powerMode.flagPath`), else `%ProgramData%\BluettiWatcher\power-mode.json` | The flag file. |
-| `POWER_MODE_MUTEX` | `Local\BluettiWatcherPowerMode` | The named mutex every writer holds. `Local\` or `Global\` plus 1-100 letters, digits, `_ . -`. |
-| `POWER_MODE_TASK_PREFIX` | `BluettiWatcherEco` | The tasks `<prefix>End`, `<prefix>GpuCap`, `<prefix>GpuRestore`. 1-100 letters, digits, `_ . -`. |
-| `POWER_MODE_EXTRA_READERS` | none | Comma list of local accounts that may read, never write, the flag folder. Each 1-64 letters, digits, spaces, `_ . -`; no domain part. |
+| `POWER_MODE_MUTEX` | `powerMode.mutex` of that config.json, else `Local\BluettiWatcherPowerMode` | The named mutex every writer holds. `Local\` or `Global\` plus 1-100 letters, digits, `_ . -`. |
+| `POWER_MODE_TASK_PREFIX` | `powerMode.taskPrefix` of that config.json, else `BluettiWatcherEco` | The tasks `<prefix>End`, `<prefix>GpuCap`, `<prefix>GpuRestore`. 1-100 letters, digits, `_ . -`. |
+| `POWER_MODE_EXTRA_READERS` | `powerMode.extraReaders` of that config.json, else none | Comma list of local accounts that may read, never write, the flag folder. Each 1-64 letters, digits, spaces, `_ . -`; no domain part. |
 
 `power-mode.config.json` beside the flag file (optional):
 

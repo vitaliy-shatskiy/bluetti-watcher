@@ -11,6 +11,9 @@ The release notes on GitHub are this file's section for the tag.
 - `power-mode` commands on a PC whose `config.json` names another flag file (`powerMode.flagPath`) read and wrote the
   default flag instead: `status` said normal while the service held eco, and `eco` and `off` did not reach the running
   service but switched the PC themselves. Without `POWER_MODE_FILE` the commands now take the flag the service uses.
+- With `powerMode.extraReaders` set, `power-mode status` called the service's flag not valid, `eco` could not confirm
+  what the service did, and `off` refused the flag folder. The commands now take the mutex, task prefix and extra
+  readers from `config.json` as well; a `POWER_MODE_*` variable that is set still wins.
 
 ## [2.0.5] - 2026-12-21
 
