@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-21
+
 ### Fixed
 
 - Hours filled from the cloud history while the PC was off showed as "no power" although mains was on: a full station
