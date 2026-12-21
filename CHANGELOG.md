@@ -6,6 +6,12 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- `power-mode` commands on a PC whose `config.json` names another flag file (`powerMode.flagPath`) read and wrote the
+  default flag instead: `status` said normal while the service held eco, and `eco` and `off` did not reach the running
+  service but switched the PC themselves. Without `POWER_MODE_FILE` the commands now take the flag the service uses.
+
 ## [2.0.5] - 2026-12-21
 
 ### Changed
