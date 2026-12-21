@@ -38,7 +38,10 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
     /// <summary>Keys the person took over during this activation: not written again until the mode is entered anew.</summary>
     private readonly HashSet<string> _relinquished = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ResourceStatus> _restores = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ModuleAvailability> _available = new(StringComparer.Ordinal);
+    /// <summary>Per type: the last answer; a "no" is asked again after <c>RetryAt</c>, the pause growing as a failing write's.</summary>
+    private readonly Dictionary<string, (ModuleAvailability Answer, int Fails, DateTimeOffset RetryAt)> _available = new(StringComparer.Ordinal);
+    /// <summary>Owned keys a reboot reset since their write, not read since the restart: a different read is no hand change.</summary>
+    private readonly HashSet<string> _rebooted = new(StringComparer.Ordinal);
     /// <summary>Statuses of <see cref="IChecksOnTransition"/> resources settled in this activation: not read again until the mode changes.</summary>
     private readonly Dictionary<string, (ActionStatus, string)> _checked = new(StringComparer.Ordinal);
     private string? _activeModeId;
@@ -50,21 +53,24 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
 
     /// <summary>
     /// Rebuilds ownership from the journal, before any new write. A token resource (a pause, a hold) written before
-    /// <paramref name="bootAt"/> did not survive the reboot and is let go; persistent resources stay owned and are checked
-    /// against what they read on the next pass.
+    /// <paramref name="bootAt"/> did not survive the reboot and is let go; one the reboot resets (<see cref="IResetByReboot"/>)
+    /// stays owned and is written again if it reads different; persistent resources stay owned and are checked against what
+    /// they read on the next pass.
     /// </summary>
     public void Replay(IReadOnlyList<JournalRecord> records, DateTimeOffset bootAt)
     {
         ArgumentNullException.ThrowIfNull(records);
         _owned.Clear();
+        _rebooted.Clear();
         foreach (var r in records) ReplayRecord(r);
         // a resource of a type this build removed has no module left to restore it with: let go, never a restore failure
         foreach (var own in _owned.Values.Where(o => RetiredActions.TypeIds.Contains(o.TypeId)).ToList())
             Close(own, JournalKind.Dropped, "the action type was removed");
         foreach (var own in _owned.Values.Where(o => o.At < bootAt).ToList())
         {
-            if (registry.TryGet(own.TypeId, out var m) && m.Descriptor.Restoration == RestorationClass.Token)
-                Close(own, JournalKind.Relinquished, "runtime state did not survive the reboot");
+            if (!registry.TryGet(own.TypeId, out var m)) continue;
+            if (m.Descriptor.Restoration == RestorationClass.Token) Close(own, JournalKind.Relinquished, "runtime state did not survive the reboot");
+            else if (m is IResetByReboot reset && reset.ResetByReboot(own.Key)) _rebooted.Add(own.Key);
         }
         if (dryRun is not null) RememberOwned();
         foreach (var own in _owned.Values.Where(o => o.Applied))
@@ -118,16 +124,18 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
 
         var wanted = new Dictionary<string, (int Action, IActionModule Module, ResourceIntent Intent, bool Enforce)>(StringComparer.Ordinal);
         var perAction = new List<(int Index, string TypeId, List<(ActionStatus, string)> Keys)>();
+        // Types the mode wants but cannot run now: what they own is neither restored nor given up while the mode holds.
+        var held = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < target.Actions.Count; i++)
         {
             var a = target.Actions[i];
             if (!a.Enabled) continue;
             var keys = new List<(ActionStatus, string)>();
             perAction.Add((i, a.TypeId, keys));
-            await ExpandActionAsync(i, a, wanted, keys, ct);
+            if (!await ExpandActionAsync(i, a, wanted, keys, ct)) held.Add(a.TypeId);
         }
 
-        foreach (var own in _owned.Values.Where(o => !wanted.ContainsKey(o.Key)).ToList()) await RestoreAsync(own, ct);
+        foreach (var own in _owned.Values.Where(o => !wanted.ContainsKey(o.Key) && !held.Contains(o.TypeId)).ToList()) await RestoreAsync(own, ct);
 
         foreach (var (key, w) in wanted)
         {
@@ -159,26 +167,32 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
             _restores.Remove(key);
     }
 
-    /// <summary>Action <paramref name="index"/>'s resources added to <paramref name="wanted"/>; what stops it lands in <paramref name="keys"/>.</summary>
-    private async Task ExpandActionAsync(int index, ModeAction a, Dictionary<string, (int Action, IActionModule Module, ResourceIntent Intent, bool Enforce)> wanted,
+    /// <summary>
+    /// Action <paramref name="index"/>'s resources added to <paramref name="wanted"/>; what stops it lands in <paramref name="keys"/>.
+    /// False = its module cannot run now.
+    /// </summary>
+    private async Task<bool> ExpandActionAsync(int index, ModeAction a, Dictionary<string, (int Action, IActionModule Module, ResourceIntent Intent, bool Enforce)> wanted,
         List<(ActionStatus, string)> keys, CancellationToken ct)
     {
-        if (await AvailabilityAsync(a.TypeId, ct) is { Available: false } no) { keys.Add((ActionStatus.Unsupported, no.Reason)); return; }
+        if (await AvailabilityAsync(a.TypeId, ct) is { Available: false } no) { keys.Add((ActionStatus.Unsupported, no.Reason)); return false; }
         registry.TryGet(a.TypeId, out var module);
         IReadOnlyList<ResourceIntent> intents;
         try { intents = module.Expand(a.Settings); }
-        catch (Exception e) when (e is not OperationCanceledException) { keys.Add((ActionStatus.Failed, $"settings: {e.Message}")); return; }
+        catch (Exception e) when (e is not OperationCanceledException) { keys.Add((ActionStatus.Failed, $"settings: {e.Message}")); return true; }
         foreach (var intent in intents)
         {
             if (wanted.TryGetValue(intent.Key, out var first))
                 keys.Add((ActionStatus.Failed, $"{intent.Key} is already set by action {(first.Action + 1).ToString(CultureInfo.InvariantCulture)}"));
             else wanted[intent.Key] = (index, module, intent, a.Enforce);
         }
+        return true;
     }
 
+    /// <summary>A "yes" holds for the activation; a "no" is asked again after a pause, so a probe that fails late (nvidia-smi, DDC) never runs at every poll.</summary>
     private async Task<ModuleAvailability> AvailabilityAsync(string typeId, CancellationToken ct)
     {
-        if (_available.TryGetValue(typeId, out var known)) return known;
+        var now = time.GetUtcNow();
+        if (_available.TryGetValue(typeId, out var known) && (known.Answer.Available || now < known.RetryAt)) return known.Answer;
         ModuleAvailability a;
         if (!registry.TryGet(typeId, out var m)) a = ModuleAvailability.No($"unknown action type {typeId}");
         else
@@ -186,13 +200,17 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
             try { a = await m.AvailableAsync(ct); }
             catch (Exception e) when (e is not OperationCanceledException) { a = ModuleAvailability.No(e.Message); }
         }
-        _available[typeId] = a;
+        int fails = a.Available ? 0 : known.Fails + 1;
+        _available[typeId] = (a, fails, a.Available ? now : now + RetryPause(fails));
         return a;
     }
 
+    /// <summary>The pause after the <paramref name="fails"/>-th failure in a row: 1, 2, 4 ... minutes up to <see cref="MaxRetryPause"/>.</summary>
+    private static TimeSpan RetryPause(int fails) => TimeSpan.FromMinutes(Math.Min(MaxRetryPause.TotalMinutes, Math.Pow(2, Math.Min(fails - 1, 16))));
+
     /// <summary>An action that cannot run carries its module's reason code, for the page to word.</summary>
     private ActionReport WithCode(ActionReport r) =>
-        r.Status == ActionStatus.Unsupported && _available.TryGetValue(r.TypeId, out var a) && a.Code is not null ? r with { Code = a.Code } : r;
+        r.Status == ActionStatus.Unsupported && _available.TryGetValue(r.TypeId, out var a) && a.Answer.Code is not null ? r with { Code = a.Answer.Code } : r;
 
     /// <summary>The most telling status of an action's resources wins: a failure over a hand change over an unknown.</summary>
     private static ActionReport Aggregate(int index, string typeId, List<(ActionStatus Status, string Detail)> keys)
@@ -235,6 +253,7 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
         string key = intent.Key;
         if (!own.Applied) return (ActionStatus.Unknown, $"{key}: an earlier write is not settled");
         bool sameMode = string.Equals(own.ModeId, modeId, StringComparison.Ordinal);
+        bool rebooted = _rebooted.Remove(key);   // only the first read after the restart: a change after it is a person's
         if (Same(m, key, current, own.Written))
         {
             if (Same(m, key, own.Written, intent.Target))
@@ -244,7 +263,7 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
             }
             return await WriteAsync(modeId, m, intent, own.Before, own, ct);
         }
-        if (sameMode && enforce) return await WriteAsync(modeId, m, intent, own.Before, own, ct);
+        if ((sameMode && enforce) || rebooted) return await WriteAsync(modeId, m, intent, own.Before, own, ct);
         Close(own, JournalKind.Relinquished, "changed by hand");
         if (!sameMode) return null;
         _relinquished.Add(key);
@@ -268,8 +287,7 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
             // Each failure doubles the pause before the next try: a write that cannot succeed costs a few journal lines
             // an hour, not two a poll.
             int fails = _failing.TryGetValue(intent.Key, out var was) ? was.Fails + 1 : 1;
-            var pause = TimeSpan.FromMinutes(Math.Min(MaxRetryPause.TotalMinutes, Math.Pow(2, Math.Min(fails - 1, 16))));
-            _failing[intent.Key] = (fails, now + pause, res.Error);
+            _failing[intent.Key] = (fails, now + RetryPause(fails), res.Error);
             if (_alerted.Add(intent.Key)) onEvent?.Invoke("action-failed", $"{intent.Key}: {res.Error}");
             return (ActionStatus.Failed, $"{intent.Key}: {res.Error}");   // stays open: the next pass reads what it did
         }
@@ -292,8 +310,10 @@ internal sealed class ModeReconciler(ModuleRegistry registry, ModeJournal journa
         if (m.Descriptor.Restoration == RestorationClass.Irreversible) { Close(own, JournalKind.Dropped, "irreversible"); return; }
         var read = await ReadAsync(m, own.Key, ct);
         if (!read.Ok) { RestoreFailed(own, read.Error); return; }
+        bool rebooted = _rebooted.Remove(own.Key);
         if (!Same(m, own.Key, read.Value, own.Written))
         {
+            if (rebooted) { Close(own, JournalKind.Dropped, "reset by the reboot"); _restores.Remove(own.Key); return; }
             Close(own, JournalKind.Relinquished, "changed by hand");
             _restores[own.Key] = new ResourceStatus(own.Key, own.TypeId, ActionStatus.Relinquished, "changed by hand: not restored");
             onEvent?.Invoke("mode-drift", $"{own.Key} changed by hand: not restored");

@@ -293,6 +293,117 @@ public sealed class ModeReconcilerTests : IDisposable
         Assert.Empty(r.Owned);
     }
 
+    private FakeModule Gpu => (FakeModule)_registry.All[1];
+
+    /// <summary>A restart after a reboot that came after every write journaled so far.</summary>
+    private ModeReconciler AfterReboot()
+    {
+        var j = new ModeJournal(JournalPath);
+        var r = new ModeReconciler(_registry, j, _clock, (k, d) => _events.Add($"{k}: {d}"));
+        r.Replay(j.Load().Records, bootAt: _clock.Now.AddMinutes(1));
+        return r;
+    }
+
+    [Fact]
+    public async Task Restart_ModuleUnavailableWhileItsModeHolds_KeepsTheWriteOwnedAndUnrestored()
+    {
+        await New().ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        Gpu.Unavailable = true;   // nvidia-smi does not answer on the first polls after the restart
+        var r = New();
+
+        for (int i = 0; i < 5; i++)
+        {
+            await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+            _clock.Now = _clock.Now.AddMinutes(5);
+        }
+
+        Assert.Equal("150", _m.Text("gpu/0"));       // the baseline is not written back while eco still wants the limit
+        Assert.True(r.Owned.ContainsKey("gpu/0"));   // nor is the write given up
+        Assert.Empty(r.Snapshot.Restores);
+        Assert.Equal(ActionStatus.Unsupported, r.Snapshot.Actions[1].Status);
+
+        Gpu.Unavailable = false;
+        _clock.Now = _clock.Now.AddMinutes(30);
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        Assert.Equal(ActionStatus.Applied, r.Snapshot.Actions[1].Status);
+        await r.ReconcileAsync(Normal, TestContext.Current.CancellationToken);
+        Assert.Equal("300", _m.Text("gpu/0"));
+    }
+
+    [Fact]
+    public async Task Reconcile_UnavailableModule_IsProbedAgainAfterAGrowingPause()
+    {
+        Gpu.Unavailable = true;
+        var r = New();
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        Assert.Equal(1, Gpu.Probes);   // not at every poll
+
+        _clock.Now = _clock.Now.AddMinutes(1);
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        Assert.Equal(2, Gpu.Probes);
+        _clock.Now = _clock.Now.AddMinutes(1);
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        Assert.Equal(2, Gpu.Probes);   // the second pause is two minutes
+
+        Gpu.Unavailable = false;
+        _clock.Now = _clock.Now.AddMinutes(1);
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        Assert.Equal(3, Gpu.Probes);
+        Assert.Equal("150", _m.Text("gpu/0"));
+    }
+
+    [Fact]
+    public async Task Restart_AfterReboot_ValueTheRebootResetIsWrittenAgain()
+    {
+        Gpu.ResetKeys.Add("gpu/0");
+        await New().ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        _m.Values["gpu/0"] = 300;                 // the reboot reset the limit
+        _m.Values["plan/active"] = "balanced";    // a persistent value: only a person changes it
+        var r = AfterReboot();
+
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+
+        Assert.Equal("150", _m.Text("gpu/0"));
+        Assert.Equal(ActionStatus.Applied, r.Snapshot.Actions[1].Status);
+        Assert.DoesNotContain(_events, e => e.StartsWith("mode-drift: gpu/0", StringComparison.Ordinal));
+        Assert.Equal("\"balanced\"", _m.Text("plan/active"));
+        Assert.Equal(ActionStatus.Relinquished, r.Snapshot.Actions[0].Status);
+        await r.ReconcileAsync(Normal, TestContext.Current.CancellationToken);
+        Assert.Equal("300", _m.Text("gpu/0"));
+    }
+
+    [Fact]
+    public async Task Restart_AfterReboot_HandChangeAfterTheRewriteIsLetGo()
+    {
+        Gpu.ResetKeys.Add("gpu/0");
+        await New().ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        _m.Values["gpu/0"] = 300;
+        var r = AfterReboot();
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        _m.Values["gpu/0"] = 250;
+
+        await r.ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+
+        Assert.Equal("250", _m.Text("gpu/0"));
+        Assert.Equal(ActionStatus.Relinquished, r.Snapshot.Actions[1].Status);
+    }
+
+    [Fact]
+    public async Task Restart_AfterReboot_LeavingAResetValueIsNoHandChange()
+    {
+        Gpu.ResetKeys.Add("gpu/0");
+        await New().ReconcileAsync(Eco(), TestContext.Current.CancellationToken);
+        _m.Values["gpu/0"] = 300;
+        var r = AfterReboot();
+
+        await r.ReconcileAsync(Normal, TestContext.Current.CancellationToken);
+
+        Assert.Empty(r.Owned);
+        Assert.DoesNotContain(r.Snapshot.Restores, s => s.Key == "gpu/0");
+        Assert.DoesNotContain(_events, e => e.StartsWith("mode-drift: gpu/0", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Reconcile_ModeToModeOnSameResource_KeepsTheFirstBaseline()
     {

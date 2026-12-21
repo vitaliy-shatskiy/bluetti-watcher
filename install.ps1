@@ -4,14 +4,18 @@ install.ps1 - install Bluetti Watcher for the current user. DRY RUN by default: 
   pwsh -NoProfile -File install.ps1 [-Mac AA:BB:CC:DD:EE:FF -CapacityWh <Wh>]          dry run: what would happen, and what blocks it
   pwsh -NoProfile -File install.ps1 [-Mac AA:BB:CC:DD:EE:FF -CapacityWh <Wh>] -Apply   do it
   pwsh -NoProfile -File install.ps1 -RemoveWake [-Apply]              only the wake task: removed
-  pwsh -NoProfile -File install.ps1 -Broker [-Apply]                  only the admin broker (elevated; after an install)
+  pwsh -NoProfile -File install.ps1 -Broker [-Apply]                  only the admin broker (elevated; from a release, after its install)
 
 The admin broker of the power modes (tools/broker-task.ps1) is the elevated part: -Apply in an elevated shell installs
 it after the service (step 8); -Apply in a shell that is not elevated installs the service only and names the elevated
 step, install.ps1 -Broker -Apply in an elevated shell (the service never needs elevation). The broker:
 %ProgramFiles%\BluettiWatcher\broker owned by Administrators (the user reads it) with a copy of the installed exe in its
 bin\ (SYSTEM never runs the copy in the user's bin) and policy.json when there is none (nothing allowed; the user is the
-one the service task runs as; BluettiWatcher.exe --broker-allow adds services, tasks, profiles, elevated);
+one the service task runs as; BluettiWatcher.exe --broker-allow adds services, tasks, profiles, elevated); the copy only
+when its SHA-256 is the one this elevated run took itself (the release's exe, or the exe this run published; never a
+value read from a file the user can write). It protects the exe from the moment this run hashes it: the release folder
+or checkout this run executes is trusted as it stands then. -Broker from a checkout is refused (run install.ps1 -Apply
+elevated instead);
 %ProgramData%\BluettiWatcherBroker for the requests (the user may only add request files); refused when an ancestor of
 either lets the user rename or re-permission it; a pre-release broker in %ProgramData%\BluettiWatcher\broker is carried
 out and removed; and the task
@@ -144,6 +148,14 @@ function Write-BrokerSteps([string] $Prefix = '') {
 if ($Broker) {
     $brokerProblems = @()
     if (-not (Test-Path -LiteralPath $exe)) { $brokerProblems += "no installed $exe to copy: run install.ps1 -Apply first" }
+    # The SHA-256 the copy must have: the release's own exe beside this script, never the installed one alone (the user can
+    # change it). A checkout has no such exe: its elevated install.ps1 -Apply builds and hashes it in the same run.
+    $brokerSha = ''
+    if (-not $fromRelease) { $brokerProblems += "from a source checkout the installed $exe cannot be verified (the user can change it): run install.ps1 -Apply in an elevated shell, which builds the exe and installs the broker in one run" }
+    else {
+        try { $brokerSha = Get-WatcherExeSha256 (Join-Path $releaseBin 'BluettiWatcher.exe') } catch { $brokerProblems += "the release's exe cannot be hashed: $($_.Exception.Message)" }
+        if ($brokerSha -and (Test-Path -LiteralPath $exe) -and (Get-WatcherExeSha256 $exe) -cne $brokerSha) { $brokerProblems += "the installed $exe is not this release's exe (changed since, or installed from another release): run install.ps1 -Apply from this release first" }
+    }
     if ($Apply -and -not $elevated) { $brokerProblems += 'the broker is a SYSTEM task: run install.ps1 -Broker -Apply in an elevated shell' }
     # The broker takes the requests of the user the service runs as, never of the elevated caller (another admin account).
     $sid = if ($Apply) { Get-WatcherServiceUserSid -TaskName $task } else { $null }
@@ -151,7 +163,7 @@ if ($Broker) {
     Write-BrokerSteps
     if ($brokerProblems) { $brokerProblems | ForEach-Object { Write-Output "blocked: $_" }; exit $(if ($Apply) { 2 } else { 1 }) }
     if (-not $Apply) { Write-Output 'dry run: nothing changed.'; exit 0 }
-    $done = Complete-WatcherBroker -Root $brokerRoot -Exchange $brokerExchange -OldRoot $oldBrokerRoot -SourceExe $exe -Sid $sid -Prefix $gpuTaskPrefix
+    $done = Complete-WatcherBroker -Root $brokerRoot -Exchange $brokerExchange -OldRoot $oldBrokerRoot -SourceExe $exe -Sid $sid -Prefix $gpuTaskPrefix -Sha256 $brokerSha
     Write-Output "install: $($done.text)"
     exit $(if ($done.ok) { 0 } else { 1 })
 }
@@ -290,6 +302,8 @@ try {
         if ($code -ne 0) { throw "the publish failed (exit $code); $bin was not touched; the task '$task' is $(Get-WatcherTaskState -TaskName $task -Ops $ops)" }
     }
     $null = New-WatcherServiceExe -Dir $staging
+    # The SHA-256 the broker's copy must have (step 8), taken by this run: the release's exe, or the one it just published.
+    $brokerSha = Get-WatcherExeSha256 $(if ($fromRelease) { Join-Path $releaseBin 'BluettiWatcher.exe' } else { Join-Path $staging 'BluettiWatcher.exe' })
 
     # ---- 3. shortcuts, before the swap: the new service's first notices are toasts only when the Start-menu shortcut
     # already carries the app id. A failure is named, not fatal: the service runs, its notifications are then tray balloons.
@@ -343,7 +357,7 @@ Write-Output "install: $($wakeTask.text)"
 
 # ---- 8. the admin broker, elevated only; then the old GPU cap tasks
 $sid = if ($elevated) { Get-WatcherServiceUserSid -TaskName $task } else { $null }
-$brokerStep = Invoke-WatcherBrokerStep -Elevated $elevated -Root $brokerRoot -Exchange $brokerExchange -OldRoot $oldBrokerRoot -SourceExe $exe -Sid $sid -Prefix $gpuTaskPrefix
+$brokerStep = Invoke-WatcherBrokerStep -Elevated $elevated -Root $brokerRoot -Exchange $brokerExchange -OldRoot $oldBrokerRoot -SourceExe $exe -Sid $sid -Prefix $gpuTaskPrefix -Sha256 $brokerSha
 Write-Output "install: $($brokerStep.text)"
 Write-Output "install: done - $url"
 exit $(if ($wakeTask.ok -and $brokerStep.ok) { 0 } else { 1 })

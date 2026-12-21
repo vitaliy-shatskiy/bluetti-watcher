@@ -25,8 +25,16 @@ internal sealed class FakeMachine
 /// <summary>
 /// A module over one resource: settings <c>{ "key": "...", "value": ... }</c> want <c>key</c> to read <c>value</c>.
 /// </summary>
-internal sealed class FakeModule(string typeId, FakeMachine machine, RestorationClass restoration = RestorationClass.Reversible) : IActionModule
+internal sealed class FakeModule(string typeId, FakeMachine machine, RestorationClass restoration = RestorationClass.Reversible) : IActionModule, IResetByReboot
 {
+    /// <summary>Keys a reboot resets; none unless a test names them.</summary>
+    public HashSet<string> ResetKeys { get; } = new(StringComparer.Ordinal);
+
+    public bool ResetByReboot(string resourceKey) => ResetKeys.Contains(resourceKey);
+
+    /// <summary>How many times the reconciler asked whether the module can run.</summary>
+    public int Probes { get; private set; }
+
     public ActionModuleDescriptor Descriptor { get; } = new(
         typeId, 1, "Fake " + typeId,
         new JsonObject
@@ -46,8 +54,11 @@ internal sealed class FakeModule(string typeId, FakeMachine machine, Restoration
 
     public bool Unavailable { get; set; }
 
-    public Task<ModuleAvailability> AvailableAsync(CancellationToken ct) =>
-        Task.FromResult(Unavailable ? ModuleAvailability.No("not on this machine") : ModuleAvailability.Yes);
+    public Task<ModuleAvailability> AvailableAsync(CancellationToken ct)
+    {
+        Probes++;
+        return Task.FromResult(Unavailable ? ModuleAvailability.No("not on this machine") : ModuleAvailability.Yes);
+    }
 
     /// <summary>A slow or changing machine: replaces the fixed discovery answer.</summary>
     public Func<CancellationToken, Task<IReadOnlyDictionary<string, IReadOnlyList<DiscoveredItem>>>>? Discover { get; set; }

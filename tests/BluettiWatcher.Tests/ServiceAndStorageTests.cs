@@ -138,11 +138,60 @@ public sealed class ServiceTests : IAsyncLifetime, IDisposable
         Directory.Delete(_dir, recursive: true);
     }
 
-    private StationService Service(IHibernator? h = null, bool dryRun = false)
+    private StationService Service(IHibernator? h = null, bool dryRun = false, Action<string>? log = null)
     {
         var cfg = new StationConfig { DataDir = _dir, DryRun = dryRun, MainsLostSec = 300, MainsBackSec = 300, Actions = EveryAction() };
         _onState = new StateActions(cfg, _lines, _store, _clock, _ => { });
-        return new(cfg, _reader, _actions, h ?? new FakeHibernator(true), _flag, _store, _clock, _ => { }, null, _onState);
+        return new(cfg, _reader, _actions, h ?? new FakeHibernator(true), _flag, _store, _clock, log ?? (_ => { }), null, _onState);
+    }
+
+    /// <summary>Every insert and update of station.db fails from now on, as on a full disk; <c>false</c> lifts it.</summary>
+    private void StoreWritesFail(bool fail = true)
+    {
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(_dir, "station.db")};Pooling=False");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        if (fail) cmd.CommandText = FailWritesSql;
+        else cmd.CommandText = LiftFailWritesSql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private const string FailWritesSql = """
+        CREATE TRIGGER fail_reading BEFORE INSERT ON reading BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+        CREATE TRIGGER fail_event BEFORE INSERT ON event BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+        CREATE TRIGGER fail_meta_insert BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+        CREATE TRIGGER fail_meta_update BEFORE UPDATE ON meta BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+        """;
+
+    private const string LiftFailWritesSql = "DROP TRIGGER fail_reading; DROP TRIGGER fail_event; DROP TRIGGER fail_meta_insert; DROP TRIGGER fail_meta_update;";
+
+    // BW-2, design.md §6: the protective path depends only on readings and time, never on the database.
+    [Fact]
+    public async Task PollAsync_StoreWritesFailEveryPoll_EmergencyAndHibernateStillCome()
+    {
+        var h = new FakeHibernator(true);
+        using var s = Service(h);
+        StoreWritesFail();
+        _reader.Default = Bat(4);
+        for (int k = 0; k < 9; k++) { await s.PollAsync(CancellationToken.None); _clock.Now = _clock.Now.AddMinutes(2); }
+        Assert.Contains("on", _actions.Calls);
+        Assert.True(s.State.Fired[(int)LevelStep.Emergency]);
+        Assert.Equal(1, h.Calls);
+        Assert.True(s.State.Fired[(int)LevelStep.Hibernate]);
+    }
+
+    [Fact]
+    public async Task PollAsync_StoreFailingStreak_LogsOnceThenOnceWhenWritesWorkAgain()
+    {
+        var log = new List<string>();
+        using var s = Service(log: log.Add);
+        StoreWritesFail();
+        await Feed(s, Bat(80), Bat(80), Bat(80));
+        Assert.Single(log, l => l.StartsWith("storage: ", StringComparison.Ordinal));
+        StoreWritesFail(false);
+        await Feed(s, Bat(80));
+        Assert.Equal(2, log.Count(l => l.StartsWith("storage: ", StringComparison.Ordinal)));
+        Assert.Equal((1, 0), _store.Counts());
     }
 
     /// <summary>One poll per reading, two minutes apart.</summary>

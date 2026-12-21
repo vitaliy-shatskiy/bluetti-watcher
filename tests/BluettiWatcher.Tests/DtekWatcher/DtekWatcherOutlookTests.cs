@@ -34,6 +34,17 @@ public sealed class DtekWatcherOutlookTests
         Assert.Equal(At("2026-10-08 08:00"), View(Snap("A"), "2026-10-07 21:00").NextStart);
     }
 
+    // design.md §11: the page keeps the running window as the next outage; the cutWithin rule's input is the next window yet to start
+    [Fact]
+    public void During_a_planned_window_the_next_outage_is_the_running_one_and_the_upcoming_start_is_the_window_after()
+    {
+        var v = View(Snap("A"), "2026-10-07 18:00");
+        Assert.Equal((At("2026-10-07 17:00"), At("2026-10-07 21:00")), (v.NextStart!.Value, v.NextEnd!.Value));
+        Assert.Equal(At("2026-10-08 08:00"), v.UpcomingStart);
+        Assert.Equal(At("2026-10-07 17:00"), View(Snap("A"), "2026-10-07 12:00").UpcomingStart);
+        Assert.Null(View(Snap("A"), "2026-10-08 09:00").UpcomingStart);   // no window starts after now in the schedule
+    }
+
     // design.md §11 DTEK module, rule 3
     [Fact]
     public void Until_the_queue_is_fixed_all_the_houses_queues_are_shown_and_the_earliest_outage_is_next()

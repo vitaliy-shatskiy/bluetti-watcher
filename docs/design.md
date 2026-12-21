@@ -92,7 +92,10 @@ port's lock past `lockWaitSec`); 3 `winsqlite3.dll` missing or older than 3.24.0
   max(`socJumpFloor`, `socRatePerMin` x elapsed minutes) of the last accepted one. A rejected reading is stored with
   its reason and never used for a level or timer.
 - A gap over `maxGapSec` between accepted readings resets the decision state (cut, levels, timers, streaks).
-  Plausibility still applies across it: the allowance grows with the elapsed time.
+  Plausibility still applies across it: the allowance grows with the elapsed time. A `maxGapSec` under 3 x the longer
+  poll interval is raised to that at start and named on `/api/health` (one missed reading would otherwise start the
+  state over, and a cut would never begin); refusing it would stop the service and every protection with it. An
+  interval under 1 s is refused at start (exit 2).
 - **Rebase:** three rejected readings in a row that agree within the rate make the newest the baseline. A rebased
   reading only moves the baseline: it never counts toward or breaks a level, advances no mains timer and writes no
   battery report. The latest rebase in a cut is remembered until mains is confirmed back, gap resets included, and
@@ -215,7 +218,8 @@ file. No answer or log line carries a token.
 - AC7: cloud readings pass the same plausibility and agreement rules.
 - AC8: logs and errors never contain a token.
 - AC9: off mains with OutAc >= `staleLoadW` and the cloud SOC unchanged for `staleAfterMin`: a miss ("cloud reading
-  stale"), as the cloud may serve a frozen cache.
+  stale"), as the cloud may serve a frozen cache. The clock starts with the first reading off mains under that load
+  and restarts when the SOC changes or the condition stops: an SOC held at full on mains is not stale at the cut.
 - AC10: a refresh answered 400, 401 or 403 is refused: `sign-in-needed`, that refresh token is not sent again for 6
   hours, and while the access token is known dead no device-list call goes out. A new token ends the hold. Other
   failures are retried.
@@ -287,6 +291,9 @@ Levels apply always, manual Max included.
 - **Hibernate** only on battery, at or under `hibernateAt`, at least `hibernateAfterWarnSec` after the warning in the
   same cut, and only after a fresh reading taken right before acting agrees. It depends only on readings and time:
   a failed flag write, emergency or stop never holds it back; the warning counts once attempted.
+- **Storage is best effort on this path:** a station.db write that fails (a full disk, an I/O error) leaves the
+  reading, the state and the events unsaved, while the decision, its state in memory, eco, emergency, the battery
+  flag and hibernate go on. `service.log` says it once per streak of failures and once when writes work again.
 - **Rebase rule:** while a rebase is remembered, hibernate needs `rebaseHibernateConfirmSec` of agreeing readings at
   or under `hibernateAt`, counted from the later of the streak's start and the latest rebase; each reading adds at
   most twice the poll interval. A station that keeps rebasing never hibernates the PC (known cost). One
@@ -507,7 +514,7 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
    `modes.openRgbPath` or the install folders, never from a mode.
 3. **Selection:** a manual pick holds until Auto. Auto takes the first rule whose condition holds: `mainsOffFor` /
    `mainsOnFor` (confirmed mains), `socBelow`, `cutWithin` (the DTEK module's next outage; never when the module is
-   off), `timeWindow` (local, may wrap midnight). A rule in force keeps matching within its hysteresis; with none
+   off; inside a running window it is due now unless mains came back after the window began, then the next window), `timeWindow` (local, may wrap midnight). A rule in force keeps matching within its hysteresis; with none
    matching, the last mode stays; unknown inputs match nothing. Defaults reproduce section 5.
 4. **Battery emergency** overrides: the mode's actions stay and the engine never writes over the flag's `emergency`
    while the emergency level holds in the current cut.
@@ -519,9 +526,13 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
      restore is retried 3 times, then reported. Irreversible actions are never undone.
    - One failure never stops the others. Failed writes retry after 1, 2, 4 ... minutes, at most 30, alerted once
      (`action-failed`).
+   - An action whose module cannot run (`unsupported`) is asked again on the same 1, 2, 4 ... 30 minute pauses. While
+     the mode wants it, what its type owns is neither restored nor given up; leaving the mode restores it as above.
    - An API write waits at most half the HTTP request limit; then it answers 202 and the transition runs on.
 6. **Journal** `modes-journal.jsonl`: each record flushed before its step. Replayed at start before any write: an open
-   `Prepared` is settled by reading; a token resource from before the last boot is let go; a torn last line is cut.
+   `Prepared` is settled by reading; a token resource from before the last boot is let go; one the reboot resets (a GPU
+   power limit, a service's running state; not a start type) is written again, once, when its first read differs, and
+   on leaving is closed without a restore or a `mode-drift`; a torn last line is cut.
    Any other bad line moves the journal aside (`.corrupt-<unix>`), restores nothing and holds `normal` until Auto
    (`modes-problem`). Compacted at start and past 5000 records, keeping owned state, the last mode and 200 records.
 7. **Settings** `modes.json`, versioned, replaced atomically. A first start after the switch was used migrates
@@ -555,6 +566,13 @@ started on demand (`schtasks /run`), and wait up to 10 s for the answer.
 - **Install** (`install.ps1 -Broker -Apply`, elevated): refused when an ancestor of either root is owned by the user,
   lets the user delete, rename or re-permission it, or cannot be read; ACLs are read back after setting. The policy's
   user is the logon task's user. The switch's GPU cap tasks are removed once the broker is registered.
+- **Exe copy:** the user's bin is writable by any process of the user, so its exe is copied only with a SHA-256 the
+  elevated run took itself and keeps in memory: the release's own exe (`-Broker -Apply` from the release folder) or the
+  exe it just published (`install.ps1 -Apply` elevated, from a checkout too). The copy lands in the admin-only `bin\`
+  as `.new`, is hashed there and replaces the old copy only on a match; the installed copy is hashed again with the
+  ACL read-back. A mismatch, or a hash that cannot be taken, refuses and keeps the old copy. `-Broker -Apply` from a
+  checkout is refused: nothing trusted names the exe it should have. Out of scope: an elevated run of a release or
+  checkout the user had already changed (that is the code the admin chose to run).
 - **Request:** `requests\<id>.json` (`{ v, id, op, args, issued }`, 32 hex digits, written as `.tmp` and renamed);
   answer `responses\<id>.json`, pruned after 10 minutes.
 - **Default deny:** `policy.json` must be a plain file owned by Administrators or SYSTEM, writable by no one else,

@@ -10,6 +10,20 @@ The release notes on GitHub are this file's section for the tag.
 
 - Hours filled from the cloud history while the PC was off showed as "no power" although mains was on: a full station
   with nothing plugged in draws nothing from the grid. Such points now read as no data.
+- The admin broker installs only the exe the elevated run itself verified (SHA-256): a process of the user can no
+  longer swap the copy that runs as SYSTEM. `install.ps1 -Broker -Apply` from a source checkout is refused; run
+  `install.ps1 -Apply` elevated there.
+- The power-mode tool stand-ins (`POWER_MODE_POWERCFG`, `_SCHTASKS`, `_NVIDIASMI`, `_ELEVATED`) are honoured only
+  under `POWER_MODE_TEST=1`, so the user's environment cannot name an exe that runs elevated.
+- A failing station.db write (a full disk) no longer stops the poll: eco, emergency and hibernation still come.
+- A `maxGapSec` too short for the poll interval meant a power cut was never seen; it is raised to fit and named on
+  `/api/health`. An interval under 1 second is refused.
+- Cloud source: after hours at 100 % on mains the first readings of a cut were taken for a frozen cloud cache.
+- Modes: a module that could not run once stayed off for the whole mode and its changes could be lost; after a reboot
+  in Eco the GPU limit and stopped services were left as "changed by hand" instead of applied again.
+- `cutWithin` read 0 minutes for the whole planned window after mains came back early.
+- Page: the "outage outside the schedule" banner showed for a late planned cut and with no schedule; the time left
+  said "tomorrow" for any later day and could read "1 h 60 min".
 
 ## [2.0.3] - 2026-12-06
 

@@ -13,7 +13,7 @@ internal sealed partial class StationService
         double? drain = Drain(reading, now);
         var d = StationDecision.Decide(reading, _state, _flag?.View ?? FlagView.Unreadable, now, config, drain);
         var status = StatusOf(reading, d.Rejected);
-        store.AddReading(now, reading, status, d.Rejected);
+        AddReading(now, reading, status, d.Rejected);
         string? sourceBefore = _last?.Source;
         if (status == ReadingStatus.Accepted) { _last = reading; _lastAt = now; _drain = drain; }
         bool cutBefore = _state.Cut || _state.CutBeforeGap;
@@ -24,7 +24,7 @@ internal sealed partial class StationService
         bool gridRearmed = _state.GridVoltHigh && !gridHigh;
         _state = d.State;
         _state.GridVoltHigh = gridHigh;
-        store.SaveState(_state);
+        SaveState();
         // Mains back confirmed: the cut is over, so the next cut's entries start their commands again.
         if (cutBefore && !_state.Cut && !_state.CutBeforeGap) onState?.CutEnded();
 
@@ -57,7 +57,7 @@ internal sealed partial class StationService
         if (gridAlert)
         {
             string high = $"grid input {Fmt(reading!.GridVolt!.Value)} V, above {Fmt(GridVoltageAlarm.HighAt)} V";
-            store.AddEvent(now, StateActions.GridHigh, high);
+            AddEvent(now, StateActions.GridHigh, high);
             log(high);
             onState?.Fire(StateActions.GridHigh);
         }
@@ -78,35 +78,35 @@ internal sealed partial class StationService
                     var eco = await GatedAsync("eco-on", now, () => actions.StationEcoAsync(ct));
                     if (eco is { Ok: true })
                     {
-                        store.AddEvent(now, "eco-on", eco.CommandLine);
+                        AddEvent(now, "eco-on", eco.CommandLine);
                         onState?.Enter(StateActions.Eco);
                     }
                     break;
                 case StationAction.EmergencyOn:
                     var em = await GatedAsync("emergency-on", now, () => actions.StationEmergencyAsync(ct));
-                    if (em is { Ok: true }) { store.AddEvent(now, "emergency-on", em.CommandLine); Complete(a, now); onState?.Enter(StateActions.Emergency); }
+                    if (em is { Ok: true }) { AddEvent(now, "emergency-on", em.CommandLine); Complete(a, now); onState?.Enter(StateActions.Emergency); }
                     break;
                 case StationAction.MainsBack:
                     var off = await GatedAsync("mains-back", now, () => actions.LiftAsync(ct));
-                    if (off is { Ok: true }) { store.AddEvent(now, "mains-back", off.CommandLine); Complete(a, now); onState?.Enter(StateActions.Normal); }
+                    if (off is { Ok: true }) { AddEvent(now, "mains-back", off.CommandLine); Complete(a, now); onState?.Enter(StateActions.Normal); }
                     break;
                 case StationAction.Stop:
-                    store.AddEvent(now, "stop", $"battery {Fmt(reading!.Soc!.Value)} % - the flag says critical");
+                    AddEvent(now, "stop", $"battery {Fmt(reading!.Soc!.Value)} % - the flag says critical");
                     onState?.Enter(StateActions.Stop);
                     break;
                 case StationAction.HibernateWarning:
                     onState?.Enter(StateActions.HibernateWarn);
-                    store.AddEvent(now, "hibernate-warning", HibernateWarningText(reading!));
+                    AddEvent(now, "hibernate-warning", HibernateWarningText(reading!));
                     break;
                 case StationAction.HibernateDelayed:
                     string text = $"battery {Fmt(reading!.Soc!.Value)} % - hibernate held back: the baseline moved at {Clock(_state.RebasedAt!.Value)}; "
                         + $"allowed from {Clock(_state.HibernateDelayedUntil!.Value)} if the battery stays at or under {Fmt(config.HibernateAt)} %";
-                    store.AddEvent(now, "hibernate-delayed", text);
+                    AddEvent(now, "hibernate-delayed", text);
                     log(text);
                     break;
                 case StationAction.ModeDropped:
                     // The decision dropped the page choice and left the reason in the state, saved above.
-                    store.AddEvent(now, "mode-dropped", _state.ModeError);
+                    AddEvent(now, "mode-dropped", _state.ModeError);
                     log($"mode: {_state.ModeError}");
                     break;
                 default:

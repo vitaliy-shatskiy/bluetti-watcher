@@ -151,5 +151,5 @@ $env:PM_SWITCH_ENTRY = 'script'; dotnet test --solution bluetti-watcher.slnx -c 
 The switch under test is the exe built beside the tests, or `BLUETTI_WATCHER_EXE`; `PM_SWITCH_ENTRY=script` runs every
 call through `power-mode.ps1`. The tests never touch the real flag, plan, Task Scheduler or GPU: every flag lives in a
 temp folder, and `powercfg`, `schtasks` and `nvidia-smi` are replaced by stand-in scripts through
-`POWER_MODE_POWERCFG`, `POWER_MODE_SCHTASKS` and `POWER_MODE_NVIDIASMI`. With `POWER_MODE_TEST=1` a call that names no
+`POWER_MODE_POWERCFG`, `POWER_MODE_SCHTASKS` and `POWER_MODE_NVIDIASMI` (and `POWER_MODE_ELEVATED` answers the elevation question); the exe honours these four only with `POWER_MODE_TEST=1`, so an elevated shell that inherits them from the user-writable `HKCU\Environment` runs the real tools. With `POWER_MODE_TEST=1` a call that names no
 stand-in exits 2 instead of starting the real tool. `gpu-task install` and `remove` refuse to run while any `POWER_MODE_*` variable other than the four above is set.

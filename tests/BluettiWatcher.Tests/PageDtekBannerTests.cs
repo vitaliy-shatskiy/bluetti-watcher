@@ -120,4 +120,33 @@ public sealed class PageDtekBannerTests
         Assert.Contains("dtekOnUntil{\"at\":\"18:00\"}", onUntil, StringComparison.Ordinal);
         Assert.Contains("dtekCutUntil{\"b\":\"20:00\"}", onUntil, StringComparison.Ordinal);
     }
+
+    // 12:10 Kyiv after the 10:00-12:00 window, mains still off: the server's next window is 18:00, the cut is the planned one running late
+    [Fact]
+    public void Banner_OverdueCut_SaysThePlannedOutageIsLateNotUnplanned()
+    {
+        var r = RunDtek("""
+            const w = Object.assign(W(), { nextStart: '2026-11-27T18:00:00+02:00', nextEnd: '2026-11-27T20:00:00+02:00', return: null, batteryLasts: 'yes',
+              overdue: true, overdueMin: 10, plannedReturn: '2026-11-27T11:50:00+02:00' });
+            console.log(JSON.stringify({ off: paint(w, false).dtekPill.html, none: paint(Object.assign({}, w, { state: 'none' }), false).dtekPill.html }));
+            """);
+        foreach (string k in new[] { "off", "none" })
+        {
+            string html = r.GetProperty(k).GetString()!;
+            Assert.DoesNotContain("dtekUnplanned", html, StringComparison.Ordinal);
+            Assert.Contains("class=\"dban off\"", html, StringComparison.Ordinal);
+            Assert.Contains("overdueBy{\"n\":10}", html, StringComparison.Ordinal);
+            Assert.Contains("lastsYes", html, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Banner_NoScheduleKnownAndMainsOff_ClaimsNoUnplannedOutage()
+    {
+        var r = RunDtek("""
+            const w = Object.assign(W(), { state: 'none', nextStart: null, nextEnd: null, return: null, batteryLasts: null, windows: [] });
+            console.log(JSON.stringify({ off: paint(w, false).dtekPill.html }));
+            """);
+        Assert.DoesNotContain("dtekUnplanned", r.GetProperty("off").GetString()!, StringComparison.Ordinal);
+    }
 }

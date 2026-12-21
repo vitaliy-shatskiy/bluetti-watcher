@@ -94,7 +94,7 @@ internal sealed partial class PowerModeSwitch
     /// <summary>The stand-in seams that are scripts (*.ps1): they need a PowerShell host, started before the lock is taken.</summary>
     private static readonly string[] SeamNames = ["POWER_MODE_POWERCFG", "POWER_MODE_SCHTASKS", "POWER_MODE_NVIDIASMI"];
 
-    private bool ScriptSeams => SeamNames.Any(n => Env(n).EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) && File.Exists(Env(n)));
+    private bool ScriptSeams => SeamNames.Any(n => StandIn(n).EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) && File.Exists(StandIn(n)));
 
     private void StartStandInHost()
     {
@@ -117,6 +117,12 @@ internal sealed partial class PowerModeSwitch
         StartStandInHost();
         return _standInHost!.Run(script, list, Math.Max(ToolTimeoutMs(), 120000));
     }
+    /// <summary>
+    /// A test seam (POWER_MODE_POWERCFG / _SCHTASKS / _NVIDIASMI / _ELEVATED) · "" = none. Only under POWER_MODE_TEST=1: an
+    /// elevated shell inherits HKCU\Environment, which the user can write, so a seam alone would run the user's exe elevated.
+    /// </summary>
+    internal string StandIn(string name) => string.Equals(Env("POWER_MODE_TEST"), "1", StringComparison.Ordinal) ? Env(name) : "";
+
     private PmToolResult Seam(string standIn, string exe, IReadOnlyList<string> list)
     {
         if (standIn.Length == 0) return RealTool(exe, list);
@@ -124,14 +130,14 @@ internal sealed partial class PowerModeSwitch
         return RunScriptStandIn(standIn, list);
     }
 
-    private PmToolResult PowerCfg(params string[] list) => Seam(Env("POWER_MODE_POWERCFG"), "powercfg.exe", list);
-    private PmToolResult SchTasks(params string[] list) => Seam(Env("POWER_MODE_SCHTASKS"), "schtasks.exe", list);
+    private PmToolResult PowerCfg(params string[] list) => Seam(StandIn("POWER_MODE_POWERCFG"), "powercfg.exe", list);
+    private PmToolResult SchTasks(params string[] list) => Seam(StandIn("POWER_MODE_SCHTASKS"), "schtasks.exe", list);
 
     /// <summary>A simulated machine (a powercfg or schtasks stand-in) that names no nvidia-smi stand-in never reaches the GPU.</summary>
-    private bool GpuSeam => Env("POWER_MODE_NVIDIASMI").Length > 0 || (Env("POWER_MODE_POWERCFG").Length == 0 && Env("POWER_MODE_SCHTASKS").Length == 0);
+    private bool GpuSeam => StandIn("POWER_MODE_NVIDIASMI").Length > 0 || (StandIn("POWER_MODE_POWERCFG").Length == 0 && StandIn("POWER_MODE_SCHTASKS").Length == 0);
 
     private PmToolResult NvidiaSmi(params string[] list) =>
-        GpuSeam ? Seam(Env("POWER_MODE_NVIDIASMI"), "nvidia-smi.exe", list) : new(-1, ["nvidia-smi is not reached from a simulated machine"]);
+        GpuSeam ? Seam(StandIn("POWER_MODE_NVIDIASMI"), "nvidia-smi.exe", list) : new(-1, ["nvidia-smi is not reached from a simulated machine"]);
 
     // ---- elevation and the GPU ---------------------------------------------------------------------------------------------
 
@@ -141,7 +147,7 @@ internal sealed partial class PowerModeSwitch
         return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    private bool Elevated => Env("POWER_MODE_ELEVATED") switch { "1" => true, "0" => false, _ => RealElevation() };
+    internal bool Elevated => StandIn("POWER_MODE_ELEVATED") switch { "1" => true, "0" => false, _ => RealElevation() };
 
     private PmGpuTask GpuTaskWatts(string name)
     {

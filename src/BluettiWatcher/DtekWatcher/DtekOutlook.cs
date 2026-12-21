@@ -107,7 +107,7 @@ internal static class DtekOutlook
         AddSourceNotes(notes, snap, schedule, datasetState, siteState);
 
         NextOutage? next = null;
-        DateTimeOffset? back = null;
+        DateTimeOffset? back = null, upcoming = null;
         var days = new List<DtekQueueDays>();
         var today = TimeZoneInfo.ConvertTime(now, tz).Date;
         if (schedule is not null)
@@ -116,6 +116,7 @@ internal static class DtekOutlook
             {
                 var planned = DtekTime.Windows(schedule, q, DtekSlot.Off, tz);
                 next = Earlier(next, schedule, q, planned, now, tz);
+                upcoming = Upcoming(upcoming, planned, now);
                 back = Later(back, planned, cut, now);
                 days.Add(QueueDays(schedule, q, planned, today, tz));
             }
@@ -146,6 +147,7 @@ internal static class DtekOutlook
             LateCuts = snap.Late.Count,
             QueueSet = MembersOf(queue),
             NextQueues = next?.Queues ?? [],
+            UpcomingStart = upcoming,
             Planned = Planned(snap, shown, now, tz),
             SocAtReturn = SocAtReturn(lasts, soc, hours, back, now),
         };
@@ -201,6 +203,13 @@ internal static class DtekOutlook
     {
         int n = planned.FindIndex(w => w.End > now);
         return n >= 0 && (next is null || planned[n].Start < next.Start) ? new NextOutage(planned[n].Start, planned[n].End, q, From(schedule, q, planned[n], tz)) : next;
+    }
+
+    /// <summary>The first window of a queue that starts after now, when it starts before <paramref name="at"/>; a running one is skipped.</summary>
+    private static DateTimeOffset? Upcoming(DateTimeOffset? at, List<DtekWindow> planned, DateTimeOffset now)
+    {
+        int n = planned.FindIndex(w => w.Start > now);
+        return n >= 0 && (at is null || planned[n].Start < at) ? planned[n].Start : at;
     }
 
     /// <summary>During a cut: the window the cut belongs to. Queue unknown: the latest return among the house's queues.</summary>

@@ -298,11 +298,15 @@ internal sealed class StationConfig
     {
         get
         {
-            if (SourcesOff) return ExtraReadersProblem;
+            if (SourcesOff) return Join(IntervalProblem, ExtraReadersProblem);
             string? mac = CloudOnly ? null : MacProblem;
-            return Join(Join(mac, BluetoothProblem), ExtraReadersProblem);
+            return Join(IntervalProblem, Join(Join(mac, BluetoothProblem), ExtraReadersProblem));
         }
     }
+
+    /// <summary>A maxGapSec too short for the poll interval, raised at load (<see cref="CheckIntervals"/>); null when it fits.</summary>
+    [JsonIgnore]
+    public string? IntervalProblem { get; private set; }
 
     private static string? Join(string? a, string? b)
     {
@@ -422,7 +426,27 @@ internal sealed class StationConfig
         if (flags.TryGetValue("power-mode", out var pm)) cfg.PowerMode.Script = pm;
         if (flags.ContainsKey("dry-run")) cfg.DryRun = true;
         if (flags.ContainsKey("no-tray")) cfg.Tray = false;
+        cfg.CheckIntervals();
         return cfg;
+    }
+
+    /// <summary>How many poll intervals a gap may span before the decision starts over: one missed reading and the read's own time.</summary>
+    internal const int GapIntervals = 3;
+
+    /// <summary>
+    /// An interval under one second spins the loop: refused at start, as a bad flag is. A gap over maxGapSec starts the
+    /// decision over (cut, levels, timers), so with no room for a missed reading a cut never begins: a maxGapSec that short
+    /// is raised to fit and named on /api/health. Refusing it would stop the service, and with it every protection.
+    /// </summary>
+    private void CheckIntervals()
+    {
+        if (PollSec < 1) throw new ArgumentException($"pollSec must be at least 1 second (it is {PollSec})");
+        if (FastPollSec < 1) throw new ArgumentException($"fastPollSec must be at least 1 second (it is {FastPollSec})");
+        int least = GapIntervals * Math.Max(PollSec, FastPollSec);
+        if (MaxGapSec >= least) return;
+        IntervalProblem = $"maxGapSec {MaxGapSec} is under {GapIntervals} x the longer of pollSec and fastPollSec: {least} is used, "
+            + "so a missed reading does not start the decision over; set maxGapSec to at least that";
+        MaxGapSec = least;
     }
 
     private static readonly HashSet<string> SwitchFlags = new(["dry-run", "no-tray", "cloud-login", "version", "help"], StringComparer.OrdinalIgnoreCase);
