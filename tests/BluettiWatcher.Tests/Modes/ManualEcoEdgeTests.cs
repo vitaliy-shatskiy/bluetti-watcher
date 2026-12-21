@@ -50,6 +50,9 @@ public sealed class ManualEcoEdgeTests
 
         Assert.False(w.Engine.Settings.Selection.TimedEco);
         Assert.Equal((Balanced, DefaultWatts, "normal", false), (w.Plan, w.Watts, w.Flag.Mode, w.Flag.Owes));
+        // Never held, not even for one pass: the log says dropped, not taken over.
+        Assert.Contains(w.Log, l => l.Contains("is dropped", StringComparison.Ordinal));
+        Assert.DoesNotContain(w.Log, l => l.Contains("is taken over", StringComparison.Ordinal));
         w.Restart();
         await w.StepAsync(mains: true);
         Assert.Equal("normal", w.Flag.Mode);

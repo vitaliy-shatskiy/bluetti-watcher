@@ -10,10 +10,10 @@ namespace BluettiWatcher.PowerMode;
 /// <param name="Notes">One line per action of the active mode that is not in force.</param>
 internal sealed record ServiceView(bool Pending, string Reason, bool HeldEco, IReadOnlyList<string> Notes)
 {
-    /// <summary>null = not a modes view.</summary>
     /// <summary>Nothing was asked, or nothing is known.</summary>
     public static readonly ServiceView None = new(false, "", false, []);
 
+    /// <summary>null = not a modes view.</summary>
     public static ServiceView? Parse(string json)
     {
         try

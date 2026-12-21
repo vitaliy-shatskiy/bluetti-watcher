@@ -518,8 +518,7 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
    whose condition holds: `mainsOffFor` / `mainsOnFor` (confirmed mains), `socBelow`, `cutWithin` (the DTEK module's
    next outage; never when the module is off; inside a running window it is due now unless mains came back after the
    window began, then the next window), `timeWindow` (local, may wrap midnight). A rule in force keeps matching within
-   its hysteresis; with none
-   matching, the last mode stays; unknown inputs match nothing. Defaults reproduce section 5.
+   its hysteresis; with none matching, the last mode stays; unknown inputs match nothing. Defaults reproduce section 5.
 4. **Battery emergency** overrides: the mode's actions stay and the engine never writes over the flag's `emergency`
    while the emergency level holds in the current cut.
 5. **Reconciler:** each poll and after each API change, per resource: read (a failed read writes and claims nothing);
