@@ -607,6 +607,15 @@ public sealed class RuntimeEstimatorTests : IDisposable
         Assert.Null(RuntimeEstimator.DrainPerHour(Bat(70), Rows(-5, 0, _ => 70), Now, c));
     }
 
+    // A newest row that cannot tell mains (a cloud point, zero input and zero load) is not part of the cut's run.
+    [Fact]
+    public void DrainPerHour_NewestRowUnknownMains_IsNone()
+    {
+        var rows = TenPerHour();
+        rows[^1] = rows[^1] with { InAc = 0, OutAc = 0, Mains = null };
+        Assert.Null(RuntimeEstimator.DrainPerHour(Bat(70), rows, Now, new StationConfig()));
+    }
+
     [Fact]
     public void DrainPerHour_of_a_stale_history_is_none()
     {

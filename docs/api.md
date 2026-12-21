@@ -141,6 +141,8 @@ or less returns each stored row (raw minutes, and 5-minute aggregates for older 
 { "step": 60, "rows": [ { "at": "2026-01-31T18:05:00+02:00", "soc": 87, "inAc": 0, "inDc": 0, "outAc": 142, "outDc": 0, "volt": 52.1, "hz": 50.0, "mains": false } ] }
 ```
 
+`mains` is true or false, or null when the row cannot tell: a cloud history point with no AC input and no load.
+
 400 when a time or `step` cannot be read, `step` < 1, or `from` >= `to`.
 
 ## GET /api/events

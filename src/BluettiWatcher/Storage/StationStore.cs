@@ -88,6 +88,18 @@ internal sealed class StationStore : IDisposable
         ddl.ExecuteNonQuery();
         AddGridColumns(ddl);
         AddStationColumns(ddl);
+        // A reading's mains: input above zero is mains, a load with zero input is the battery. A cloud history point (no mode)
+        // with zero input and zero load is unknown (NULL): a full station with nothing plugged in draws nothing from the grid.
+        // Live readings keep in_ac > 0, as the decision reads them. Recreated on every open, so a changed rule applies at once.
+        ddl.CommandText = """
+            DROP VIEW IF EXISTS reading_m;
+            CREATE VIEW reading_m AS SELECT at, status, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mode,
+              CASE WHEN in_ac > 0 THEN 1.0
+                   WHEN mode IS NULL AND in_ac = 0 AND COALESCE(out_ac,0) + COALESCE(out_dc,0) <= 0 THEN NULL
+                   ELSE 0.0 END AS mains
+            FROM reading;
+            """;
+        ddl.ExecuteNonQuery();
     }
 
     /// <summary>
@@ -137,12 +149,6 @@ internal sealed class StationStore : IDisposable
 
     private static object Db(double? v) => v is { } x ? x : DBNull.Value;
     private static object Db(string? v) => v is null ? DBNull.Value : v;
-    /// <summary>
-    /// A reading's mains as SQL: input above zero is mains, a load with zero input is the battery. Zero input with zero load
-    /// is unknown (NULL): a full station with nothing plugged in draws nothing from the grid, so its cloud points cannot tell.
-    /// </summary>
-    private const string MainsOf = "CASE WHEN in_ac > 0 THEN 1.0 WHEN in_ac = 0 AND COALESCE(out_ac,0) + COALESCE(out_dc,0) <= 0 THEN NULL ELSE 0.0 END";
-
     private static double? D(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetDouble(i);
 
     /// <summary>The file's page size, the connection's WAL size limit, synchronous level and journal mode, for tests.</summary>
@@ -287,7 +293,9 @@ internal sealed class StationStore : IDisposable
             {
                 cmd.Transaction = tx;
                 // A bucket already folded (a late row) is merged by weight, never overwritten.
-                cmd.CommandText = $"""
+                // yagni: mains is weighted by every reading of a bucket, known or not; only a late row into a folded bucket
+                // that mixes unknown cloud points and live readings skews it. Store a known count if that ever matters.
+                cmd.CommandText = """
                     INSERT INTO agg5(at,n,soc,soc_min,soc_max,in_ac,in_dc,out_ac,out_dc,volt,hz,mains,missed,rejected)
                     SELECT (at/300)*300 AS b,
                       SUM(status=0),
@@ -295,9 +303,9 @@ internal sealed class StationStore : IDisposable
                       AVG(CASE WHEN status=0 THEN in_ac END), AVG(CASE WHEN status=0 THEN in_dc END),
                       AVG(CASE WHEN status=0 THEN out_ac END), AVG(CASE WHEN status=0 THEN out_dc END),
                       AVG(CASE WHEN status=0 THEN volt END), AVG(CASE WHEN status=0 THEN hz END),
-                      AVG(CASE WHEN status=0 THEN {MainsOf} END),
+                      AVG(CASE WHEN status=0 THEN mains END),
                       SUM(status=1), SUM(status=2)
-                    FROM reading WHERE at < $cut GROUP BY b
+                    FROM reading_m WHERE at < $cut GROUP BY b
                     ON CONFLICT(at) DO UPDATE SET
                       soc = CASE WHEN n + excluded.n = 0 THEN NULL ELSE (COALESCE(soc,0)*n + COALESCE(excluded.soc,0)*excluded.n) / (n + excluded.n) END,
                       soc_min = MIN(COALESCE(soc_min, excluded.soc_min), COALESCE(excluded.soc_min, soc_min)),
@@ -337,7 +345,7 @@ internal sealed class StationStore : IDisposable
         lock (_gate)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = $"""
+            cmd.CommandText = """
                 SELECT (at/$s)*$s AS b,
                   SUM(n*soc)/SUM(CASE WHEN soc IS NULL THEN 0 ELSE n END),
                   SUM(n*in_ac)/SUM(CASE WHEN in_ac IS NULL THEN 0 ELSE n END),
@@ -349,8 +357,8 @@ internal sealed class StationStore : IDisposable
                   SUM(n*mains)/SUM(CASE WHEN mains IS NULL THEN 0 ELSE n END),
                   MAX(mode)
                 FROM (
-                  SELECT at, 1 AS n, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, {MainsOf} AS mains, mode
-                    FROM reading WHERE status=0 AND at >= $f AND at < $t
+                  SELECT at, 1 AS n, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mains, mode
+                    FROM reading_m WHERE status=0 AND at >= $f AND at < $t
                   UNION ALL
                   SELECT at, n, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mains, NULL
                     FROM agg5 WHERE n > 0 AND at >= $f AND at < $t)
@@ -405,9 +413,9 @@ internal sealed class StationStore : IDisposable
         lock (_gate)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = $"""
+            cmd.CommandText = """
                 SELECT at, soc, in_ac, in_dc, out_ac, out_dc, mains, n FROM (
-                  SELECT at, soc, in_ac, in_dc, out_ac, out_dc, {MainsOf} AS mains, 1 AS n FROM reading WHERE status=0 AND at >= $f AND at < $t
+                  SELECT at, soc, in_ac, in_dc, out_ac, out_dc, mains, 1 AS n FROM reading_m WHERE status=0 AND at >= $f AND at < $t
                   UNION ALL
                   SELECT at, soc, in_ac, in_dc, out_ac, out_dc, mains, n FROM agg5 WHERE n > 0 AND at >= $f AND at < $t)
                 ORDER BY at DESC, n LIMIT $lim

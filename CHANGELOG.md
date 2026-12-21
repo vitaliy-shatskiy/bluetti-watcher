@@ -6,6 +6,11 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- Hours filled from the cloud history while the PC was off showed as "no power" although mains was on: a full station
+  with nothing plugged in draws nothing from the grid. Such points now read as no data.
+
 ## [2.0.3] - 2026-12-06
 
 ### Fixed

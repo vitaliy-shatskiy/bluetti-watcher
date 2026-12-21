@@ -65,6 +65,20 @@ public sealed class PageDtekBannerTests
         }
     }
 
+    // A history row whose mains is null (a cloud point that cannot tell) is no data, not "power was off".
+    [Fact]
+    public void FactMinutes_UnknownMains_IsNoData()
+    {
+        string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
+        string script = PageI18nTests.FunctionText(page, "factMinutes") + "\n" + """
+            const day0 = Date.UTC(2026, 11, 20, 22, 0), at = (min) => new Date(day0 + min * 60000).toISOString();
+            const rows = [{ at: at(0), soc: 100, mains: null }, { at: at(5), soc: 100, mains: true }, { at: at(10), soc: 100, mains: false }];
+            console.log(JSON.stringify(factMinutes(rows, day0, 12)));
+            """;
+        var m = JsonElement.Parse(PageI18nTests.RunScript(script, "Europe/Kyiv")).EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Equal(["nd", "nd", "nd", "nd", "nd", "on", "on", "on", "on", "on", "off", "nd"], m);
+    }
+
     [Fact]
     public void Dictionaries_EverySourceCode_HasAValueWordInBothLanguages()
     {
