@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using BluettiWatcher.Http;
 using BluettiWatcher.Modes;
 using BluettiWatcher.PowerMode;
+using BluettiWatcher.Tests.PowerModeScript;
 using static BluettiWatcher.Tests.Modes.ManualEcoWorld;
 
 namespace BluettiWatcher.Tests.Modes;
@@ -57,6 +59,44 @@ public sealed class ManualEcoServiceTests
         Assert.Equal((Saver, CapWatts, "eco"), (w.Plan, w.Watts, w.Flag.Mode));
         Assert.False(w.Flag.Owes || w.EndTask);
         Assert.Equal(1, w.Switch("status").Code);
+    }
+
+    /// <summary>
+    /// The installed service names its flag in config.json only: the command line a user's shell starts (no POWER_MODE_FILE)
+    /// finds the service beside that flag and asks it, never writing a second flag of its own.
+    /// </summary>
+    [Fact]
+    public async Task Eco_FlagNamedOnlyInConfigJson_CommandLineGoesThroughTheService()
+    {
+        using var w = new ManualEcoWorld(start: DateTimeOffset.UtcNow);
+        await w.StepAsync(mains: true);
+        await using var service = new Service(w);
+        var env = UserShell(w);
+
+        var r = await Pm.SpawnCliAsync(["eco", "-For", "30"], env);
+
+        Assert.True(r.Status == 0, r.Out + r.Err);
+        Assert.Contains("(by the service)", r.Out, StringComparison.Ordinal);
+        Assert.True(w.Engine.Settings.Selection.TimedEco);
+        Assert.False(w.Flag.Owes || w.EndTask);
+        Assert.False(File.Exists(Path.Combine(env["ProgramData"], "BluettiWatcher", "power-mode.json")), "a second flag beside the service's");
+    }
+
+    /// <summary>
+    /// The exe's environment as a user's shell has it: the world's tools and names but no POWER_MODE_FILE, and a %LOCALAPPDATA%
+    /// of the test's own whose config.json names the world's flag; %ProgramData% too, so a direct write never reaches the PC's.
+    /// </summary>
+    private static Dictionary<string, string> UserShell(ManualEcoWorld w)
+    {
+        string root = Path.GetDirectoryName(w.Config.DataDir) ?? "";
+        string localAppData = Path.Combine(root, "localappdata");
+        Directory.CreateDirectory(Path.Combine(localAppData, "bluetti-watcher"));
+        File.WriteAllText(Path.Combine(localAppData, "bluetti-watcher", "config.json"), JsonSerializer.Serialize(new { powerMode = new { flagPath = w.Config.FlagFile } }));
+        var env = Pm.Merge(Pm.BaseEnv(), w.Env);
+        env.Remove("POWER_MODE_FILE");
+        env["LOCALAPPDATA"] = localAppData;
+        env["ProgramData"] = Directory.CreateDirectory(Path.Combine(root, "programdata")).FullName;
+        return env;
     }
 
     [Fact]

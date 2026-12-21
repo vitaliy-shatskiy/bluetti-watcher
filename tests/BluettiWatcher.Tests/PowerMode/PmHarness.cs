@@ -328,14 +328,21 @@ internal static class Pm
         return d;
     }
 
-    /// <summary>The process environment without the four names an install sets: a runner's own values never reach a test that does not set them.</summary>
+    /// <summary>
+    /// The process environment without the four names an install sets, and with a %LOCALAPPDATA% that holds no config.json:
+    /// a runner's own values, and the flag its installed service names, never reach a test that does not set them.
+    /// </summary>
     public static Dictionary<string, string> BaseEnv()
     {
         Dictionary<string, string> d = new(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) d[(string)e.Key] = (string?)e.Value ?? "";
         foreach (string k in NameVars) d.Remove(k);
+        d["LOCALAPPDATA"] = NoConfigLocalAppData;
         return d;
     }
+
+    /// <summary>Beside the tests, made once; no test puts a bluetti-watcher\config.json in it.</summary>
+    private static readonly string NoConfigLocalAppData = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "pm-localappdata")).FullName;
 
     public static Dictionary<string, string> Merge(Dictionary<string, string> a, Dictionary<string, string>? b)
     {
