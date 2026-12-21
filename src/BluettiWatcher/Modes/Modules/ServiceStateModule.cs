@@ -10,7 +10,7 @@ namespace BluettiWatcher.Modes.Modules;
 /// and is read back once the service has settled. Reversible: the reconciler restores the baseline it journaled.
 /// </summary>
 /// <remarks>Pattern: Adapter.</remarks>
-internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker broker, TimeProvider time) : IActionModule, IBrokerTargets
+internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker broker, TimeProvider time) : IActionModule, IBrokerTargets, IResetByReboot
 {
     public const string Id = "service.state";
     private const string ServicesField = "services";
@@ -92,6 +92,9 @@ internal sealed class ServiceStateModule(IServiceReader services, IAdminBroker b
         if (q.Info is not { } info) return Task.FromResult(ResourceRead.Failed(q.Error));
         return Task.FromResult(ResourceRead.Of(isRunning ? JsonValue.Create(IsRunning(info.State)) : JsonValue.Create(info.StartType)));
     }
+
+    /// <summary>A reboot starts a service by its start type, whatever it ran as before; the start type itself persists.</summary>
+    public bool ResetByReboot(string resourceKey) => resourceKey.EndsWith(RunningSuffix, StringComparison.Ordinal);
 
     public bool Equivalent(string resourceKey, JsonNode? a, JsonNode? b)
     {
