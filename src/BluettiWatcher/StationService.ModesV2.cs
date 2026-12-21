@@ -21,7 +21,7 @@ internal sealed partial class StationService
     private void ModesTransition(StationAction a, DateTimeOffset now)
     {
         bool eco = a == StationAction.EcoOn;
-        store.AddEvent(now, eco ? "eco-on" : "mains-back", ModesV2Detail);
+        AddEvent(now, eco ? "eco-on" : "mains-back", ModesV2Detail);
         if (!eco) Complete(a, now);
     }
 

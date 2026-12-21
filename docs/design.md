@@ -284,6 +284,9 @@ Levels apply always, manual Max included.
 - **Hibernate** only on battery, at or under `hibernateAt`, at least `hibernateAfterWarnSec` after the warning in the
   same cut, and only after a fresh reading taken right before acting agrees. It depends only on readings and time:
   a failed flag write, emergency or stop never holds it back; the warning counts once attempted.
+- **Storage is best effort on this path:** a station.db write that fails (a full disk, an I/O error) leaves the
+  reading, the state and the events unsaved, while the decision, its state in memory, eco, emergency, the battery
+  flag and hibernate go on. `service.log` says it once per streak of failures and once when writes work again.
 - **Rebase rule:** while a rebase is remembered, hibernate needs `rebaseHibernateConfirmSec` of agreeing readings at
   or under `hibernateAt`, counted from the later of the streak's start and the latest rebase; each reading adds at
   most twice the poll interval. A station that keeps rebasing never hibernates the PC (known cost). One
