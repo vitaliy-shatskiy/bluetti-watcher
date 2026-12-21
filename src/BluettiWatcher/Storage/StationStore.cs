@@ -88,19 +88,27 @@ internal sealed class StationStore : IDisposable
         ddl.ExecuteNonQuery();
         AddGridColumns(ddl);
         AddStationColumns(ddl);
-        // A reading's mains: input above zero is mains, a load with zero input is the battery. A cloud history point (no mode)
-        // with zero input and zero load is unknown (NULL): a full station with nothing plugged in draws nothing from the grid.
-        // Live readings keep in_ac > 0, as the decision reads them. Recreated on every open, so a changed rule applies at once.
-        ddl.CommandText = """
-            DROP VIEW IF EXISTS reading_m;
-            CREATE VIEW reading_m AS SELECT at, status, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mode,
-              CASE WHEN in_ac > 0 THEN 1.0
-                   WHEN mode IS NULL AND in_ac = 0 AND COALESCE(out_ac,0) + COALESCE(out_dc,0) <= 0 THEN NULL
-                   ELSE 0.0 END AS mains
-            FROM reading;
-            """;
+        // Replaced only when its text differs: a schema write on every open would wait on another connection's lock.
+        ddl.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'reading_m'";
+        if (string.Equals(ddl.ExecuteScalar() as string, MainsView, StringComparison.Ordinal)) return;
+        ddl.CommandText = "DROP VIEW IF EXISTS reading_m";
+        ddl.ExecuteNonQuery();
+        ddl.CommandText = MainsView;
         ddl.ExecuteNonQuery();
     }
+
+    /// <summary>
+    /// A reading's mains: input above zero is mains, a load with zero input is the battery. A cloud history point (no mode)
+    /// with zero input and zero load is unknown (NULL): a full station with nothing plugged in draws nothing from the grid.
+    /// Live readings keep in_ac > 0, as the decision reads them. SQLite keeps this text as the view's sql, compared on open.
+    /// </summary>
+    private const string MainsView = """
+        CREATE VIEW reading_m AS SELECT at, status, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mode,
+          CASE WHEN in_ac > 0 THEN 1.0
+               WHEN mode IS NULL AND in_ac = 0 AND COALESCE(out_ac,0) + COALESCE(out_dc,0) <= 0 THEN NULL
+               ELSE 0.0 END AS mains
+        FROM reading
+        """;
 
     /// <summary>
     /// Adds the grid input columns to a reading table made before them, in one transaction, so a file has both or neither;
