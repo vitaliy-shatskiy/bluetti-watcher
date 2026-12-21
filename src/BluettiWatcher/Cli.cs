@@ -83,7 +83,7 @@ internal static class Cli
                 return new CliOutcome(Hook.PowerModeHook.RunProcess(), null);
             case CliAction.PowerMode:
                 if (!OperatingSystem.IsWindows()) return new CliOutcome(2, null);
-                using (var powerMode = new PowerMode.PowerModeSwitch(PowerMode.PowerModeSwitch.ProcessEnvironment(), output))
+                using (var powerMode = new PowerMode.PowerModeSwitch(PowerMode.PowerModeSwitch.CommandLineEnvironment(PowerMode.PowerModeSwitch.ProcessEnvironment()), output))
                 {
                     int code = powerMode.Run(args[1..]);
                     await output.FlushAsync();

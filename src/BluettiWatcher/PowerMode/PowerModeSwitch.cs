@@ -76,6 +76,26 @@ internal sealed partial class PowerModeSwitch : IDisposable
     public string GpuCapTask => TaskPrefix + "GpuCap";
     public string GpuRestoreTask => TaskPrefix + "GpuRestore";
 
+    /// <summary>
+    /// The command line's environment: without POWER_MODE_FILE, the flag the installed service takes from the same config.json
+    /// (its logon task names no --config), so a command finds the service beside that flag and never writes a second one.
+    /// No config, one that does not load, or a flag that is not a full path: the default flag, as before.
+    /// </summary>
+    internal static List<KeyValuePair<string, string>> CommandLineEnvironment(List<KeyValuePair<string, string>> env)
+    {
+        if (env.Exists(kv => string.Equals(kv.Key, "POWER_MODE_FILE", StringComparison.OrdinalIgnoreCase) && kv.Value.Length > 0)) return env;
+        try
+        {
+            string flag = StationConfig.Load([]).FlagFile;
+            return Path.IsPathFullyQualified(flag) ? [.. env, new("POWER_MODE_FILE", flag)] : env;
+        }
+        catch (Exception e) when (e is ArgumentException or FormatException or OverflowException or JsonException or IOException or UnauthorizedAccessException)
+        {
+            Skip(e);
+            return env;
+        }
+    }
+
     /// <summary>An environment variable as PowerShell's <c>$env:X</c> reads it: "" when not set.</summary>
     private string Env(string name) => _env.TryGetValue(name, out var v) ? v : "";
 
@@ -124,7 +144,10 @@ internal sealed partial class PowerModeSwitch : IDisposable
             throw new InvalidOperationException($"POWER_MODE_EXTRA_READERS '{reader}' is not 1-64 letters, digits, spaces, '_', '.' or '-', the first a letter, digit or '_'");
     }
 
-    /// <summary>The configured flag (POWER_MODE_FILE, else %ProgramData%\BluettiWatcher\power-mode.json), full path.</summary>
+    /// <summary>
+    /// The configured flag (POWER_MODE_FILE, else %ProgramData%\BluettiWatcher\power-mode.json), full path. On the command line
+    /// POWER_MODE_FILE defaults to the service's flag (<see cref="CommandLineEnvironment"/>).
+    /// </summary>
     public string DefaultFlagPath => Env("POWER_MODE_FILE") is { Length: > 0 } f
         ? Path.GetFullPath(f)
         : Path.GetFullPath(Path.Combine(Io.KnownFolders.ProgramData, "BluettiWatcher", "power-mode.json"));
