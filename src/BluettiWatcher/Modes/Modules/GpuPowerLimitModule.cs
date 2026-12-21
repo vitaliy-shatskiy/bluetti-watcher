@@ -11,7 +11,7 @@ namespace BluettiWatcher.Modes.Modules;
 /// Resource <c>gpu/{index}/powerLimit</c>; a read is <c>{ watts, min, max, default }</c>, a target <c>{ percent }</c> or
 /// <c>{ watts }</c> or <c>{ limit: "min" }</c>.
 /// </summary>
-internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) : IActionModule
+internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) : IActionModule, IResetByReboot
 {
     /// <summary>Two limits closer than this are the same (nvidia-smi rounds to hundredths, a percent to whole watts).</summary>
     private const double ToleranceWatts = 1.0;
@@ -111,6 +111,9 @@ internal sealed class GpuPowerLimitModule(INvidiaSmi smi, IAdminBroker broker) :
         if (!JsonNumber.TryDouble(o["default"], out def) && !(other is JsonObject x && JsonNumber.TryDouble(x["default"], out def))) return null;
         return Math.Round(def * p / 100);
     }
+
+    /// <summary>The driver forgets a set power limit at a reboot (the card starts at its default).</summary>
+    public bool ResetByReboot(string resourceKey) => true;
 
     public bool Equivalent(string resourceKey, JsonNode? a, JsonNode? b)
     {

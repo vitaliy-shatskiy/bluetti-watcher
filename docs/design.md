@@ -525,9 +525,13 @@ The default engine (`legacy` keeps section 5). Code in `Modes/`; routes in [api.
      restore is retried 3 times, then reported. Irreversible actions are never undone.
    - One failure never stops the others. Failed writes retry after 1, 2, 4 ... minutes, at most 30, alerted once
      (`action-failed`).
+   - An action whose module cannot run (`unsupported`) is asked again on the same 1, 2, 4 ... 30 minute pauses. While
+     the mode wants it, what its type owns is neither restored nor given up; leaving the mode restores it as above.
    - An API write waits at most half the HTTP request limit; then it answers 202 and the transition runs on.
 6. **Journal** `modes-journal.jsonl`: each record flushed before its step. Replayed at start before any write: an open
-   `Prepared` is settled by reading; a token resource from before the last boot is let go; a torn last line is cut.
+   `Prepared` is settled by reading; a token resource from before the last boot is let go; one the reboot resets (a GPU
+   power limit, a service's running state; not a start type) is written again, once, when its first read differs, and
+   on leaving is closed without a restore or a `mode-drift`; a torn last line is cut.
    Any other bad line moves the journal aside (`.corrupt-<unix>`), restores nothing and holds `normal` until Auto
    (`modes-problem`). Compacted at start and past 5000 records, keeping owned state, the last mode and 200 records.
 7. **Settings** `modes.json`, versioned, replaced atomically. A first start after the switch was used migrates

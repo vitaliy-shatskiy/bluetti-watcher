@@ -34,6 +34,17 @@ public sealed class ModuleRegistryTests
     }
 
     [Fact]
+    public void Production_ResetByReboot_IsTheGpuLimitAndAServicesRunningStateOnly()
+    {
+        var reset = ModuleCatalog.Production(new StationConfig()).OfType<IResetByReboot>().ToDictionary(m => ((IActionModule)m).Descriptor.TypeId, StringComparer.Ordinal);
+
+        Assert.Equal(["gpu.powerLimit", "service.state"], reset.Keys.Order(StringComparer.Ordinal));
+        Assert.True(reset["gpu.powerLimit"].ResetByReboot("gpu/0/powerLimit"));
+        Assert.True(reset["service.state"].ResetByReboot("service/Spooler/running"));
+        Assert.False(reset["service.state"].ResetByReboot("service/Spooler/startType"));
+    }
+
+    [Fact]
     public void Ctor_DuplicateTypeId_Throws() =>
         Assert.Throws<ArgumentException>(() => new ModuleRegistry([new FakeModule("a", new FakeMachine()), new FakeModule("a", new FakeMachine())]));
 
