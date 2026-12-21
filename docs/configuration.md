@@ -303,6 +303,7 @@ BluettiWatcher.exe --help | -h | /? | --version
 `power-mode/*.ps1` read `POWER_MODE_FILE`, `POWER_MODE_MUTEX`, `POWER_MODE_TASK_PREFIX` and
 `POWER_MODE_EXTRA_READERS`, with the defaults of `powerMode` above (no extra readers). The service sets all four for
 every child it starts; set them yourself when running the scripts by hand with non-default names. Without
-`POWER_MODE_FILE`, the command line (`BluettiWatcher.exe power-mode`, and the scripts that call it) takes the flag the
-installed service reads from `%LOCALAPPDATA%\bluetti-watcher\config.json` (`powerMode.flagPath`, then `flagPath`).
-No config file, one that does not load, or a flag that is not a full path gives the default.
+`POWER_MODE_FILE`, the command line (`BluettiWatcher.exe power-mode`, and the scripts that call it) takes the names the
+installed service reads from `%LOCALAPPDATA%\bluetti-watcher\config.json`: the flag (`powerMode.flagPath`, then
+`flagPath`), `powerMode.mutex`, `powerMode.taskPrefix` and `powerMode.extraReaders`; any of the other three set in the
+environment wins. No config file, one that does not load, or a flag that is not a full path gives the defaults.
