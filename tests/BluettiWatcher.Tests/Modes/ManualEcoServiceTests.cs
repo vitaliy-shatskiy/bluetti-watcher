@@ -82,18 +82,84 @@ public sealed class ManualEcoServiceTests
         Assert.False(File.Exists(Path.Combine(env["ProgramData"], "BluettiWatcher", "power-mode.json")), "a second flag beside the service's");
     }
 
+    /// <summary>The flag folder grants an extra reader read, and config.json names it (an install's extraReaders): the command still has the service confirm its eco.</summary>
+    [Fact]
+    public async Task Eco_FolderGrantsTheConfiguredReader_ConfirmedByTheService()
+    {
+        using var w = new ManualEcoWorld(start: DateTimeOffset.UtcNow);
+        await GrantTheReaderAsync(w, mains: true);
+        await using var service = new Service(w);
+
+        var r = await Pm.SpawnCliAsync(["eco", "-For", "30"], UserShell(w));
+
+        Assert.True(r.Status == 0, r.Out + r.Err);
+        Assert.Contains("(by the service)", r.Out, StringComparison.Ordinal);
+        Assert.True(w.Engine.Settings.Selection.TimedEco);
+    }
+
+    /// <summary>`off` after an eco the service holds for the user: through the service, the plan returned, exit 0.</summary>
+    [Fact]
+    public async Task Off_EcoTheServiceHolds_ReleasedThroughTheService()
+    {
+        using var w = new ManualEcoWorld(start: DateTimeOffset.UtcNow);
+        await GrantTheReaderAsync(w, mains: true);
+        await using var service = new Service(w);
+        var env = UserShell(w);
+        Assert.Equal(0, (await Pm.SpawnCliAsync(["eco", "-For", "30"], env)).Status);
+
+        var r = await Pm.SpawnCliAsync(["off"], env);
+
+        Assert.True(r.Status == 0, r.Out + r.Err);
+        Assert.Equal("power mode: normal (by the service)", r.Out.Trim());
+        Assert.Equal((Balanced, "normal", false), (w.Plan, w.Flag.Mode, w.EndTask));
+    }
+
+    /// <summary>`off` in a cut after the user's eco: the user's end is gone, the service keeps eco for the station, exit 0.</summary>
+    [Fact]
+    public async Task Off_InACutAfterTheUsersEco_EcoStaysWithTheStation()
+    {
+        using var w = new ManualEcoWorld(start: DateTimeOffset.UtcNow);
+        await GrantTheReaderAsync(w, mains: false);
+        await using var service = new Service(w);
+        var env = UserShell(w);
+        Assert.Equal(0, (await Pm.SpawnCliAsync(["eco", "-For", "30"], env)).Status);
+
+        var r = await Pm.SpawnCliAsync(["off"], env);
+
+        Assert.True(r.Status == 0, r.Out + r.Err);
+        Assert.Contains("your eco ended; the service keeps eco", r.Out, StringComparison.Ordinal);
+        Assert.Equal((Saver, "eco", "station"), (w.Plan, w.Flag.Mode, w.Flag.Source));
+    }
+
     /// <summary>
-    /// The exe's environment as a user's shell has it: the world's tools and names but no POWER_MODE_FILE, and a %LOCALAPPDATA%
-    /// of the test's own whose config.json names the world's flag; %ProgramData% too, so a direct write never reaches the PC's.
+    /// The world as an install with an extra reader: the service's names carry it, one poll runs, and the flag folder then
+    /// grants the reader read (Users stands in for the account), as the owner's does.
+    /// </summary>
+    private static async Task GrantTheReaderAsync(ManualEcoWorld w, bool mains)
+    {
+        w.Config.PowerMode.ExtraReaders = ["Users"];
+        w.Env["POWER_MODE_EXTRA_READERS"] = "Users";
+        await w.StepAsync(mains);
+        string folder = w.MakeFlagFolder();   // on mains the poll writes no flag, so no folder
+        var r = await Pm.SpawnAsync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", $"$ErrorActionPreference = 'Stop'; {Pm.AclPs}Set-TestAcl $env:FLAG_DIR 'Modify' @('S-1-5-32-545=ReadAndExecute')"], Pm.Merge(Pm.BaseEnv(), Pm.Env(("FLAG_DIR", folder))));
+        Assert.True(r.Status == 0, r.Out + r.Err);
+    }
+
+    /// <summary>
+    /// The exe's environment as a user's shell has it: the world's tools but none of the four POWER_MODE_* names, and a
+    /// %LOCALAPPDATA% of the test's own whose config.json names them all (the flag, mutex, task prefix and extra readers);
+    /// %ProgramData% too, so a direct write never reaches the PC's.
     /// </summary>
     private static Dictionary<string, string> UserShell(ManualEcoWorld w)
     {
         string root = Path.GetDirectoryName(w.Config.DataDir) ?? "";
         string localAppData = Path.Combine(root, "localappdata");
         Directory.CreateDirectory(Path.Combine(localAppData, "bluetti-watcher"));
-        File.WriteAllText(Path.Combine(localAppData, "bluetti-watcher", "config.json"), JsonSerializer.Serialize(new { powerMode = new { flagPath = w.Config.FlagFile } }));
+        var names = w.Config.PowerMode;
+        File.WriteAllText(Path.Combine(localAppData, "bluetti-watcher", "config.json"),
+            JsonSerializer.Serialize(new { powerMode = new { flagPath = w.Config.FlagFile, mutex = names.Mutex, taskPrefix = names.TaskPrefix, extraReaders = names.ExtraReaders } }));
         var env = Pm.Merge(Pm.BaseEnv(), w.Env);
-        env.Remove("POWER_MODE_FILE");
+        foreach (string name in Pm.NameVarList) env.Remove(name);
         env["LOCALAPPDATA"] = localAppData;
         env["ProgramData"] = Directory.CreateDirectory(Path.Combine(root, "programdata")).FullName;
         return env;

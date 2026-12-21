@@ -77,17 +77,21 @@ internal sealed partial class PowerModeSwitch : IDisposable
     public string GpuRestoreTask => TaskPrefix + "GpuRestore";
 
     /// <summary>
-    /// The command line's environment: without POWER_MODE_FILE, the flag the installed service takes from the same config.json
-    /// (its logon task names no --config), so a command finds the service beside that flag and never writes a second one.
-    /// No config, one that does not load, or a flag that is not a full path: the default flag, as before.
+    /// The command line's environment: without POWER_MODE_FILE, the names the installed service takes from the same
+    /// config.json (its logon task names no --config) - the flag, its mutex, its task prefix and its extra readers - so a
+    /// command finds the service beside that flag, holds the same lock, trusts the same readers and never writes a second
+    /// flag. A name set in the environment still wins. No config, one that does not load, or a flag that is not a full
+    /// path: the defaults, as before.
     /// </summary>
     internal static List<KeyValuePair<string, string>> CommandLineEnvironment(List<KeyValuePair<string, string>> env)
     {
-        if (env.Exists(kv => string.Equals(kv.Key, "POWER_MODE_FILE", StringComparison.OrdinalIgnoreCase) && kv.Value.Length > 0)) return env;
+        bool Set(string name) => env.Exists(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase) && kv.Value.Length > 0);
+        if (Set("POWER_MODE_FILE")) return env;
         try
         {
-            string flag = StationConfig.Load([]).FlagFile;
-            return Path.IsPathFullyQualified(flag) ? [.. env, new("POWER_MODE_FILE", flag)] : env;
+            var config = StationConfig.Load([]);
+            if (!Path.IsPathFullyQualified(config.FlagFile)) return env;
+            return [.. env, .. config.PowerModeEnvironment.Where(kv => !Set(kv.Key))];
         }
         catch (Exception e) when (e is ArgumentException or FormatException or OverflowException or JsonException or IOException or UnauthorizedAccessException)
         {
