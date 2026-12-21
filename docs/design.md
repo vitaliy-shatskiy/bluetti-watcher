@@ -235,6 +235,9 @@ power curve (`cloudHistory` false = off).
 - Each point becomes an accepted row with reason `cloud history` only where no accepted row lies in its 5 minutes;
   rows are only inserted. Points without SOC above 0 are skipped; a day kept only hourly is skipped; clock-change
   hours are mapped, never invented.
+- A point carries no output mode, so its mains is read from the powers: AC input above 0 = mains, a load with no input
+  = battery, no input and no load = unknown (a full station with nothing plugged in draws nothing from the grid). The
+  page shows an unknown minute as no data; a cut and the measured drain end there.
 - Runs 2 minutes after start, daily, and after a gap of 10 minutes or more ends. At most 4 calls a run and 40 a day
   (meta `cloudHistoryCalls`). On 805 the token is refreshed once a run.
 - Its own task: a failure is a log line, never a poll's fault. It shares the cloud reader's lock for the token and

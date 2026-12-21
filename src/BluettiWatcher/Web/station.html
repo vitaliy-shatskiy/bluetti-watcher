@@ -1662,7 +1662,7 @@ function keyCursor(svg, label, n, W, H, point) {
   svg.onkeydown = (e) => { if (!n || !steps[e.key] || e.altKey || e.ctrlKey || e.metaKey) return; e.preventDefault(); go(i + steps[e.key], true); };
 }
 // A history row as the charts use it: time in ms, charge in %, load and input in W (averaged rows carry fractions).
-const toRow = (r) => ({ t: Date.parse(r.at), soc: Math.round(r.soc), load: Math.round((r.outAc || 0) + (r.outDc || 0)), inp: Math.round((r.inAc || 0) + (r.inDc || 0)), mains: !!r.mains, volt: r.volt, hz: r.hz });
+const toRow = (r) => ({ t: Date.parse(r.at), soc: Math.round(r.soc), load: Math.round((r.outAc || 0) + (r.outDc || 0)), inp: Math.round((r.inAc || 0) + (r.inDc || 0)), mains: r.mains == null ? null : !!r.mains, volt: r.volt, hz: r.hz });
 // On mains the battery takes power only while the input is above the load: a full or held battery passes the input through (within 10 W of noise).
 const charges = (r) => r.mains && r.inp - r.load > 10;
 // 7 and 30 days: the service's averaged history, read when the range is picked and again once it is 5 minutes old; null until it arrives.
@@ -1728,6 +1728,8 @@ function cutsOf(list, gap = GAP) {
   const out = []; let cur = null;
   for (let i = 0; i < list.length; i++) {
     const r = list[i], broke = i > 0 && r.t - list[i - 1].t > gap;
+    // a reading that cannot tell mains (zero input, zero load) ends a cut as a hole does: its end is unknown
+    if (r.mains === null) { if (cur) out.push(cur); cur = null; continue; }
     if (!r.mains && (!cur || broke)) { if (cur) out.push(cur); cur = { rows: [r], open: true }; }
     else if (!r.mains) cur.rows.push(r);
     else if (cur) { cur.open = false; cur.end = r.t; out.push(cur); cur = null; }
@@ -1898,13 +1900,13 @@ function draw(hours) {
     else { if (!list.length) { svg.onmouseleave(); return; }
       let best = list[0]; for (const r of list) if (Math.abs(r.t - tt) < Math.abs(best.t - tt)) best = r;
       c.setAttribute('x1', x(best.t)); c.setAttribute('x2', x(best.t)); c.setAttribute('visibility', 'visible');
-      tip.style.display = 'block'; tip.innerHTML = `<b>${lbl(best.t)}</b>\n${best.soc}%\n${uW(best.load)}\n${t(best.mains ? 'tabGridOn' : 'tabOnBattery')}`; }
+      tip.style.display = 'block'; tip.innerHTML = `<b>${lbl(best.t)}</b>\n${best.soc}%\n${uW(best.load)}\n${t(best.mains === null ? 'unknown' : best.mains ? 'tabGridOn' : 'tabOnBattery')}`; }
     placeTip(tip, e.clientX + 12, e.clientY + 14); };
   svg.onmouseleave = () => { $('tip').style.display = 'none'; const c = document.getElementById('cross'); if (c) c.setAttribute('visibility', 'hidden'); };
   keyCursor(svg, t('chartAria'), list.length, W, H, (k, on) => {
     const r = list[k], c = on && document.getElementById('cross');
     if (c) { c.setAttribute('x1', x(r.t)); c.setAttribute('x2', x(r.t)); c.setAttribute('visibility', 'visible'); }
-    return [`${lbl(r.t)}\n${r.soc}%\n${uW(r.load)}\n${t(r.mains ? 'tabGridOn' : 'tabOnBattery')}`, x(r.t), ys(r.soc)];
+    return [`${lbl(r.t)}\n${r.soc}%\n${uW(r.load)}\n${t(r.mains === null ? 'unknown' : r.mains ? 'tabGridOn' : 'tabOnBattery')}`, x(r.t), ys(r.soc)];
   });
   // Energy per clock hour
   { const hw = Math.max(280, Math.round($('hours').getBoundingClientRect().width / pageZoom()) || 560), hh = 150, hl = 40, hb = 24, ht = 20, buckets = new Map();
@@ -1954,7 +1956,7 @@ const cutList = cuts.length && !cutsOpen ? cuts : allCuts, cutAll = allCuts.leng
 const cutRows = cutsOpen ? cutList : cutList.slice(-8);
 $('cuts').innerHTML = cutRows.slice().reverse().map((c) => `<tr><td>${dmy(c.start)} ${hm(c.start)}</td><td>${c.end ? hm(c.end) : (live === c ? `<span class="warn">${t('cutNow')}</span>` : `<span class="dim">${t('cutLost')}</span>`)}</td><td>${c.end || live === c ? dur((c.end || NOW) - c.start) : t('atLeast', { d: dur(c.last - c.start) })}</td><td>${t('pctFromTo', { from: c.socFrom, to: c.socTo })}</td><td>${uWh(Math.round(c.wh))}</td></tr>`).join('') + (cutAll > cutRows.length ? `<tr><td colspan="5"><button type="button" class="lk" data-cuts>${t('cutsAll', { n: cutAll })}</button></td></tr>` : '') || `<tr><td colspan="5" class="dim">${t('noneRecordedYet')}</td></tr>`;
 $('cuts').onclick = (e) => { if (e.target.closest('[data-cuts]')) { cutsOpen = true; show(); } };
-$('rows').innerHTML = rows.slice(-30).reverse().map((r) => `<tr><td>${dmy(r.t)} ${hm(r.t)}</td><td>${r.soc}%</td><td>${uW(r.load)}</td><td>${uW(r.inp)}</td><td>${r.mains ? t('on') : t('off')}</td><td>${r.volt == null ? '–' : `${fmt(r.volt)} ${t('uV')}`}</td><td>${fmt(r.hz, 2)}</td></tr>`).join('') || `<tr><td colspan="7" class="dim">${t('noneRecordedYet')}</td></tr>`;
+$('rows').innerHTML = rows.slice(-30).reverse().map((r) => `<tr><td>${dmy(r.t)} ${hm(r.t)}</td><td>${r.soc}%</td><td>${uW(r.load)}</td><td>${uW(r.inp)}</td><td>${r.mains === null ? '–' : r.mains ? t('on') : t('off')}</td><td>${r.volt == null ? '–' : `${fmt(r.volt)} ${t('uV')}`}</td><td>${fmt(r.hz, 2)}</td></tr>`).join('') || `<tr><td colspan="7" class="dim">${t('noneRecordedYet')}</td></tr>`;
 // Battery over the stored history (up to 30 days of 15-minute averages): cuts, time and energy on battery, the deepest discharge.
 { // no stored history: no empty box
   $('battCard').hidden = !lc || !lc.rows.length;
@@ -2019,14 +2021,15 @@ function kyivOffsetDiffers(ms) {
 }
 
 // DTEK Watcher: the planned outages of the house's queue, as the service read them. Every text of the site is escaped.
-// What the station saw in each minute of today up to now: 'on' (mains), 'off' (battery) or 'nd' (no accepted reading within 10 minutes).
+// What the station saw in each minute of today up to now: 'on' (mains), 'off' (battery) or 'nd' (no accepted reading within 10 minutes,
+// or one that cannot tell mains).
 // `day0` = the start of today's first minute in ms. A reading holds until the next one, or for one minute before a longer silence.
 function factMinutes(rows, day0, upto) {
   const m = new Array(Math.max(0, upto)).fill('nd'), gap = 10 * 60000, end = day0 + upto * 60000, ok = rows.filter((r) => r.soc !== null);
   for (let i = 0; i < ok.length; i++) {
     const t = Date.parse(ok[i].at), next = i + 1 < ok.length ? Date.parse(ok[i + 1].at) : Date.now();
     if (next <= day0 || t >= end) continue;
-    const to = next - t <= gap ? next : t + 60000, st = ok[i].mains ? 'on' : 'off';
+    const to = next - t <= gap ? next : t + 60000, st = ok[i].mains == null ? 'nd' : ok[i].mains ? 'on' : 'off';
     for (let k = Math.max(0, Math.floor((t - day0) / 60000)); k < Math.min(upto, Math.ceil((to - day0) / 60000)); k++) m[k] = st;
   }
   return m;
@@ -2177,7 +2180,7 @@ function show() {
   mpHoldFocus();
   // mains from the last reading, unknown when it is older than 10 minutes
   const last = lastRows && lastRows.length ? lastRows[lastRows.length - 1] : null;
-  renderDtek(lastNow.dtekWatcher, lastNow.thresholds, last && Date.now() - Date.parse(last.at) < 600000 ? !!last.mains : null, lastRows);
+  renderDtek(lastNow.dtekWatcher, lastNow.thresholds, last && Date.now() - Date.parse(last.at) < 600000 ? last.mains ?? null : null, lastRows);
   { const l = mpView && $('ms-hibernate-l'); if (l) l.textContent = mpHibText(); }   // painted before the answer that names the level
   { const w = lastNow.dtekWatcher, raw = w && noteDetails(w.notes, w.note); if (raw) $('dtekNote').append(mpCopyDetails(raw)); }
   setupPaint();   // a saved station's first reading closes the setup card

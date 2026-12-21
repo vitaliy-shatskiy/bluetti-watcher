@@ -417,7 +417,7 @@ public sealed class RuntimeEstimatorTests : IDisposable
         return new StationStore(Path.Combine(dir, "station.db"));
     }
 
-    private static (long, double?, double?, double?, double?, double?, double) Key(HistoryRow r) => (r.At, r.Soc, r.InAc, r.InDc, r.OutAc, r.OutDc, r.Mains);
+    private static (long, double?, double?, double?, double?, double?, double?) Key(HistoryRow r) => (r.At, r.Soc, r.InAc, r.InDc, r.OutAc, r.OutDc, r.Mains);
 
     [Fact]
     public void Readings_match_the_history_at_step_1_for_status_aggregates_missing_soc_order_and_limit()
@@ -605,6 +605,15 @@ public sealed class RuntimeEstimatorTests : IDisposable
         Assert.Equal(10 * 220 / 200.0, RuntimeEstimator.DrainPerHour(Bat(70), TenPerHour(), Now, c)!.Value, 6);
         Assert.Null(RuntimeEstimator.DrainPerHour(Grid(70), TenPerHour(), Now, c));
         Assert.Null(RuntimeEstimator.DrainPerHour(Bat(70), Rows(-5, 0, _ => 70), Now, c));
+    }
+
+    // A newest row that cannot tell mains (a cloud point, zero input and zero load) is not part of the cut's run.
+    [Fact]
+    public void DrainPerHour_NewestRowUnknownMains_IsNone()
+    {
+        var rows = TenPerHour();
+        rows[^1] = rows[^1] with { InAc = 0, OutAc = 0, Mains = null };
+        Assert.Null(RuntimeEstimator.DrainPerHour(Bat(70), rows, Now, new StationConfig()));
     }
 
     [Fact]

@@ -329,6 +329,56 @@ public sealed class CloudHistoryTests : IDisposable
         Assert.Contains(rows, r => r.Status == 1);
     }
 
+    // A full station with nothing plugged in draws nothing from the grid: zero input and zero load say nothing of mains
+    // (the PC off at night, mains on). Input above zero is mains; a load with zero input is the battery.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void History_IdleStationZeroInput_IsUnknownMains(bool folded)
+    {
+        string day = folded ? "2026-09-01" : "2026-10-18";
+        HistoryPoint P(string hm, double inAc, double outAc) => new(At($"{day} {hm}"), 100, inAc, 0, outAc, 0);
+        _store.AddCloudHistory([P("02:00", 0, 0), P("02:05", 408, 0), P("02:10", 0, 120)]);
+        if (folded) Assert.Equal(3, _store.Compact(_clock.Now, 30));
+        long from = At($"{day} 00:00").ToUnixTimeSeconds(), to = At($"{day} 03:00").ToUnixTimeSeconds();
+        double? Mains(List<HistoryRow> rows, string hm) => Assert.Single(rows, r => r.At == At($"{day} {hm}").ToUnixTimeSeconds()).Mains;
+        foreach (var rows in new[] { _store.History(from, to, 1), _store.Readings(from, to, 100) })
+        {
+            Assert.Null(Mains(rows, "02:00"));
+            Assert.Equal(1, Mains(rows, "02:05"));
+            Assert.Equal(0, Mains(rows, "02:10"));
+        }
+    }
+
+    [Fact]
+    public void History_LiveReadingWithZeroInputAndLoad_StaysOffMains()
+    {
+        _store.AddReading(At("2026-10-18 02:00"), new Reading(80, 0, 0, "INVERTER_OUTPUT"), ReadingStatus.Accepted, "");
+        long from = At("2026-10-18 00:00").ToUnixTimeSeconds(), to = At("2026-10-18 03:00").ToUnixTimeSeconds();
+        Assert.Equal(0, Assert.Single(_store.History(from, to, 1)).Mains);
+    }
+
+    [Fact]
+    public void History_BucketWithUnknownPoints_AveragesOnlyTheKnownOnes()
+    {
+        HistoryPoint P(string hm, double inAc, double outAc) => new(At($"2026-10-18 {hm}"), 100, inAc, 0, outAc, 0);
+        _store.AddCloudHistory([P("02:00", 0, 0), P("02:05", 408, 0), P("02:10", 0, 120)]);
+        long from = At("2026-10-18 02:00").ToUnixTimeSeconds();
+        Assert.Equal(0.5, Assert.Single(_store.History(from, from + 900, 900)).Mains);
+    }
+
+    [Fact]
+    public void Compact_LateReadingIntoAnUnknownBucket_TakesTheReadingsMains()
+    {
+        var bucket = At("2026-09-01 02:00");
+        _store.AddCloudHistory([new HistoryPoint(bucket, 100, 0, 0, 0, 0)]);
+        Assert.Equal(1, _store.Compact(_clock.Now, 30));
+        _store.AddReading(bucket.AddMinutes(1), new Reading(100, 300, 200, "AC_OUTPUT"), ReadingStatus.Accepted, "");
+        Assert.Equal(1, _store.Compact(_clock.Now, 30));
+        long from = bucket.ToUnixTimeSeconds();
+        Assert.Equal(1, Assert.Single(_store.History(from, from + 300, 1)).Mains);
+    }
+
     [Fact]
     public async Task RunOnce_FillsTheGapFromTheCloudMarkedAsCloudHistory()
     {

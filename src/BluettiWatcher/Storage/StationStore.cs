@@ -88,7 +88,27 @@ internal sealed class StationStore : IDisposable
         ddl.ExecuteNonQuery();
         AddGridColumns(ddl);
         AddStationColumns(ddl);
+        // Replaced only when its text differs: a schema write on every open would wait on another connection's lock.
+        ddl.CommandText = "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'reading_m'";
+        if (string.Equals(ddl.ExecuteScalar() as string, MainsView, StringComparison.Ordinal)) return;
+        ddl.CommandText = "DROP VIEW IF EXISTS reading_m";
+        ddl.ExecuteNonQuery();
+        ddl.CommandText = MainsView;
+        ddl.ExecuteNonQuery();
     }
+
+    /// <summary>
+    /// A reading's mains: input above zero is mains, a load with zero input is the battery. A cloud history point (no mode)
+    /// with zero input and zero load is unknown (NULL): a full station with nothing plugged in draws nothing from the grid.
+    /// Live readings keep in_ac > 0, as the decision reads them. SQLite keeps this text as the view's sql, compared on open.
+    /// </summary>
+    private const string MainsView = """
+        CREATE VIEW reading_m AS SELECT at, status, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mode,
+          CASE WHEN in_ac > 0 THEN 1.0
+               WHEN mode IS NULL AND in_ac = 0 AND COALESCE(out_ac,0) + COALESCE(out_dc,0) <= 0 THEN NULL
+               ELSE 0.0 END AS mains
+        FROM reading
+        """;
 
     /// <summary>
     /// Adds the grid input columns to a reading table made before them, in one transaction, so a file has both or neither;
@@ -281,6 +301,8 @@ internal sealed class StationStore : IDisposable
             {
                 cmd.Transaction = tx;
                 // A bucket already folded (a late row) is merged by weight, never overwritten.
+                // yagni: mains is weighted by every reading of a bucket, known or not; only a late row into a folded bucket
+                // that mixes unknown cloud points and live readings skews it. Store a known count if that ever matters.
                 cmd.CommandText = """
                     INSERT INTO agg5(at,n,soc,soc_min,soc_max,in_ac,in_dc,out_ac,out_dc,volt,hz,mains,missed,rejected)
                     SELECT (at/300)*300 AS b,
@@ -289,9 +311,9 @@ internal sealed class StationStore : IDisposable
                       AVG(CASE WHEN status=0 THEN in_ac END), AVG(CASE WHEN status=0 THEN in_dc END),
                       AVG(CASE WHEN status=0 THEN out_ac END), AVG(CASE WHEN status=0 THEN out_dc END),
                       AVG(CASE WHEN status=0 THEN volt END), AVG(CASE WHEN status=0 THEN hz END),
-                      AVG(CASE WHEN status=0 THEN (in_ac > 0) END),
+                      AVG(CASE WHEN status=0 THEN mains END),
                       SUM(status=1), SUM(status=2)
-                    FROM reading WHERE at < $cut GROUP BY b
+                    FROM reading_m WHERE at < $cut GROUP BY b
                     ON CONFLICT(at) DO UPDATE SET
                       soc = CASE WHEN n + excluded.n = 0 THEN NULL ELSE (COALESCE(soc,0)*n + COALESCE(excluded.soc,0)*excluded.n) / (n + excluded.n) END,
                       soc_min = MIN(COALESCE(soc_min, excluded.soc_min), COALESCE(excluded.soc_min, soc_min)),
@@ -302,7 +324,7 @@ internal sealed class StationStore : IDisposable
                       out_dc = CASE WHEN n + excluded.n = 0 THEN NULL ELSE (COALESCE(out_dc,0)*n + COALESCE(excluded.out_dc,0)*excluded.n) / (n + excluded.n) END,
                       volt = CASE WHEN n + excluded.n = 0 THEN NULL ELSE (COALESCE(volt,0)*n + COALESCE(excluded.volt,0)*excluded.n) / (n + excluded.n) END,
                       hz = CASE WHEN n + excluded.n = 0 THEN NULL ELSE (COALESCE(hz,0)*n + COALESCE(excluded.hz,0)*excluded.n) / (n + excluded.n) END,
-                      mains = CASE WHEN n + excluded.n = 0 THEN NULL ELSE (COALESCE(mains,0)*n + COALESCE(excluded.mains,0)*excluded.n) / (n + excluded.n) END,
+                      mains = CASE WHEN mains IS NULL THEN excluded.mains WHEN excluded.mains IS NULL THEN mains ELSE (mains*n + excluded.mains*excluded.n) / (n + excluded.n) END,
                       n = n + excluded.n, missed = missed + excluded.missed, rejected = rejected + excluded.rejected
                     """;
                 cmd.Parameters.AddWithValue("$cut", cutoff);
@@ -340,11 +362,11 @@ internal sealed class StationStore : IDisposable
                   SUM(n*out_dc)/SUM(CASE WHEN out_dc IS NULL THEN 0 ELSE n END),
                   SUM(n*volt)/SUM(CASE WHEN volt IS NULL THEN 0 ELSE n END),
                   SUM(n*hz)/SUM(CASE WHEN hz IS NULL THEN 0 ELSE n END),
-                  SUM(n*mains)/SUM(n),
+                  SUM(n*mains)/SUM(CASE WHEN mains IS NULL THEN 0 ELSE n END),
                   MAX(mode)
                 FROM (
-                  SELECT at, 1 AS n, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, (in_ac > 0) * 1.0 AS mains, mode
-                    FROM reading WHERE status=0 AND at >= $f AND at < $t
+                  SELECT at, 1 AS n, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mains, mode
+                    FROM reading_m WHERE status=0 AND at >= $f AND at < $t
                   UNION ALL
                   SELECT at, n, soc, in_ac, in_dc, out_ac, out_dc, volt, hz, mains, NULL
                     FROM agg5 WHERE n > 0 AND at >= $f AND at < $t)
@@ -357,7 +379,7 @@ internal sealed class StationStore : IDisposable
             var rows = new List<HistoryRow>();
             using var r = cmd.ExecuteReader();
             while (r.Read())
-                rows.Add(new HistoryRow(r.GetInt64(0), D(r, 1), D(r, 2), D(r, 3), D(r, 4), D(r, 5), D(r, 6), D(r, 7), D(r, 8) ?? 0, r.IsDBNull(9) ? null : r.GetString(9)));
+                rows.Add(new HistoryRow(r.GetInt64(0), D(r, 1), D(r, 2), D(r, 3), D(r, 4), D(r, 5), D(r, 6), D(r, 7), D(r, 8), r.IsDBNull(9) ? null : r.GetString(9)));
             rows.Reverse();
             return rows;
         }
@@ -401,7 +423,7 @@ internal sealed class StationStore : IDisposable
             using var cmd = _db.CreateCommand();
             cmd.CommandText = """
                 SELECT at, soc, in_ac, in_dc, out_ac, out_dc, mains, n FROM (
-                  SELECT at, soc, in_ac, in_dc, out_ac, out_dc, (in_ac > 0) * 1.0 AS mains, 1 AS n FROM reading WHERE status=0 AND at >= $f AND at < $t
+                  SELECT at, soc, in_ac, in_dc, out_ac, out_dc, mains, 1 AS n FROM reading_m WHERE status=0 AND at >= $f AND at < $t
                   UNION ALL
                   SELECT at, soc, in_ac, in_dc, out_ac, out_dc, mains, n FROM agg5 WHERE n > 0 AND at >= $f AND at < $t)
                 ORDER BY at DESC, n LIMIT $lim
@@ -414,18 +436,18 @@ internal sealed class StationStore : IDisposable
             // One second's rows: the sums and counts of each value (weighted by the readings a row stands for), as History.
             var sum = new double[5];
             var cnt = new double[5];
-            double mains = 0, n = 0;
+            double mains = 0, known = 0, n = 0;
             long at = long.MinValue;
             void Flush()
             {
                 if (n > 0 && rows.Count < limit)
                 {
                     double? Avg(int k) => cnt[k] > 0 ? sum[k] / cnt[k] : null;
-                    rows.Add(new HistoryRow(at, Avg(0), Avg(1), Avg(2), Avg(3), Avg(4), null, null, mains / n, null));
+                    rows.Add(new HistoryRow(at, Avg(0), Avg(1), Avg(2), Avg(3), Avg(4), null, null, known > 0 ? mains / known : null, null));
                 }
                 Array.Clear(sum);
                 Array.Clear(cnt);
-                (mains, n) = (0, 0);
+                (mains, known, n) = (0, 0, 0);
             }
             while (r.Read())
             {
@@ -434,7 +456,7 @@ internal sealed class StationStore : IDisposable
                 double w = r.GetInt64(7);
                 for (int k = 0; k < 5; k++)
                     if (!r.IsDBNull(k + 1)) { sum[k] += w * r.GetDouble(k + 1); cnt[k] += w; }
-                mains += w * (D(r, 6) ?? 0);
+                if (D(r, 6) is { } m) { mains += w * m; known += w; }
                 n += w;
             }
             Flush();
