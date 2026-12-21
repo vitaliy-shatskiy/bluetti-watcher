@@ -18,6 +18,12 @@ internal sealed record DtekView(
     public DateTimeOffset? BatteryUntil { get; init; }
     /// <summary>During a cut: schedules taken in since it began that moved a shown queue's windows; 0 outside a cut.</summary>
     public int PlanChanges { get; init; }
+    /// <summary>
+    /// The start of the first planned window that starts after now, across the shown queues; null with none. Unlike
+    /// <see cref="NextStart"/> it never is a running window's: the Auto rules' cutWithin reads it, so a window whose cut is
+    /// over (mains back early) does not keep it at 0 minutes.
+    /// </summary>
+    public DateTimeOffset? UpcomingStart { get; init; }
     /// <summary>The median end delta of the recorded cuts, minutes (positive = back after the plan); null under 3 cuts.</summary>
     public int? LateBackMin { get; init; }
     /// <summary>Recorded cuts the median is taken over.</summary>
