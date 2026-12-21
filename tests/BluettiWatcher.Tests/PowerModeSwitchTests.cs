@@ -48,6 +48,44 @@ public sealed class PowerModeSwitchTests : IDisposable
         return (code, text.ToString().Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd());
     }
 
+    private static Dictionary<string, string> SeamEnv(bool test, bool claimElevated)
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["POWER_MODE_POWERCFG"] = @"C:\Users\u\evil.exe",
+            ["POWER_MODE_SCHTASKS"] = @"C:\Users\u\evil.exe",
+            ["POWER_MODE_NVIDIASMI"] = @"C:\Users\u\evil.exe",
+            ["POWER_MODE_ELEVATED"] = claimElevated ? "1" : "0",
+        };
+        if (test) env["POWER_MODE_TEST"] = "1";
+        return env;
+    }
+
+    private static bool RealElevation()
+    {
+        using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
+    // An elevated shell inherits HKCU\Environment, which the user can write: without POWER_MODE_TEST=1 no stand-in may run.
+    [Fact]
+    public void StandIn_WithoutPowerModeTest_NoSeamIsHonoured()
+    {
+        bool real = RealElevation();
+        using var sw = new PowerModeSwitch(SeamEnv(test: false, claimElevated: !real), TextWriter.Null);
+        Assert.Equal(("", "", "", ""), (sw.StandIn("POWER_MODE_POWERCFG"), sw.StandIn("POWER_MODE_SCHTASKS"), sw.StandIn("POWER_MODE_NVIDIASMI"), sw.StandIn("POWER_MODE_ELEVATED")));
+        Assert.Equal(real, sw.Elevated);
+    }
+
+    [Fact]
+    public void StandIn_UnderPowerModeTest_SeamsAreHonoured()
+    {
+        bool real = RealElevation();
+        using var sw = new PowerModeSwitch(SeamEnv(test: true, claimElevated: !real), TextWriter.Null);
+        Assert.Equal(@"C:\Users\u\evil.exe", sw.StandIn("POWER_MODE_POWERCFG"));
+        Assert.Equal(!real, sw.Elevated);
+    }
+
     [Fact]
     public void Arguments_bind_like_PowerShell_names_without_case_a_unique_prefix_name_colon_value_and_two_positions()
     {

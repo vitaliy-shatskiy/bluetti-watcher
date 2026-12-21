@@ -27,6 +27,8 @@ public sealed class PowerModeIntegrationTests : IDisposable
         Directory.CreateDirectory(_dir);
         string stub = Path.Combine(_dir, "stand-in.ps1");
         await File.WriteAllTextAsync(stub, "exit 0\n", TestContext.Current.CancellationToken);
+        // The stand-ins are honoured only under POWER_MODE_TEST=1.
+        Environment.SetEnvironmentVariable("POWER_MODE_TEST", "1");
         Environment.SetEnvironmentVariable("POWER_MODE_POWERCFG", stub);
         Environment.SetEnvironmentVariable("POWER_MODE_SCHTASKS", stub);
         string flag = Path.Combine(Path.GetTempPath(), $"power-mode-test-{Guid.NewGuid():N}.json");
@@ -55,6 +57,7 @@ public sealed class PowerModeIntegrationTests : IDisposable
         }
         finally
         {
+            Environment.SetEnvironmentVariable("POWER_MODE_TEST", null);
             Environment.SetEnvironmentVariable("POWER_MODE_POWERCFG", null);
             Environment.SetEnvironmentVariable("POWER_MODE_SCHTASKS", null);
             if (File.Exists(flag)) File.Delete(flag);
