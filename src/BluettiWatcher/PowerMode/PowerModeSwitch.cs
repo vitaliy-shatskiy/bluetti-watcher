@@ -81,7 +81,7 @@ internal sealed partial class PowerModeSwitch : IDisposable
     /// config.json (its logon task names no --config) - the flag, its mutex, its task prefix and its extra readers - so a
     /// command finds the service beside that flag, holds the same lock, trusts the same readers and never writes a second
     /// flag. A name set in the environment still wins. No config, one that does not load, or a flag that is not a full
-    /// path: the defaults, as before.
+    /// path: the defaults, as before. The Claude Code hook takes the flag from here too.
     /// </summary>
     internal static List<KeyValuePair<string, string>> CommandLineEnvironment(List<KeyValuePair<string, string>> env)
     {
@@ -90,7 +90,7 @@ internal sealed partial class PowerModeSwitch : IDisposable
         try
         {
             var config = StationConfig.Load([]);
-            if (!Path.IsPathFullyQualified(config.FlagFile)) return env;
+            if (!Path.IsPathFullyQualified(config.FlagFile) || config.FlagFile.Contains('\0', StringComparison.Ordinal)) return env;
             return [.. env, .. config.PowerModeEnvironment.Where(kv => !Set(kv.Key))];
         }
         catch (Exception e) when (e is ArgumentException or FormatException or OverflowException or JsonException or IOException or UnauthorizedAccessException)

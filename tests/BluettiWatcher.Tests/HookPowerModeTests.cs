@@ -852,6 +852,8 @@ public sealed partial class HookPowerModeTests
             ["POWER_MODE_TZ"] = "Europe/Kyiv,FLE Standard Time", ["POWER_MODE_POWERCFG"] = seam, ["POWER_MODE_SCHTASKS"] = seam,
             // The script forwards to the exe: name it here, never rely on another test class having set it process-wide.
             ["BLUETTI_WATCHER_EXE"] = PowerModeScript.Pm.Exe,
+            // A folder with no config.json: the machine's own config is never read.
+            ["LOCALAPPDATA"] = PowerModeScript.Pm.BaseEnv()["LOCALAPPDATA"],
         };
         var (exit, output) = Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Path.Join(Repo, "power-mode", "power-mode.ps1"), verb, "-Path", flag], env);
         return (exit, output.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd());

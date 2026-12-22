@@ -8,7 +8,7 @@ namespace BluettiWatcher.Hook;
 /// prompt. The hook event's JSON comes on stdin, the answer goes to stdout; integrations/claude-code/README.md shows the
 /// settings.json entries.
 /// <list type="bullet">
-/// <item>flag: POWER_MODE_FILE, else %ProgramData%\BluettiWatcher\power-mode.json <c>{ "mode": "emergency" | "normal" |
+/// <item>flag: POWER_MODE_FILE, else the one the service's config.json names, else %ProgramData%\BluettiWatcher\power-mode.json <c>{ "mode": "emergency" | "normal" |
 /// "eco", "since": "&lt;ISO 8601 with offset&gt;" [, "until"] [, "source": "station"] [, "battery": { soc, at, level, mains }] }</c>;
 /// a missing file = normal. An eco with <c>source: station</c> has no <c>until</c>: it lasts while mains is off. The flag's
 /// folder or file being a junction or link, or a folder that cannot be listed, = unreadable. The hook writes no flag.</item>

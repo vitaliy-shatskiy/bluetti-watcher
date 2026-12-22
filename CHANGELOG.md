@@ -6,6 +6,11 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Claude Code hook on a PC whose `config.json` names another flag file (`powerMode.flagPath`) read the default flag,
+  so sessions were told the wrong power mode. Without `POWER_MODE_FILE` it now reads the flag the service uses.
+
 ## [2.0.6] - 2026-12-22
 
 ### Fixed
