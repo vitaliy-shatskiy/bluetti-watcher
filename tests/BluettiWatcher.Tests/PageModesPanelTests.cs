@@ -664,6 +664,41 @@ public sealed partial class PageI18nTests
     }
 
     [Fact]
+    public void A_mode_changed_elsewhere_reads_the_header_again_and_an_unchanged_one_does_not()
+    {
+        var r = RunPanel("""
+            (async () => {
+              const NORMAL = JSON.parse(JSON.stringify(VIEW)); NORMAL.activeModeId = "normal";
+              mpView = null; answers = [{ status: 200, body: VIEW }, { status: 200, body: VIEW }, { status: 200, body: NORMAL }];
+              await mpRefresh(); await mpRefresh();
+              const same = loads;
+              await mpRefresh();
+              console.log(JSON.stringify([same, loads]));
+            })();
+            """);
+        Assert.Equal("[0,1]", r.GetRawText());   // the power plan chip follows an Auto or tray switch at once
+    }
+
+    [Fact]
+    public void Saved_rules_and_a_deleted_or_saved_mode_read_the_header_again_and_a_refused_change_does_not()
+    {
+        var r = RunPanel("""
+            (async () => {
+              mpRules = [];
+              const seen = [];
+              await mpSaveRules(); seen.push(loads);
+              await mpDeleteMode("quiet"); seen.push(loads);
+              mpDraft = { create: false, errs: {}, mode: JSON.parse(JSON.stringify(VIEW.settings.modes[2])) };
+              await mpSaveMode(); seen.push(loads);
+              answers = [{ status: 409, body: "refused" }];
+              await mpSaveRules(); seen.push(loads);
+              console.log(JSON.stringify(seen));
+            })();
+            """);
+        Assert.Equal("[1,2,3,3]", r.GetRawText());
+    }
+
+    [Fact]
     public void The_panel_stays_hidden_while_the_engine_is_legacy()
     {
         var r = RunPanel("""

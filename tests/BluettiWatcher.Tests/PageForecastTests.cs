@@ -3,6 +3,62 @@ namespace BluettiWatcher.Tests;
 /// <summary>The charge at the planned return: one line under the banner in place of the lasts chip; the Output tile stays.</summary>
 public sealed class PageForecastTests
 {
+    /// <summary>The card says each thing once: Details holds only what the lines above it do not.</summary>
+    [Fact]
+    public void Details_do_not_repeat_the_queue_the_outage_or_the_days_named_above()
+    {
+        var r = PageDtekBannerTests.RunDtek("""
+            const p = (o, mains) => { const x = paint(Object.assign(W(), o), mains); return { body: x.dtekBody.html, hours: x.dtekHours.html }; };
+            const later = { nextStart: "2026-11-27T18:00:00+02:00", nextEnd: "2026-11-27T20:00:00+02:00" };
+            console.log(JSON.stringify({
+              cut: p({ socAtReturn: 42 }, false),
+              on: p({ ...later, return: null, batteryLasts: null }, true),
+              none: p({ nextStart: null, nextEnd: null, return: null, batteryLasts: null }, true),
+              unplanned: p({ ...later, return: "2026-11-27T15:30:00+02:00", socAtReturn: 17 }, false),
+              overdue: p({ ...later, return: null, overdue: true, overdueMin: 5, plannedReturn: "2026-11-27T11:55:00+02:00" }, false),
+              otherReturn: p({ return: "2026-11-27T13:00:00+02:00", socAtReturn: 42 }, false),
+              set: p({ queue: null, queueSet: ["GPV1.1", "GPV4.1"], queues: ["GPV1.1", "GPV4.1"], nextQueues: ["GPV4.1"],
+                windows: [{ queue: "GPV1.1+GPV4.1", today: "10:00-14:00", tomorrow: "", intervals: [iv(27, "10:00", "14:00", "GPV4.1")] }] }, false) }));
+            """);
+        string Body(string k) => r.GetProperty(k).GetProperty("body").GetString()!;
+        // the number of the queue, the planned outage, its end and the two days stand above Details already
+        foreach (string k in new[] { "cut", "on", "none" })
+        {
+            foreach (string twice in new[] { "1.1", "nextOutage", "expectedReturn", "27.11.2026</span>", "28.11.2026</span>" })
+                Assert.DoesNotContain(twice, Body(k), StringComparison.Ordinal);
+            Assert.DoesNotContain("queue 1.1", r.GetProperty(k).GetProperty("hours").GetString()!, StringComparison.Ordinal);
+            Assert.Contains("originManual", Body(k), StringComparison.Ordinal);   // where the queue came from is said nowhere else
+        }
+        // the banner speaks of the cut under way, so the next planned one stays
+        Assert.Contains("nextOutage", Body("unplanned"), StringComparison.Ordinal);
+        Assert.Contains("nextOutage", Body("overdue"), StringComparison.Ordinal);
+        Assert.Contains("expectedReturn", Body("unplanned"), StringComparison.Ordinal);
+        Assert.Contains("expectedReturn", Body("otherReturn"), StringComparison.Ordinal);   // not the end the banner names
+        // several queues: which one each interval came from is only here
+        Assert.Contains("10:00-14:00: 4.1", Body("set"), StringComparison.Ordinal);
+        Assert.Contains("nextOutage", Body("set"), StringComparison.Ordinal);
+    }
+
+    /// <summary>The list and the grid draw outages alone: what else a day says stays in Details.</summary>
+    [Fact]
+    public void Details_keep_the_possible_and_unknown_hours_and_the_day_of_a_queue_not_held_today()
+    {
+        var r = PageDtekBannerTests.RunDtek("""
+            const p = (win, o) => paint(Object.assign(W(), { windows: [Object.assign({ queue: "GPV1.1", today: "", tomorrow: "", intervals: [] }, win)] }, o), null).dtekBody.html;
+            const quiet = { nextStart: null, nextEnd: null, return: null, batteryLasts: null };
+            console.log(JSON.stringify({
+              possible: p({ today: "possible 18:00-20:00" }, quiet),
+              unknown: p({ today: "10:00-14:00, unknown 15:00-16:00", intervals: [iv(27, "10:00", "14:00")] }),
+              set: p({ queue: "GPV1.1+GPV4.1", today: "possible 18:00-20:00" }, { ...quiet, queue: null, queueSet: ["GPV1.1", "GPV4.1"], queues: ["GPV1.1", "GPV4.1"] }),
+              tomorrow: p({ tomorrow: "06:00-09:00", intervals: [iv(28, "06:00", "09:00")] }, quiet) }));
+            """);
+        string Body(string k) => r.GetProperty(k).GetString()!;
+        Assert.Contains("possible 18:00-20:00", Body("possible"), StringComparison.Ordinal);
+        Assert.Contains("unknown 15:00-16:00", Body("unknown"), StringComparison.Ordinal);
+        Assert.Contains("possible 18:00-20:00", Body("set"), StringComparison.Ordinal);
+        Assert.Contains("06:00-09:00", Body("tomorrow"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Forecast_line_replaces_the_lasts_chip_and_the_output_tile_stays()
     {

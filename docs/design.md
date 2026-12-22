@@ -377,6 +377,9 @@ alerts below.
 - The outage schedule's banner checks the plan against the last reading (at most 10 minutes old): back before the
   planned end = green, an unplanned outage = amber. Past hours show what happened, hatched over the plan. The battery
   chart draws `planned` (section 11, rule 12) as striped bands.
+- The outage card says each thing once: `Details` repeats neither the queue, the outage nor the days shown above it. It
+  keeps what they leave out: possible and unknown hours, the queue behind each interval of a set, the next planned
+  outage while the banner speaks of another cut.
 - On mains the page says "charging" only while the input is more than 10 W above the load; else the battery is full or
   held and the input passes through ("Grid on", "on mains").
 - English and Ukrainian (the browser's language, `uk*` = Ukrainian; the header switch is remembered). Prose comes with

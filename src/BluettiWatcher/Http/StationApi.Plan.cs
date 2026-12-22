@@ -33,13 +33,13 @@ internal sealed partial class StationApi
 
     /// <summary>
     /// The active Windows plan for the page: id high | balanced | saver | other ("" = unknown) and its name. Read again only
-    /// after a poll, an applied page choice or a plan write moved the epoch; one read at a time, off the request thread
+    /// after a poll, an applied page choice, a pass of the modes engine or a plan write moved the epoch; one read at a time, off the request thread
     /// (powercfg could hang), waited for at most <paramref name="wait"/> (<see cref="PlanWait"/> or less).
     /// </summary>
     private async Task<(string Id, string Name)> ActivePlanAsync(TimeSpan wait, CancellationToken ct)
     {
         if (activePlan is null) return ("", "");
-        long epoch = service.PlanEpoch + Interlocked.Read(ref _planWrites);
+        long epoch = service.PlanEpoch + (modes?.PlanEpoch ?? 0) + Interlocked.Read(ref _planWrites);
         Task<(string, string)>? read;
         lock (_planGate)
         {
