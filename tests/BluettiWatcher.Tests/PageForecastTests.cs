@@ -39,6 +39,26 @@ public sealed class PageForecastTests
         Assert.Contains("nextOutage", Body("set"), StringComparison.Ordinal);
     }
 
+    /// <summary>The list and the grid draw outages alone: what else a day says stays in Details.</summary>
+    [Fact]
+    public void Details_keep_the_possible_and_unknown_hours_and_the_day_of_a_queue_not_held_today()
+    {
+        var r = PageDtekBannerTests.RunDtek("""
+            const p = (win, o) => paint(Object.assign(W(), { windows: [Object.assign({ queue: "GPV1.1", today: "", tomorrow: "", intervals: [] }, win)] }, o), null).dtekBody.html;
+            const quiet = { nextStart: null, nextEnd: null, return: null, batteryLasts: null };
+            console.log(JSON.stringify({
+              possible: p({ today: "possible 18:00-20:00" }, quiet),
+              unknown: p({ today: "10:00-14:00, unknown 15:00-16:00", intervals: [iv(27, "10:00", "14:00")] }),
+              set: p({ queue: "GPV1.1+GPV4.1", today: "possible 18:00-20:00" }, { ...quiet, queue: null, queueSet: ["GPV1.1", "GPV4.1"], queues: ["GPV1.1", "GPV4.1"] }),
+              tomorrow: p({ tomorrow: "06:00-09:00", intervals: [iv(28, "06:00", "09:00")] }, quiet) }));
+            """);
+        string Body(string k) => r.GetProperty(k).GetString()!;
+        Assert.Contains("possible 18:00-20:00", Body("possible"), StringComparison.Ordinal);
+        Assert.Contains("unknown 15:00-16:00", Body("unknown"), StringComparison.Ordinal);
+        Assert.Contains("possible 18:00-20:00", Body("set"), StringComparison.Ordinal);
+        Assert.Contains("06:00-09:00", Body("tomorrow"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Forecast_line_replaces_the_lasts_chip_and_the_output_tile_stays()
     {

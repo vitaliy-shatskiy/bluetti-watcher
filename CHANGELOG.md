@@ -13,7 +13,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ### Fixed
 
-- The power plan beside the mode buttons could name the previous mode's plan for up to a minute after a switch.
+- The power plan beside the mode buttons could name the previous mode's plan for up to a minute after a
+  switch or an edit of the modes or rules.
 
 ## [2.0.7] - 2026-12-22
 

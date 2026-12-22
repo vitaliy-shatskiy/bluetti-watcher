@@ -2066,7 +2066,7 @@ function renderDtek(w, th, mainsOn, hist) {
   chip.className = 'chip ' + (w.state === 'ok' ? 'ok' : w.state === 'stale' ? 'warn' : 'bad'); chip.lastChild.textContent = label;
   const origin = { manual: t('originManual'), detected: w.queueSource === 'single' ? t('originSingle') : t('originDetected'), 'manual-refuted': t('originRefuted') }[w.queueOrigin] || '';
   const doubt = w.queueContradictions > 0 ? t('cutsAgainst', { n: Number(w.queueContradictions) }) : '';
-  const offNow = w.nextStart && Date.parse(w.nextStart) <= Date.now();
+  const offNow = w.nextStart && Date.parse(w.nextStart) <= nowMs;
   const shown = w.queue ? w.windows.filter((q) => q.queue === w.queue).concat(w.windows.length && !w.windows.some((q) => q.queue === w.queue) ? [w.windows[0]] : []) : w.windows;
   // a schedule in use covers today, so a queue with no text for today is one the schedule does not hold; where the banner
   // would say "no outages" it says that instead (the page does not know the queue's outages), and the list does not repeat it
@@ -2084,7 +2084,7 @@ function renderDtek(w, th, mainsOn, hist) {
   const nextFrom = isSet ? esc(qd((w.nextQueues || []).join('+'))) : esc(qd(w.nextQueue));
   // the banner names the planned outage, unless it speaks of a cut under way that is not that one; it never says which queues of a set
   const nextInBanner = offNow || !(mainsOn === false || (w.overdue && mainsOn !== true));
-  if (w.nextStart && (!nextInBanner || !w.queue || isSet)) s += row(t('nextOutage'), (Date.parse(w.nextStart) <= Date.now() ? `<span class="warn">${t('cutNow')}</span> ${t('untilAt', { at: at(w.nextEnd) })}` : `${dmy(w.nextStart)} ${hm(w.nextStart)}–${endAt(w.nextStart, w.nextEnd)}`) + (w.queue && !isSet ? '' : ` <span class="dim">(${nextFrom})</span>`));
+  if (w.nextStart && (!nextInBanner || !w.queue || isSet)) s += row(t('nextOutage'), (offNow ? `<span class="warn">${t('cutNow')}</span> ${t('untilAt', { at: at(w.nextEnd) })}` : `${dmy(w.nextStart)} ${hm(w.nextStart)}–${endAt(w.nextStart, w.nextEnd)}`) + (w.queue && !isSet ? '' : ` <span class="dim">(${nextFrom})</span>`));
   else if (!w.nextStart && !nextInBanner && w.state !== 'none' && w.windows.length) s += row(t('nextOutage'), `<span class="dim">${t('noneInSchedule')}</span>`);
   // whether the battery lasts: its own state chip, never "battery lasts: yes"; with the charge at the return known, a line under the banner says it instead
   // the line only stands under an outage banner (planned or not); elsewhere the chip says it, so exactly one of them shows
@@ -2102,14 +2102,16 @@ function renderDtek(w, th, mainsOn, hist) {
     s += row(t('pastCuts'), n === 0 ? t('backOnTime', { k }) : t(n > 0 ? 'backAfter' : 'backBefore', { n: Math.abs(n), k }));
   }
   if (w.outageKind || w.outageEnd) s += row(t('siteSays'), `${esc(w.outageKind || t('outage'))}${w.outageStart ? ' ' + t('fromX', { x: esc(siteAt(w.outageStart)) }) : ''}${w.outageEnd ? ' ' + t('untilAt', { at: esc(siteAt(w.outageEnd)) }) : ''}`);
-  // the days of a shown queue stand above; here only which queue of a set each interval came from, and the queues not shown
+  // the days of a shown queue stand above; here only what the list does not say: which queue of a set each interval came from,
+  // the hours the schedule calls possible or unknown (the list and the grid draw outages alone), the day of a queue the list
+  // calls not held, and the queues not shown
   for (const q of w.windows) {
     // a set's rows: the day alone as the label (the queue row names the set), the union with where each interval came from
     const set = String(q.queue).includes('+');
     const label = (day) => (set ? day : `${qd(q.queue)}, ${day}`);
     const from = (day) => { const parts = (q.intervals || []).filter((i) => kyivDmy(i.start) === day).map((i) => `${kyivHm(i.start)}-${kyivHm(i.end)}: ${qd(i.queues.join('+'))}`); return set && parts.length ? ` <span class="dim">(${esc(parts.join(', '))})</span>` : ''; };
     for (const [day, text] of [[w.today, q.today], [w.tomorrow, q.tomorrow]]) {
-      if (!shown.includes(q) || from(day)) s += row(label(day), esc(text || t('noData')) + from(day) + kyivTag);
+      if (!shown.includes(q) || from(day) || /possible|unknown/.test(text) || (text && missing.includes(q))) s += row(label(day), esc(text || t('noData')) + from(day) + kyivTag);
     }
   }
   // The banner: no power by the schedule until the outage ends, or power on until the next one; whether the battery lasts.
@@ -3123,6 +3125,7 @@ async function mpSaveMode() {
     d.msg = no.text; d.raw = r.status === 400 ? '' : no.raw;
   }
   mpPaintAll();
+  if (r.ok) await load(true);   // the active mode may name another plan now
 }
 async function mpDeleteMode(id) {
   const m = mpModes().find((x) => x.id === id);
@@ -3134,6 +3137,7 @@ async function mpDeleteMode(id) {
   // another mode's open editor has nothing to say of it and is left as it is
   if (r.ok && mpDraft && !mpDraft.create && mpDraft.mode.id === id) { mpDraft = null; mpPaintEdit(); }
   mpPaintTop(); mpPaintList(); mpPaintRules();
+  if (r.ok) await load(true);   // the deleted mode may have been the active one
 }
 async function mpSelect(choice) {
   if (mpBusy || mpPress) return;
@@ -3333,6 +3337,7 @@ async function mpSaveRules() {
     mpRuleErrs = r.status === 400 ? mpWordProblems(r.text, mpSayRule) : {}; mpRulesMsg = no.text; mpRulesRaw = r.status === 400 ? '' : no.raw;
   }
   mpPaintTop(); mpPaintList(); mpPaintRules();
+  if (r.ok) await load(true);   // the rules may have switched the mode
 }
 // The view: the legacy engine answers 409 and the panel stays away; an unreachable service is said on the panel's line.
 // A read sent before a write went out (or while one is out) is dropped: it would paint the choice from before the press.
