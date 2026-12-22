@@ -306,4 +306,5 @@ every child it starts; set them yourself when running the scripts by hand with n
 `POWER_MODE_FILE`, the command line (`BluettiWatcher.exe power-mode`, and the scripts that call it) takes the names the
 installed service reads from `%LOCALAPPDATA%\bluetti-watcher\config.json`: the flag (`powerMode.flagPath`, then
 `flagPath`), `powerMode.mutex`, `powerMode.taskPrefix` and `powerMode.extraReaders`; any of the other three set in the
-environment wins. No config file, one that does not load, or a flag that is not a full path gives the defaults.
+environment wins. No config file, one that does not load, or a flag that is not a full path gives the defaults. The
+Claude Code hook (`BluettiWatcher.exe hook`) finds the flag the same way.

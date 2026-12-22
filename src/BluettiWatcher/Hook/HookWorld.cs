@@ -6,7 +6,7 @@ namespace BluettiWatcher.Hook;
 /// Everything the hook reads from outside its stdin: the flag's path, TEMP, the PC's zone, the clock, the rules texts.
 /// <see cref="FromProcess"/> takes them from the environment; the tests build one per test.
 /// </summary>
-/// <param name="FlagFile">The flag: POWER_MODE_FILE made absolute, else %ProgramData%\BluettiWatcher\power-mode.json.</param>
+/// <param name="FlagFile">The flag: POWER_MODE_FILE made absolute, else the one the service's config.json names, else %ProgramData%\BluettiWatcher\power-mode.json.</param>
 /// <param name="TempDir">TEMP as node's os.tmpdir() reads it: TEMP, then TMP, then %SystemRoot%\temp.</param>
 /// <param name="Zone">The zone times print in: POWER_MODE_TZ (comma-separated ids), then TZ, else the PC's.</param>
 /// <param name="NowMs">The clock, in Unix milliseconds.</param>
@@ -14,7 +14,7 @@ namespace BluettiWatcher.Hook;
 internal sealed record HookWorld(string FlagFile, string TempDir, TimeZoneInfo Zone, Func<long> NowMs, Func<string, string?> Rules)
 {
     public static HookWorld FromProcess() => new(
-        FlagFileOf(Env("POWER_MODE_FILE"), Env("ProgramData"), Env("ALLUSERSPROFILE")),
+        FlagFileOf(ConfiguredFlag(), Env("ProgramData"), Env("ALLUSERSPROFILE")),
         TempDirOf(Env("TEMP"), Env("TMP"), Env("SystemRoot"), Env("windir")),
         ZoneOf(Env("POWER_MODE_TZ"), Env("TZ")),
         () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -22,6 +22,14 @@ internal sealed record HookWorld(string FlagFile, string TempDir, TimeZoneInfo Z
 
     /// <summary>An unset and an empty variable alike are none (JavaScript's <c>||</c>).</summary>
     private static string? Env(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : null;
+
+    /// <summary>POWER_MODE_FILE, else the flag the installed service uses, as the power-mode command line finds it; null = none known.</summary>
+    private static string? ConfiguredFlag()
+    {
+        if (!OperatingSystem.IsWindows()) return Env("POWER_MODE_FILE");
+        var env = PowerMode.PowerModeSwitch.CommandLineEnvironment(PowerMode.PowerModeSwitch.ProcessEnvironment());
+        return env.Find(kv => string.Equals(kv.Key, "POWER_MODE_FILE", StringComparison.OrdinalIgnoreCase) && kv.Value.Length > 0).Value;
+    }
 
     /// <summary>The configured flag file (node's path.resolve: absolute, no trailing separator), else the default one.</summary>
     internal static string FlagFileOf(string? configured, string? programData, string? allUsersProfile)

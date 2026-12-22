@@ -44,8 +44,10 @@ is `%LOCALAPPDATA%\bluetti-watcher\bin\BluettiWatcher.exe`; put your own path in
 }
 ```
 
-The hook reads `POWER_MODE_FILE`, else `%ProgramData%\BluettiWatcher\power-mode.json`. If the flag lives elsewhere
-(`powerMode.flagPath`), give Claude Code the same path, for example in `settings.json`:
+The hook reads the flag the installed service uses: the one `%LOCALAPPDATA%\bluetti-watcher\config.json` names
+(`powerMode.flagPath`, then `flagPath`), else `%ProgramData%\BluettiWatcher\power-mode.json`. No config file, one that
+does not load, or a flag that is not a full path gives the default. `POWER_MODE_FILE` wins over all of them; set it when
+the service runs with `--config`, `--data-dir` or `--flag`, for example in `settings.json`:
 
 ```json
 { "env": { "POWER_MODE_FILE": "D:\\power\\power-mode.json" } }
