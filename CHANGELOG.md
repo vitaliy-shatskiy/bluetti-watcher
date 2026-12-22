@@ -6,6 +6,15 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Changed
+
+- The outage card says each thing once: Details no longer repeats the queue number, the planned outage, its end and the
+  two days shown above it. The next planned outage stays there while the banner speaks of another cut.
+
+### Fixed
+
+- The power plan beside the mode buttons could name the previous mode's plan for up to a minute after a switch.
+
 ## [2.0.7] - 2026-12-22
 
 ### Fixed

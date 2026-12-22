@@ -664,6 +664,22 @@ public sealed partial class PageI18nTests
     }
 
     [Fact]
+    public void A_mode_changed_elsewhere_reads_the_header_again_and_an_unchanged_one_does_not()
+    {
+        var r = RunPanel("""
+            (async () => {
+              const NORMAL = JSON.parse(JSON.stringify(VIEW)); NORMAL.activeModeId = "normal";
+              mpView = null; answers = [{ status: 200, body: VIEW }, { status: 200, body: VIEW }, { status: 200, body: NORMAL }];
+              await mpRefresh(); await mpRefresh();
+              const same = loads;
+              await mpRefresh();
+              console.log(JSON.stringify([same, loads]));
+            })();
+            """);
+        Assert.Equal("[0,1]", r.GetRawText());   // the power plan chip follows an Auto or tray switch at once
+    }
+
+    [Fact]
     public void The_panel_stays_hidden_while_the_engine_is_legacy()
     {
         var r = RunPanel("""

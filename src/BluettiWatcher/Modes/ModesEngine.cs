@@ -68,6 +68,9 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
     public bool AutoHibernate => _settings.AutoHibernate;
     /// <summary>The mode being entered while its actions run; null when no transition is under way.</summary>
     public string? Switching => _switching;
+    private long _planEpoch;
+    /// <summary>Moves after each pass, which may have set the power plan: the active plan the page shows is read again after it moves.</summary>
+    public long PlanEpoch => Interlocked.Read(ref _planEpoch);
     /// <summary>The last change asked for (API or tray): done or not, it is not cut short by the caller that asked.</summary>
     public Task Pending => Volatile.Read(ref _pending);
     /// <summary>A change is queued or running.</summary>
@@ -211,7 +214,11 @@ internal sealed partial class ModesEngine(StationConfig config, ModuleRegistry r
         bool entering = !string.Equals(_reconciler.Snapshot.ModeId, mode.Id, StringComparison.Ordinal);
         if (entering) _switching = mode.Id;
         try { await _reconciler.ReconcileAsync(mode, ct); }
-        finally { if (entering) _switching = null; }
+        finally
+        {
+            Interlocked.Increment(ref _planEpoch);
+            if (entering) _switching = null;
+        }
         // Raised once the actions ran: its tray notice is a banner of a few seconds, which a refresh-rate change (screens
         // dark while they resync) or a plan's display-off timeout would otherwise swallow.
         if (changed) onEvent?.Invoke(byUser ? ModeChosenEvent : "mode-changed", $"{mode.Id} ({d.Reason})");

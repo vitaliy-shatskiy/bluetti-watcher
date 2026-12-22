@@ -161,6 +161,26 @@ public sealed class ModeFeedbackApiTests : IDisposable
         Assert.Single(_actions.Calls, c => c == "eco");   // the closed backoff ran nothing
     }
 
+    // The v2 engine switches the plan on its own: a pick, or an Auto rule that runs after the poll moved the epoch.
+    [Fact]
+    public async Task The_active_plan_is_read_again_after_the_modes_engine_switched()
+    {
+        var m = new Modes.FakeMachine();
+        using var engine = new BluettiWatcher.Modes.ModesEngine(_cfg, new BluettiWatcher.Modes.ModuleRegistry([new Modes.FakeModule(BluettiWatcher.Modes.BuiltInModes.PowerPlanType, m)]),
+            new BluettiWatcher.Modes.ModesStore(_dir), new BluettiWatcher.Modes.ModeJournal(Path.Combine(_dir, "journal.jsonl")), new Modes.FakeFlagWriter(), _clock, _ => { });
+        engine.Start(T0.AddDays(-1));
+        var plan = (PowerModeSwitch.HighPlan, "High performance");
+        var api = new StationApi(_cfg, _service, _store, _clock, T0, activePlan: () => plan, modes: new ModesApi(_cfg, engine));
+        async Task<string?> Shown() => Json(await api.HandleAsync(Req("GET", "/api/now"), TestContext.Current.CancellationToken)).GetProperty("powerPlan").GetProperty("id").GetString();
+        Assert.Equal("high", await Shown());
+        plan = (PowerModeSwitch.SaverPlan, "Power saver");
+        Assert.Equal(200, (await api.HandleAsync(Req("POST", "/api/modes/select", """{"mode":"eco"}"""), TestContext.Current.CancellationToken)).Status);
+        Assert.Equal("saver", await Shown());
+        plan = (PowerModeSwitch.BalancedPlan, "Balanced");
+        await engine.StepAsync(new BluettiWatcher.Modes.SelectorInput(null, null, null, null, default), emergency: false, TestContext.Current.CancellationToken);
+        Assert.Equal("balanced", await Shown());
+    }
+
     [Fact]
     public async Task The_active_plan_is_read_once_per_poll_or_choice_not_per_request()
     {

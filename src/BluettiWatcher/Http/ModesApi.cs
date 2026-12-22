@@ -28,6 +28,9 @@ internal sealed class ModesApi(StationConfig config, ModesEngine engine, TimeSpa
     private Task<HttpResponse>? _catalogue;          // the last finished build, or the first one while it runs
     private Task<HttpResponse>? _catalogueRefresh;   // the one rebuild behind the answers, while it runs
 
+    /// <inheritdoc cref="ModesEngine.PlanEpoch"/>
+    public long PlanEpoch => engine.PlanEpoch;
+
     public static bool Owns(string path) =>
         path is "/api/modes" or "/api/settings/hibernate" or "/api/power-mode" || path.StartsWith("/api/modes/", StringComparison.Ordinal);
 

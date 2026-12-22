@@ -335,8 +335,7 @@ public sealed partial class PageI18nTests
         Assert.Equal("True", Result("Asia/Tokyo", "oldBrowser"));
         // the schedule rows carry the tag, and only through that check
         Assert.Contains("kyivOffsetDiffers(Date.now()) ?", page, StringComparison.Ordinal);
-        Assert.Contains("from(w.today) + kyivTag", page, StringComparison.Ordinal);
-        Assert.Contains("from(w.tomorrow) + kyivTag", page, StringComparison.Ordinal);
+        Assert.Contains("from(day) + kyivTag", page, StringComparison.Ordinal);
     }
 
     // Intl: a formatter is built once per zone and name; an unknown zone gives null, never a throw
@@ -429,7 +428,7 @@ public sealed partial class PageI18nTests
     {
         string page = Page();
         Assert.Contains("const qd = (q) => String(q ?? '').split('+').map((x) => x.replace(/^GPV(?=\\d)/, '')).join(' + ');", page, StringComparison.Ordinal);
-        foreach (string use in new[] { "esc(qd(w.queue))", "w.queues.map(qd)", "esc(qd(w.nextQueue))", "(set ? day : `${qd(q.queue)}, ${day}`)", "row(label(w.today)", "row(label(w.tomorrow)", "val(qd(a))", "qd(i.queues.join('+'))" })
+        foreach (string use in new[] { "esc(qd(w.queue))", "w.queues.map(qd)", "esc(qd(w.nextQueue))", "(set ? day : `${qd(q.queue)}, ${day}`)", "row(label(day)", "val(qd(a))", "qd(i.queues.join('+'))" })
             Assert.Contains(use, page, StringComparison.Ordinal);
         Assert.DoesNotContain("esc(w.queue)", page, StringComparison.Ordinal);
     }

@@ -2066,18 +2066,28 @@ function renderDtek(w, th, mainsOn, hist) {
   chip.className = 'chip ' + (w.state === 'ok' ? 'ok' : w.state === 'stale' ? 'warn' : 'bad'); chip.lastChild.textContent = label;
   const origin = { manual: t('originManual'), detected: w.queueSource === 'single' ? t('originSingle') : t('originDetected'), 'manual-refuted': t('originRefuted') }[w.queueOrigin] || '';
   const doubt = w.queueContradictions > 0 ? t('cutsAgainst', { n: Number(w.queueContradictions) }) : '';
-  let s = row(t('queue'), w.queue ? `${esc(qd(w.queue))} <span class="dim">(${esc([origin, doubt].filter(Boolean).join(', '))})</span>`
+  const offNow = w.nextStart && Date.parse(w.nextStart) <= Date.now();
+  const shown = w.queue ? w.windows.filter((q) => q.queue === w.queue).concat(w.windows.length && !w.windows.some((q) => q.queue === w.queue) ? [w.windows[0]] : []) : w.windows;
+  // a schedule in use covers today, so a queue with no text for today is one the schedule does not hold; where the banner
+  // would say "no outages" it says that instead (the page does not know the queue's outages), and the list does not repeat it
+  const missing = w.state !== 'none' ? shown.filter((q) => !q.today) : [], queueInBanner = missing.length > 0 && !w.nextStart && mainsOn !== false;
+  // the house's one queue is named first of all; several, or one the schedule does not hold, are named where their days would be
+  const mine = missing.length ? '' : w.queue || (shown.length === 1 ? shown[0].queue : '');
+  // Details says only what the card does not say above it: a queue named there is not named again, only where it came from
+  const originText = [origin, doubt].filter(Boolean).join(', ');
+  let s = w.queue && mine ? (originText ? row(t('queue'), esc(originText)) : '') : row(t('queue'), w.queue ? `${esc(qd(w.queue))} <span class="dim">(${esc(originText)})</span>`
     : w.queues.length ? `${esc(w.queues.map(qd).join(', '))} <span class="dim">(${esc([t('notFixed'), origin].filter(Boolean).join(', '))})</span>` : `<span class="dim">${t('unknown')}</span>`);
   if (w.update || w.collectedAt) s += row(t('schedule'), t('scheduleLine', { u: w.update ? esc(siteAt(w.update)) : t('unknown'), c: w.collectedAt ? dmy(w.collectedAt) + ' ' + hm(w.collectedAt) : t('unknown'), s: esc(w.source ? val(w.source) : t('none')) }));
   s += row(t('sources'), t('sourcesLine', { d: esc(val(w.datasetState)), s: esc(val(w.siteState)) }));
   // a set of queues: its planned outage is the union, and each interval says which of its queues it came from
   const isSet = (w.queueSet || []).length > 1;
   const nextFrom = isSet ? esc(qd((w.nextQueues || []).join('+'))) : esc(qd(w.nextQueue));
-  if (w.nextStart) s += row(t('nextOutage'), (Date.parse(w.nextStart) <= Date.now() ? `<span class="warn">${t('cutNow')}</span> ${t('untilAt', { at: at(w.nextEnd) })}` : `${dmy(w.nextStart)} ${hm(w.nextStart)}–${endAt(w.nextStart, w.nextEnd)}`) + (w.queue && !isSet ? '' : ` <span class="dim">(${nextFrom})</span>`));
-  else if (w.state !== 'none' && w.windows.length) s += row(t('nextOutage'), `<span class="dim">${t('noneInSchedule')}</span>`);
+  // the banner names the planned outage, unless it speaks of a cut under way that is not that one; it never says which queues of a set
+  const nextInBanner = offNow || !(mainsOn === false || (w.overdue && mainsOn !== true));
+  if (w.nextStart && (!nextInBanner || !w.queue || isSet)) s += row(t('nextOutage'), (Date.parse(w.nextStart) <= Date.now() ? `<span class="warn">${t('cutNow')}</span> ${t('untilAt', { at: at(w.nextEnd) })}` : `${dmy(w.nextStart)} ${hm(w.nextStart)}–${endAt(w.nextStart, w.nextEnd)}`) + (w.queue && !isSet ? '' : ` <span class="dim">(${nextFrom})</span>`));
+  else if (!w.nextStart && !nextInBanner && w.state !== 'none' && w.windows.length) s += row(t('nextOutage'), `<span class="dim">${t('noneInSchedule')}</span>`);
   // whether the battery lasts: its own state chip, never "battery lasts: yes"; with the charge at the return known, a line under the banner says it instead
   // the line only stands under an outage banner (planned or not); elsewhere the chip says it, so exactly one of them shows
-  const offNow = w.nextStart && Date.parse(w.nextStart) <= nowMs;
   const fcAt = w.return && (w.batteryLasts === 'yes' || w.batteryLasts === 'no') && Number.isFinite(w.socAtReturn) && (mainsOn === false || (offNow && mainsOn !== true)) ? w.return : null;
   const lastsText = w.batteryLasts && !fcAt ?` <span class="chip ${{ yes: 'ok', no: 'bad' }[w.batteryLasts] || ''}"><i></i><span>${t({ yes: 'lastsYes', no: 'lastsNo' }[w.batteryLasts] || 'lastsUnknown')}</span></span>` : '';
   if (w.overdue) {
@@ -2085,31 +2095,28 @@ function renderDtek(w, th, mainsOn, hist) {
     s += row(t('plannedReturn'), `<s>${dmy(w.plannedReturn)} ${hm(w.plannedReturn)}</s> <span class="bad">${t('overdueBy', { n: Number(w.overdueMin) })}${w.state === 'none' ? ' ' + t('againstLastPlan') : ''}</span>`);
     s += row(t('battery'), w.batteryUntil ? `${t('batteryUntil', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}` : `<span class="dim">${t('unknown')}</span>`);
     if (w.return) s += row(t('expectedReturn'), `${dmy(w.return)} ${hm(w.return)} <span class="dim">(${t('theSite')})</span>` + lastsText);
-  } else if (w.batteryLasts) s += row(t('expectedReturn'), (w.return ? `${dmy(w.return)} ${hm(w.return)}` : `<span class="dim">${t('unknown')}</span>`) + lastsText);
+  } else if (w.batteryLasts && !(offNow && mainsOn !== true && w.return && Date.parse(w.return) === Date.parse(w.nextEnd))) s += row(t('expectedReturn'), (w.return ? `${dmy(w.return)} ${hm(w.return)}` : `<span class="dim">${t('unknown')}</span>`) + lastsText);
   if (w.planChanges >= 1) s += row(t('plan'), `<span class="warn">${t('planChanged', { n: Number(w.planChanges) })}</span>`);
   if (w.lateBackMin !== null && w.lateBackMin !== undefined && w.lateCuts >= 3) {
     const n = Number(w.lateBackMin), k = Number(w.lateCuts);
     s += row(t('pastCuts'), n === 0 ? t('backOnTime', { k }) : t(n > 0 ? 'backAfter' : 'backBefore', { n: Math.abs(n), k }));
   }
   if (w.outageKind || w.outageEnd) s += row(t('siteSays'), `${esc(w.outageKind || t('outage'))}${w.outageStart ? ' ' + t('fromX', { x: esc(siteAt(w.outageStart)) }) : ''}${w.outageEnd ? ' ' + t('untilAt', { at: esc(siteAt(w.outageEnd)) }) : ''}`);
+  // the days of a shown queue stand above; here only which queue of a set each interval came from, and the queues not shown
   for (const q of w.windows) {
     // a set's rows: the day alone as the label (the queue row names the set), the union with where each interval came from
     const set = String(q.queue).includes('+');
     const label = (day) => (set ? day : `${qd(q.queue)}, ${day}`);
     const from = (day) => { const parts = (q.intervals || []).filter((i) => kyivDmy(i.start) === day).map((i) => `${kyivHm(i.start)}-${kyivHm(i.end)}: ${qd(i.queues.join('+'))}`); return set && parts.length ? ` <span class="dim">(${esc(parts.join(', '))})</span>` : ''; };
-    s += row(label(w.today), esc(q.today || t('noData')) + from(w.today) + kyivTag) + row(label(w.tomorrow), esc(q.tomorrow || t('noData')) + from(w.tomorrow) + kyivTag);
+    for (const [day, text] of [[w.today, q.today], [w.tomorrow, q.tomorrow]]) {
+      if (!shown.includes(q) || from(day)) s += row(label(day), esc(text || t('noData')) + from(day) + kyivTag);
+    }
   }
   // The banner: no power by the schedule until the outage ends, or power on until the next one; whether the battery lasts.
   const icoOn = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5 4 9h3.5L6.5 14.5 12 7H8.5z" fill="currentColor"/></svg>';
   const icoOff = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5 4 9h3.5L6.5 14.5 12 7H8.5z" fill="currentColor" opacity=".55"/><path d="M2.5 2.5l11 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
   const lastsHtml = lastsText.trim();
-  const shown = w.queue ? w.windows.filter((q) => q.queue === w.queue).concat(w.windows.length && !w.windows.some((q) => q.queue === w.queue) ? [w.windows[0]] : []) : w.windows;
-  // a schedule in use covers today, so a queue with no text for today is one the schedule does not hold; where the banner
-  // would say "no outages" it says that instead (the page does not know the queue's outages), and the list does not repeat it
-  const missing = w.state !== 'none' ? shown.filter((q) => !q.today) : [], queueInBanner = missing.length > 0 && !w.nextStart && mainsOn !== false;
   const notHeld = (q) => t('dtekQueueNotInSchedule', { q: esc(qd(q.queue)) });
-  // the house's one queue is named first of all; several, or one the schedule does not hold, are named where their days would be
-  const mine = missing.length ? '' : w.queue || (shown.length === 1 ? shown[0].queue : '');
   // the station's reading wins over the plan: power back early, or an outage the schedule does not have; a cut past its
   // window's end (the server's next window skips ended ones) is the planned one running late, and with no schedule known
   // the page cannot tell planned from unplanned, so it says only that the house is on battery
@@ -2132,7 +2139,7 @@ function renderDtek(w, th, mainsOn, hist) {
   // the hours already past, today only: what really happened, hatched over the plan
   const fact = !tomorrowPicked && day === nowDay && hist && hist.length ? factMinutes(hist, nowMs - nowMs % 60000 - nowMin * 60000, nowMin) : null;
   const tab = (key, label, has) => `<button data-day="${key}" aria-pressed="${dtekDay === key}">${esc(label)}${has ? '' : ` <span class="dim">${t('noData')}</span>`}</button>`;
-  let grid = shown.length ? `<div class="dtop"><span class="dq">${t('queue')} ${esc(shown.map((q) => qd(q.queue)).join(', '))}</span><div class="seg" id="dtekTabs">${tab('today', t('dtekTodayDay', { d: w.today.slice(0, 5) }), shown.some((q) => q.today))}${tab('tomorrow', t('dtekTomorrowDay', { d: w.tomorrow.slice(0, 5) }), shown.some((q) => q.tomorrow))}</div></div>` : '';
+  let grid = shown.length ? `<div class="dtop"><span class="dq">${mine ? '' : `${t('queue')} ${esc(shown.map((q) => qd(q.queue)).join(', '))}`}</span><div class="seg" id="dtekTabs">${tab('today', t('dtekTodayDay', { d: w.today.slice(0, 5) }), shown.some((q) => q.today))}${tab('tomorrow', t('dtekTomorrowDay', { d: w.tomorrow.slice(0, 5) }), shown.some((q) => q.tomorrow))}</div></div>` : '';
   for (const q of shown) {
     const text = tomorrowPicked ? q.tomorrow : q.today;
     const spans = (q.intervals || []).map((i) => [minOf(i.start, day), minOf(i.end, day)]).filter(([a, b]) => b > a);
@@ -3340,8 +3347,11 @@ async function mpRefresh(own) {
   if (!r.ok) return;
   const view = await r.json();
   if (!own && (gen !== mpGen || mpBusy)) return;
+  // switched by an Auto rule, the tray or the command line: the plan chip follows at once (a press here reads it itself)
+  const switched = !own && mpView && mpView.activeModeId !== view.activeModeId;
   mpEngine = 'v2';
   mpView = view;
+  if (switched) load(true);
   // a change already running when the page opened (a reload mid-switch, the tray): followed each second, at most 60 times
   mpChase = !own && (view.pending || view.switching) ? mpChase + 1 : 0;
   if (mpChase > 0 && mpChase <= 60) setTimeout(() => mpRefresh(), 1000);
