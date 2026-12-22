@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.8] - 2026-12-22
+
 ### Changed
 
 - The outage card says each thing once: Details no longer repeats the queue number, the planned outage, its end and the
