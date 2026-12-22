@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-22
+
 ### Fixed
 
 - `power-mode` commands on a PC whose `config.json` names another flag file (`powerMode.flagPath`) read and wrote the
