@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.10] - 2026-12-28
+
 ### Fixed
 
 - The outage card said "stale schedule" whenever the schedule had not changed for 90 minutes, and a refresh could not
