@@ -165,7 +165,7 @@ internal static class DtekOutlook
     private static DateTimeOffset? ConfirmedAt(DtekSnapshot snap)
     {
         if (snap.Schedule is not { } s) return null;
-        return string.Equals(s.Source, "dataset", StringComparison.Ordinal) && snap.DatasetCheckedAt > s.CollectedAt ? snap.DatasetCheckedAt : s.CollectedAt;
+        return snap.DatasetCheckedAt > s.CollectedAt ? snap.DatasetCheckedAt : s.CollectedAt;
     }
 
     private static string StateOf(DtekSchedule? schedule, bool old)

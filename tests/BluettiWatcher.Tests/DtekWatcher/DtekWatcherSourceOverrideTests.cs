@@ -60,7 +60,9 @@ public sealed class DtekWatcherSourceOverrideTests : IDisposable
         var (w, settings) = Watcher(Station());
         using (w)
         {
+            _source.Datasets.Enqueue(FakeSource.Data(TwoDays()) with { CheckedAt = At("2026-10-07 12:05") });
             Assert.True(await TickAt(w, "2026-10-07 12:00"));
+            Assert.Equal(At("2026-10-07 12:05"), w.View(false, null).CheckedAt);
             Assert.Equal("\"v1\"", w.DatasetETag);
             Assert.Contains("start", History(), StringComparison.Ordinal);
             // a read in flight while the URL is saved: its answer is dropped and records no attempt
@@ -82,6 +84,7 @@ public sealed class DtekWatcherSourceOverrideTests : IDisposable
             Assert.Equal([Station().DtekWatcher.DatasetUrl, PageUrl], _built);
             Assert.Equal(["dataset", "dataset \"v1\"", "dataset"], _source.Asked);
             Assert.Equal(("ok", "\"p1\""), (w.View(false, null).State, w.DatasetETag));
+            Assert.Equal(At("2026-10-07 11:45"), w.View(false, null).CheckedAt);   // the old source's check is not the new one's
         }
 
         // off in config.json: a URL saved through the guard turns it on; the waiting loop is woken and reads at once

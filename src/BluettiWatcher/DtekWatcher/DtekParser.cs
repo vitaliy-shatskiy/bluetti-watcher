@@ -387,20 +387,23 @@ internal static class DtekParser
     }
 
     /// <summary>
-    /// When the dataset's collector last checked <paramref name="region"/> with success, from its STATUS.md: the table row
-    /// <c>| [name](images/region/) | dd.MM.yyyy HH:mm:ss | ... | ✅ ... |</c>, Kyiv wall time. A row whose last check failed, or
-    /// no such row, is null: the schedule is then not confirmed.
+    /// When the dataset's collector last checked <paramref name="region"/> and found it unchanged, from its STATUS.md: the
+    /// table row <c>| [name](images/region/) | dd.MM.yyyy HH:mm:ss | ... | ✅ Без змін ... |</c>, Kyiv wall time. A check that
+    /// published a change (<c>✅ Оновлено</c>) is null without a problem: the new dataset carries that time itself, and a
+    /// cache may still answer the old one. Anything else is null with the reason.
     /// </summary>
-    public static DateTimeOffset? ParseCheckedAt(string status, string region)
+    public static (DateTimeOffset? At, string Problem) ParseCheckedAt(string status, string region)
     {
         string link = $"](images/{region}/)";
         foreach (var line in status.EnumerateLines())
         {
             if (!line.Contains(link, StringComparison.Ordinal)) continue;
             string[] cells = line.ToString().Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return cells.Length > 2 && cells[^1].StartsWith('✅') ? ParseDate(cells[1], DtekTime.Kyiv) : null;
+            if (cells.Length < 3 || !cells[^1].StartsWith('✅')) return (null, $"the collector's last check of {region} failed");
+            if (ParseDate(cells[1], DtekTime.Kyiv) is not { } at) return (null, $"the status row of {region} has no time");
+            return (cells[^1].StartsWith("✅ Без змін", StringComparison.Ordinal) ? at : null, "");
         }
-        return null;
+        return (null, $"the status has no row of {region}");
     }
 
     private static readonly string[] DateFormats =

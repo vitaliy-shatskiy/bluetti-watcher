@@ -43,6 +43,8 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
     private long _generation = -1;
     private bool _cut;
     private bool _forced;
+    /// <summary>Why the last dataset read could not tell its collector's check; "" = it could. Logged when it changes.</summary>
+    private string _checkProblem = "";
     private bool _unsaved;
     private bool _lateUnsaved;
     private bool _historyUnsaved;
@@ -367,6 +369,8 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         if (current is not null && !Supersedes(current, candidate)) return;
         var all = DtekOutlook.Moved(current, candidate, DtekOutlook.Shown(Cfg, _snap), _tz);
         var moved = all.Where(m => Due(_changedAt.GetValueOrDefault(m.Key, DateTimeOffset.MinValue), now, ChangedEvery)).ToList();
+        // Another schedule: neither the dataset's validator nor its check speaks of it, until the dataset itself answers with it.
+        if (current is null || !SameCells(current, candidate)) (_snap.DatasetETag, _snap.DatasetCheckedAt) = (null, null);
         _snap.Schedule = candidate;
         Remember(candidate, now);
         // Every moved plan during a cut counts, the ones the event's 10 minutes hold back too.
@@ -428,19 +432,28 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
             if (string.Equals(schedule.Source, "endpoint", StringComparison.Ordinal)) schedule.CollectedAt = now;   // format B carries no collection time: the read is it
             if (Accept(schedule, now, out var refused, out string problem) is { } sound)
             {
-                _snap.DatasetETag = DtekParser.Clean(answer.ETag, 200) is { Length: > 0 } tag ? tag : null;   // only for a body taken in
                 TakeIn(sound, now);
                 holds = _snap.Schedule is { } held && SameCells(held, sound);
+                _snap.DatasetETag = holds && DtekParser.Clean(answer.ETag, 200) is { Length: > 0 } tag ? tag : null;   // only for the schedule in use: a 304 confirms it
             }
             else (status, detail) = (refused, problem);
         }
         // Not modified: collected by the dataset no later than before, so the collection time stays the dataset's own; its
         // collector's check is what says the schedule still stands. A check ahead of the clock says nothing.
         if (holds && answer.CheckedAt is { } at && at <= now + ClockSlack) _snap.DatasetCheckedAt = at;
+        if (answer.Status == DtekStatus.Ok) SayCheck(DtekParser.Clean(answer.CheckProblem, DtekSnapshot.MaxDetail));
         _snap.DatasetError = Class(status);
         _snap.DatasetDetail = status == DtekStatus.Ok ? "" : DtekParser.Clean(detail, DtekSnapshot.MaxDetail);
         Streak("dataset", before, _snap.DatasetError, _snap.DatasetDetail, now);
         Save();
+    }
+
+    /// <summary>A check that cannot be read makes an unchanged schedule stale in time: the log says why, once per reason.</summary>
+    private void SayCheck(string problem)
+    {
+        if (string.Equals(problem, _checkProblem, StringComparison.Ordinal)) return;
+        _checkProblem = problem;
+        log(problem.Length > 0 ? $"dtek watcher: the dataset's last check is not known: {problem}" : "dtek watcher: the dataset's last check is known again");
     }
 
     private void Apply(DtekFetch answer, DateTimeOffset now)

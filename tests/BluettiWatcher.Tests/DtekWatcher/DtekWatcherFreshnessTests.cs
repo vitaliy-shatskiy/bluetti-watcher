@@ -18,6 +18,7 @@ public sealed class DtekWatcherFreshnessTests : IDisposable
         | [Київ](images/kyiv/) | 07.10.2026 13:20:07 | 532 | 0 | ✅ Без змін |
         | [Київська область](images/kyiv-region/) | 07.10.2026 13:25:03 | 100 | 0 | ✅ Без змін |
         | [Львівська область](images/lviv/) | 07.10.2026 13:21:01 | 100 | 0 | ✅ Без змін · розкладу на сьогодні немає |
+        | [Одеська область](images/odesa/) | 07.10.2026 13:25:46 | 100 | 12 | ✅ Оновлено |
         | [Сумська область](images/sumy/) | 07.10.2026 09:55:44 | 100 | 0 | ❌ Не оновлено: збір даних |
         | [Полтавська область](images/poltava/) | soon | 100 | 0 | ✅ Без змін |
         | [Київська область](data/kyiv-region.json) | 🟢 07.10.2026 | 12 | 100/100 |
@@ -109,18 +110,73 @@ public sealed class DtekWatcherFreshnessTests : IDisposable
         Assert.Equal(At("2026-10-07 11:45"), (await TickAt(w, "2026-10-07 14:30")).CheckedAt!.Value);
     }
 
-    [Theory]
-    [InlineData("kyiv-region", "2026-10-07 13:25")]
-    [InlineData("kyiv", "2026-10-07 13:20")]
-    [InlineData("lviv", "2026-10-07 13:21")]
-    [InlineData("sumy", null)]       // the last check failed
-    [InlineData("poltava", null)]    // no time
-    [InlineData("odesa", null)]      // not listed
-    [InlineData("", null)]
-    public void The_collectors_status_names_each_regions_last_good_check(string region, string? minute)
+    /// <summary>The dataset's older version, as a lagging mirror answers it; the same validator gets a 304 for it.</summary>
+    private DtekDatasetResult Older() => _source.Asked[^1].Contains("old", StringComparison.Ordinal)
+        ? FakeSource.NotModified("\"old\"")
+        : FakeSource.Data(Updated("2026-10-07 09:00", "2026-10-07 09:05", "dataset", Day("2026-10-07", ("A", "1:0"))), "\"old\"");
+
+    [Fact]
+    public async Task Not_modified_after_an_answer_that_was_not_taken_in_confirms_nothing()
     {
-        DateTimeOffset? at = DtekParser.ParseCheckedAt(Status.ReplaceLineEndings("\r\n"), region);
-        Assert.Equal(minute is null ? null : At(minute), at?.AddSeconds(-at.Value.Second));
+        using var w = Watcher();
+        await TickAt(w, "2026-10-07 12:00");
+        _source.Dataset = () => Checked(Older(), "2026-10-07 13:55");
+        await TickAt(w, "2026-10-07 14:00");
+        _source.Dataset = () => Checked(Older(), "2026-10-07 15:25");
+        var v = await TickAt(w, "2026-10-07 15:30");
+        Assert.Equal(("stale", At("2026-10-07 11:45")), (v.State, v.CheckedAt!.Value));
+    }
+
+    [Fact]
+    public async Task The_datasets_check_confirms_the_same_schedule_the_site_gave_and_not_another()
+    {
+        var station = new StationConfig { DataDir = _dir, DtekWatcher = Config(queues: House) };
+        using var w = new DtekWatcherService(station, () => _source, new DtekStore(_store), _clock, _ => { });
+        _source.Sites.Enqueue(FakeSource.Answer());   // the site answers once with the dataset's schedule, then is blocked
+        await TickAt(w, "2026-10-07 12:00");
+        _source.Dataset = () => Checked(FakeSource.NotModified(), "2026-10-07 15:25");
+        var v = await TickAt(w, "2026-10-07 15:30");
+        Assert.Equal(("ok", At("2026-10-07 15:25")), (v.State, v.CheckedAt!.Value));
+        // the site then gives another schedule: the dataset is asked for whole again, and its check is not that one's
+        _source.Sites.Enqueue(FakeSource.Answer(Updated("2026-10-07 16:20", "2026-10-07 16:25", "site", Day("2026-10-07", ("A", "20-21:0"), ("B", ""), ("C", "")))));
+        await TickAt(w, "2026-10-07 16:40");
+        _source.Asked.Clear();
+        _source.Dataset = () => Checked(FakeSource.Data(TwoDays()), "2026-10-07 18:55");
+        v = await TickAt(w, "2026-10-07 19:00");
+        Assert.Equal(("stale", At("2026-10-07 16:40")), (v.State, v.CheckedAt!.Value));
+        Assert.Equal("dataset", _source.Asked[0]);
+    }
+
+    [Theory]
+    [InlineData("kyiv-region", "2026-10-07 13:25", "")]
+    [InlineData("kyiv", "2026-10-07 13:20", "")]
+    [InlineData("lviv", "2026-10-07 13:21", "")]
+    [InlineData("odesa", null, "")]   // it changed then: that confirms the new schedule, never the one a lagging cache still answers
+    [InlineData("sumy", null, "the collector's last check of sumy failed")]
+    [InlineData("poltava", null, "the status row of poltava has no time")]
+    [InlineData("volyn", null, "the status has no row of volyn")]
+    public void The_collectors_status_names_each_regions_last_unchanged_check(string region, string? minute, string problem)
+    {
+        var (at, why) = DtekParser.ParseCheckedAt(Status.ReplaceLineEndings("\r\n"), region);
+        Assert.Equal((minute is null ? null : At(minute), problem), (at?.AddSeconds(-at.Value.Second), why));
+    }
+
+    [Fact]
+    public async Task A_check_that_cannot_be_read_is_logged_once_per_reason_and_when_it_is_back()
+    {
+        var log = new List<string>();
+        var c = Config(queues: House);
+        c.Site = false;
+        using var w = new DtekWatcherService(new StationConfig { DataDir = _dir, DtekWatcher = c }, () => _source, new DtekStore(_store), _clock, log.Add);
+        _source.Dataset = () => FakeSource.NotModified() with { CheckProblem = "HTTP 404" };
+        await TickAt(w, "2026-10-07 12:00");
+        await TickAt(w, "2026-10-07 12:30");
+        _source.Dataset = () => FakeSource.NoData();   // no dataset answer says nothing about the check
+        await TickAt(w, "2026-10-07 13:00");
+        _source.Dataset = () => Checked(FakeSource.NotModified(), "2026-10-07 13:25");
+        await TickAt(w, "2026-10-07 13:30");
+        await TickAt(w, "2026-10-07 14:00");
+        Assert.Equal(["dtek watcher: the dataset's last check is not known: HTTP 404", "dtek watcher: the dataset's last check is known again"], log.Where(l => l.Contains("last check", StringComparison.Ordinal)));
     }
 
     private sealed class Stub(Func<Uri, HttpResponseMessage> answer) : HttpMessageHandler
@@ -160,11 +216,11 @@ public sealed class DtekWatcherFreshnessTests : IDisposable
     }
 
     [Theory]
-    [InlineData("missing")]
-    [InlineData("no route")]
-    [InlineData("redirect")]
-    [InlineData("too big")]
-    public async Task A_check_that_fails_never_fails_the_dataset_nor_leaves_its_host(string how)
+    [InlineData("missing", "HTTP 404")]
+    [InlineData("no route", "no route")]
+    [InlineData("redirect", "HTTP 302")]
+    [InlineData("too big", "the dataset's status is over 4 MB")]
+    public async Task A_check_that_fails_never_fails_the_dataset_nor_leaves_its_host(string how, string problem)
     {
         HttpResponseMessage Bad()
         {
@@ -180,7 +236,7 @@ public sealed class DtekWatcherFreshnessTests : IDisposable
             }
         }
         var (r, seen) = await Read(Raw + "data/kyiv-region.json", u => IsStatus(u) ? Bad() : Text(Fixture("dataset.json")));
-        Assert.Equal((DtekStatus.Ok, (DateTimeOffset?)null), (r.Status, r.CheckedAt));
+        Assert.Equal((DtekStatus.Ok, (DateTimeOffset?)null, problem), (r.Status, r.CheckedAt, r.CheckProblem));
         Assert.Equal([Raw + "data/kyiv-region.json", Raw + "STATUS.md"], seen);
     }
 

@@ -433,13 +433,14 @@ shows the next outage, the expected return and whether the battery lasts. The ho
 15. **Dataset:** the effective URL (rule 30); by default
     `https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json` (MIT), the site's
     `DisconSchedule.fact` unchanged plus `lastUpdated`, or format B (rule 14). Read with `If-None-Match`; 304 keeps all.
-16. **Freshness:** both times shown (distributor update, collection) with the source; the newest update wins, ties by
+16. **Freshness:** both times shown (distributor update, `checkedAt`) with the source; the newest update wins, ties by
     collection; `dtek-watcher-changed` when a shown queue's windows change. The public dataset is published again only
     when the schedule changes, so each good read of one in its layout (`raw.githubusercontent.com/.../data/<region>.json`,
-    304 included) also reads `STATUS.md` beside `data`: the region's row gives its collector's last check, taken when the
-    row's result is good (`✅`), the time is not ahead of the clock and the dataset holds the schedule in use. `checkedAt` is
-    that check or the collection, the later; `stale` = `checkedAt` older than `staleAfterMin`. An unreadable status never
-    fails the read and confirms nothing.
+    304 included) also reads `STATUS.md` beside `data`: the region's row gives its collector's last check, taken when it
+    found no change (`✅ Без змін`; a published change carries its own time), is not ahead of the clock and the dataset
+    holds the schedule in use, whichever source gave it first. The validator is kept only for that schedule. `checkedAt`
+    is that check or the collection, the later; `stale` = `checkedAt` older than `staleAfterMin`. An unreadable status
+    never fails the read and confirms nothing; the log says why, once per reason.
 17. **Site:** one attempt an hour, every 15 minutes in a cut; challenges set `siteState` only; after 24 in a row, once
     every 6 hours.
 18. **House queues:** `dtekWatcher.queues`, else what the site's address answer named; neither = state `none`.

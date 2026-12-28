@@ -118,22 +118,24 @@ internal sealed class DtekHttpSource : IDtekSource
     public async Task<DtekDatasetResult> DatasetAsync(string? etag, CancellationToken ct)
     {
         var answer = await DatasetAnswerAsync(etag, ct);
-        return answer.Status == DtekStatus.Ok ? answer with { CheckedAt = await CheckedAtAsync(ct) } : answer;
+        if (answer.Status != DtekStatus.Ok) return answer;
+        var (at, problem) = await CheckedAtAsync(ct);
+        return answer with { CheckedAt = at, CheckProblem = problem };
     }
 
-    /// <summary>When the collector last checked the region; null when that cannot be read, which never fails the dataset's read.</summary>
-    private async Task<DateTimeOffset?> CheckedAtAsync(CancellationToken ct)
+    /// <summary>When the collector last found the region unchanged; null with the reason when that cannot be read, which never fails the dataset's read.</summary>
+    private async Task<(DateTimeOffset? At, string Problem)> CheckedAtAsync(CancellationToken ct)
     {
-        if (_status is not var (address, region)) return null;
+        if (_status is not var (address, region)) return (null, "");
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(RequestTimeout);
             using var req = Request(HttpMethod.Get, address, _dataset.Host);
             using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            return res.IsSuccessStatusCode ? DtekParser.ParseCheckedAt(await BodyAsync(res, "the dataset's status", timeout.Token), region) : null;
+            return res.IsSuccessStatusCode ? DtekParser.ParseCheckedAt(await BodyAsync(res, "the dataset's status", timeout.Token), region) : (null, $"HTTP {(int)res.StatusCode}");
         }
-        catch (Exception e) when (Failure(e, ct) is not null) { return null; }   // not confirmed: past staleAfterMin the view says so
+        catch (Exception e) when (Failure(e, ct) is { } failed) { return (null, failed.Detail); }
     }
 
     private async Task<DtekDatasetResult> DatasetAnswerAsync(string? etag, CancellationToken ct)
