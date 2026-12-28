@@ -18,6 +18,8 @@ internal sealed class DtekSnapshot
     public string? SourceUrl { get; set; }
 
     public DateTimeOffset? DatasetTriedAt { get; set; }
+    /// <summary>When the dataset's collector last checked the schedule in use and found it standing (design.md §11 rule 16).</summary>
+    public DateTimeOffset? DatasetCheckedAt { get; set; }
     /// <summary>"" or the reason class of the dataset's running failure: network, format, failed, stale.</summary>
     public string DatasetError { get; set; } = "";
     public string DatasetDetail { get; set; } = "";

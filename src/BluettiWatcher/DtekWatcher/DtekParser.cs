@@ -386,6 +386,23 @@ internal static class DtekParser
         return queues;
     }
 
+    /// <summary>
+    /// When the dataset's collector last checked <paramref name="region"/> with success, from its STATUS.md: the table row
+    /// <c>| [name](images/region/) | dd.MM.yyyy HH:mm:ss | ... | ✅ ... |</c>, Kyiv wall time. A row whose last check failed, or
+    /// no such row, is null: the schedule is then not confirmed.
+    /// </summary>
+    public static DateTimeOffset? ParseCheckedAt(string status, string region)
+    {
+        string link = $"](images/{region}/)";
+        foreach (var line in status.EnumerateLines())
+        {
+            if (!line.Contains(link, StringComparison.Ordinal)) continue;
+            string[] cells = line.ToString().Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return cells.Length > 2 && cells[^1].StartsWith('✅') ? ParseDate(cells[1], DtekTime.Kyiv) : null;
+        }
+        return null;
+    }
+
     private static readonly string[] DateFormats =
     [
         "HH:mm dd.MM.yyyy", "H:mm dd.MM.yyyy", "dd.MM.yyyy HH:mm", "dd.MM.yyyy H:mm", "dd.MM.yyyy HH:mm:ss",

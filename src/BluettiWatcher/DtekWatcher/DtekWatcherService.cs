@@ -145,6 +145,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         _snap.History = [];
         _snap.DatasetETag = null;
         _snap.DatasetTriedAt = null;
+        _snap.DatasetCheckedAt = null;
         _snap.DatasetError = "";
         _snap.DatasetDetail = "";
         _historyUnsaved = true;
@@ -421,6 +422,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         _snap.DatasetTriedAt = now;
         var status = answer.Status;
         string detail = answer.Detail;
+        bool holds = answer is { Status: DtekStatus.Ok, NotModified: true };   // the dataset still holds the schedule in use
         if (answer is { Status: DtekStatus.Ok, NotModified: false, Schedule: { } schedule })
         {
             if (string.Equals(schedule.Source, "endpoint", StringComparison.Ordinal)) schedule.CollectedAt = now;   // format B carries no collection time: the read is it
@@ -428,10 +430,13 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
             {
                 _snap.DatasetETag = DtekParser.Clean(answer.ETag, 200) is { Length: > 0 } tag ? tag : null;   // only for a body taken in
                 TakeIn(sound, now);
+                holds = _snap.Schedule is { } held && SameCells(held, sound);
             }
             else (status, detail) = (refused, problem);
         }
-        // Not modified: collected by the dataset no later than before, so the collection time stays the dataset's own.
+        // Not modified: collected by the dataset no later than before, so the collection time stays the dataset's own; its
+        // collector's check is what says the schedule still stands. A check ahead of the clock says nothing.
+        if (holds && answer.CheckedAt is { } at && at <= now + ClockSlack) _snap.DatasetCheckedAt = at;
         _snap.DatasetError = Class(status);
         _snap.DatasetDetail = status == DtekStatus.Ok ? "" : DtekParser.Clean(detail, DtekSnapshot.MaxDetail);
         Streak("dataset", before, _snap.DatasetError, _snap.DatasetDetail, now);

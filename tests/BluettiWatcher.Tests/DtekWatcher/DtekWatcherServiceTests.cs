@@ -514,7 +514,7 @@ public sealed class DtekWatcherHttpTests
         });
         Assert.Equal((DtekStatus.Ok, false, "W/\"abc\""), (r.Status, r.NotModified, r.ETag));
         Assert.Equal("07.10.2026 11:43", r.Schedule!.Update);
-        var only = Assert.Single(stub.Seen);
+        var only = Assert.Single(stub.Seen, s => !s.Uri.AbsolutePath.EndsWith("/STATUS.md", StringComparison.Ordinal));
         Assert.Equal(("GET", Dataset, ""), (only.Method, only.Uri.ToString(), only.IfNoneMatch));
     }
 
@@ -525,7 +525,7 @@ public sealed class DtekWatcherHttpTests
         var (r, stub) = await Data(_ => new HttpResponseMessage(HttpStatusCode.NotModified), "W/\"abc\"");
         Assert.Equal((DtekStatus.Ok, true, "W/\"abc\""), (r.Status, r.NotModified, r.ETag));
         Assert.Null(r.Schedule);
-        Assert.Equal("W/\"abc\"", Assert.Single(stub.Seen).IfNoneMatch);
+        Assert.Equal("W/\"abc\"", Assert.Single(stub.Seen, s => s.Uri.ToString() == Dataset).IfNoneMatch);
     }
 
     // design.md §11 DTEK module, rule 15

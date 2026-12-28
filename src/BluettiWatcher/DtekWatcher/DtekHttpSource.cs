@@ -20,6 +20,7 @@ internal sealed class DtekHttpSource : IDtekSource
     private readonly HttpMessageHandler _handler;
     private readonly HttpClient _http;
     private readonly Uri _dataset;
+    private readonly (Uri Address, string Region)? _status;
     private readonly Uri _page;
     private readonly Uri _ajax;
 
@@ -40,6 +41,7 @@ internal sealed class DtekHttpSource : IDtekSource
         };
         _http = new HttpClient(_handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         _dataset = config.DatasetUri() ?? throw new ArgumentException("dtekWatcher.datasetUrl must be an https address", nameof(config));
+        _status = StatusOf(_dataset);
         _page = new Uri($"https://{config.Host}/ua/shutdowns");
         _ajax = new Uri($"https://{config.Host}/ua/ajax");
     }
@@ -101,7 +103,40 @@ internal sealed class DtekHttpSource : IDtekSource
         }
     }
 
+    private const string RawHost = "raw.githubusercontent.com";
+
+    /// <summary>
+    /// The collector's status of a dataset in the public dataset's layout, <c>.../data/region.json</c> with STATUS.md beside
+    /// <c>data</c> (design.md §11 rule 16); null for any other address.
+    /// </summary>
+    private static (Uri Address, string Region)? StatusOf(Uri dataset)
+    {
+        if (!Same(dataset, RawHost) || dataset.Segments is not [.., "data/", var file] || !file.EndsWith(".json", StringComparison.Ordinal)) return null;
+        return (new Uri(dataset, "../STATUS.md"), file[..^".json".Length]);
+    }
+
     public async Task<DtekDatasetResult> DatasetAsync(string? etag, CancellationToken ct)
+    {
+        var answer = await DatasetAnswerAsync(etag, ct);
+        return answer.Status == DtekStatus.Ok ? answer with { CheckedAt = await CheckedAtAsync(ct) } : answer;
+    }
+
+    /// <summary>When the collector last checked the region; null when that cannot be read, which never fails the dataset's read.</summary>
+    private async Task<DateTimeOffset?> CheckedAtAsync(CancellationToken ct)
+    {
+        if (_status is not var (address, region)) return null;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(RequestTimeout);
+            using var req = Request(HttpMethod.Get, address, _dataset.Host);
+            using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            return res.IsSuccessStatusCode ? DtekParser.ParseCheckedAt(await BodyAsync(res, "the dataset's status", timeout.Token), region) : null;
+        }
+        catch (Exception e) when (Failure(e, ct) is not null) { return null; }   // not confirmed: past staleAfterMin the view says so
+    }
+
+    private async Task<DtekDatasetResult> DatasetAnswerAsync(string? etag, CancellationToken ct)
     {
         try
         {

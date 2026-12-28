@@ -96,13 +96,14 @@ internal static class DtekOutlook
         var (queue, source, origin) = QueueOf(config, snap);
         var shown = Shown(config, snap);
         var schedule = shown.Count > 0 && DtekTime.Covers(snap.Schedule, now, tz) ? snap.Schedule : null;
-        bool old = schedule is not null && now - schedule.CollectedAt > TimeSpan.FromMinutes(config.StaleAfterMin);
-        string state = StateOf(schedule, old);
+        var confirmed = ConfirmedAt(snap);
+        var staleSince = schedule is not null && now - confirmed > TimeSpan.FromMinutes(config.StaleAfterMin) ? confirmed : null;
+        string state = StateOf(schedule, staleSince is not null);
         string datasetState = SourceState(true, snap.DatasetTriedAt, snap.DatasetError);
         string siteState = SourceState(config.Site, snap.SiteTriedAt, snap.SiteError);
 
         var notes = new List<PageNote>();
-        AddScheduleNotes(notes, config, shown, schedule, old, tz);
+        AddScheduleNotes(notes, config, shown, schedule, staleSince, tz);
         AddManualNotes(notes, config, snap, house);
         AddSourceNotes(notes, snap, schedule, datasetState, siteState);
 
@@ -138,6 +139,7 @@ internal static class DtekOutlook
             Day(today), Day(today.AddDays(1)), days)
         {
             Notes = notes,
+            CheckedAt = confirmed,
             Overdue = overdueMin is not null,
             OverdueMin = overdueMin,
             PlannedReturn = plannedReturn,
@@ -156,21 +158,31 @@ internal static class DtekOutlook
     /// <summary>The next planned outage: its window, the queue it is of and, for a set, the members it came from.</summary>
     private sealed record NextOutage(DateTimeOffset Start, DateTimeOffset End, string Queue, IReadOnlyList<string> Queues);
 
+    /// <summary>
+    /// When the schedule in use was last confirmed (design.md §11 rule 16): its collection, or the later check of the dataset's
+    /// collector. The dataset is published again only when the schedule changes, so its collection time alone is no age.
+    /// </summary>
+    private static DateTimeOffset? ConfirmedAt(DtekSnapshot snap)
+    {
+        if (snap.Schedule is not { } s) return null;
+        return string.Equals(s.Source, "dataset", StringComparison.Ordinal) && snap.DatasetCheckedAt > s.CollectedAt ? snap.DatasetCheckedAt : s.CollectedAt;
+    }
+
     private static string StateOf(DtekSchedule? schedule, bool old)
     {
         if (schedule is null) return "none";
         return old ? "stale" : "ok";
     }
 
-    /// <summary>The notes on the queues shown and the schedule's age.</summary>
-    private static void AddScheduleNotes(List<PageNote> notes, DtekConfig config, IReadOnlyList<string> shown, DtekSchedule? schedule, bool old, TimeZoneInfo tz)
+    /// <summary>The notes on the queues shown and the schedule's age; <paramref name="staleSince"/>: when a stale one was last confirmed, null = fresh.</summary>
+    private static void AddScheduleNotes(List<PageNote> notes, DtekConfig config, IReadOnlyList<string> shown, DtekSchedule? schedule, DateTimeOffset? staleSince, TimeZoneInfo tz)
     {
         if (shown.Count == 0) notes.Add(new(PageCodes.DtekQueuesUnknown, "the house's queues are not known: set dtekWatcher.queues (such as GPV1.1)"));
         else if (schedule is null) notes.Add(new(PageCodes.DtekNoSchedule, "no schedule"));
-        else if (old)
+        else if (staleSince is { } at)
         {
-            string stamp = Stamp(schedule.CollectedAt, tz), min = config.StaleAfterMin.ToString(CultureInfo.InvariantCulture);
-            notes.Add(new(PageCodes.DtekStale, $"stale: last collected {stamp}, over {min} min ago", stamp, min));
+            string stamp = Stamp(at, tz), min = config.StaleAfterMin.ToString(CultureInfo.InvariantCulture);
+            notes.Add(new(PageCodes.DtekStale, $"stale: last confirmed by the source {stamp}, over {min} min ago", stamp, min));
         }
         if (shown.Count > 1) notes.Add(new(PageCodes.DtekQueueNotFixed, "the queue is not fixed yet: all the house's queues are shown"));
     }

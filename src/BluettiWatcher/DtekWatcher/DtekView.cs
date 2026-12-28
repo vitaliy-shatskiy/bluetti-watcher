@@ -8,6 +8,8 @@ internal sealed record DtekView(
     string OutageKind, string OutageStart, string OutageEnd, DateTimeOffset? OutageEndAt, string? BatteryLasts,
     string Today, string Tomorrow, IReadOnlyList<DtekQueueDays> Windows)
 {
+    /// <summary>When the schedule in use was last confirmed at its source: its collection, or a later check that found it unchanged (design.md §11 rule 16).</summary>
+    public DateTimeOffset? CheckedAt { get; init; }
     /// <summary>During a cut: the planned window it belonged to has ended and no window covers now (design.md §11 rule 24).</summary>
     public bool Overdue { get; init; }
     /// <summary>Whole minutes since that window's end while overdue, else null.</summary>

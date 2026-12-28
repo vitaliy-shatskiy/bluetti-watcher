@@ -109,10 +109,10 @@ A note is `{ "code", "text", "args": [] }`: `code` is stable for translation, `t
 
 | Field | Meaning |
 |---|---|
-| `state` | `off` · `ok` the schedule in use covers now and is fresh · `stale` it covers now and is older than `staleAfterMin` · `none` no schedule covers now, or the house's queues are unknown. |
+| `state` | `off` · `ok` the schedule in use covers now and is fresh · `stale` it covers now and its `checkedAt` is older than `staleAfterMin` · `none` no schedule covers now, or the house's queues are unknown. |
 | `note`, `notes` | Text for the page, and notes. |
 | `source` | The schedule in use: `dataset`, `endpoint` (a dataset URL answering format B) or `site`. |
-| `update`, `collectedAt` | The distributor's own update time (as written), and when the schedule was collected. |
+| `update`, `collectedAt`, `checkedAt` | The distributor's own update time (as written), when the schedule was collected, and when its source last confirmed it (`collectedAt`, or a later check that found it unchanged). |
 | `datasetState`, `siteState` | Per source: `ok`, `failed`, `off`; the site also `blocked`. |
 | `queues`, `queuesSource` | The house's queues and where they came from (`config`, `site`, `schedule` = the only queue of the schedule in use, `""`). |
 | `queue`, `queueSource` | The queue followed (null when none) and how it was found (`config`, `matched`, `single`, `""`). |

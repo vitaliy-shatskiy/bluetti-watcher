@@ -185,7 +185,7 @@ public sealed class DtekWatcherOutlookTests
         Assert.Equal("ok", View(snap, "2026-10-07 13:15").State);
         var v = View(snap, "2026-10-07 13:16");
         Assert.Equal("stale", v.State);
-        Assert.Contains("stale: last collected 07.10.2026 11:45, over 90 min ago", v.Note, StringComparison.Ordinal);
+        Assert.Contains("stale: last confirmed by the source 07.10.2026 11:45, over 90 min ago", v.Note, StringComparison.Ordinal);
         Assert.Equal(At("2026-10-07 17:00"), v.NextStart);   // the covered days are still shown
         var config = Config();
         config.StaleAfterMin = 30;

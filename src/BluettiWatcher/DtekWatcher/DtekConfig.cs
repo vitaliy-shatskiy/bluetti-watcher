@@ -18,7 +18,7 @@ internal sealed class DtekConfig
     public bool Enabled { get; set; }
     /// <summary>The primary source: a public dataset with the same schedule as the site's page.</summary>
     public string DatasetUrl { get; set; } = DefaultDatasetUrl;
-    /// <summary>The schedule is stale when its newest collection is older than this.</summary>
+    /// <summary>The schedule is stale when its source last confirmed it longer ago than this (design.md §11 rule 16).</summary>
     public int StaleAfterMin { get; set; } = 90;
     /// <summary>
     /// A real cut shorter than this many minutes counts for no statistic: not the usual lateness, not the queue search, not the

@@ -731,7 +731,7 @@ en: {
   yourQueue: "Your queue {q}",
   notFixed: "not fixed yet",
   schedule: "Schedule",
-  scheduleLine: "DTEK update {u}, collected {c}, source {s}",
+  scheduleLine: "DTEK update {u}, checked {c}, source {s}",
   none: "none",
   sources: "Sources",
   sourcesLine: "schedule file {d}, site {s}",
@@ -841,7 +841,7 @@ en: {
   n_eco_until: "Eco mode until {0}",
   n_dtek_queues_unknown: "the house's queue is not known: it has to be set on the PC the service runs on",
   n_dtek_no_schedule: "no schedule",
-  n_dtek_stale: "stale: last collected {0}, over {1} min ago",
+  n_dtek_stale: "stale: the source last confirmed it {0}, over {1} min ago",
   n_dtek_queue_not_fixed: "the queue is not fixed yet: all the house's queues are shown",
   n_dtek_group_refuted: "the queue {0} named in the settings does not fit the real cuts: two in a row followed {1}",
   n_dtek_group_not_house: "the queue {0} named in the settings is not among the house's queues",
@@ -1350,7 +1350,7 @@ uk: {
   yourQueue: "Ваша черга {q}",
   notFixed: "ще не визначена",
   schedule: "Графік",
-  scheduleLine: "оновлення ДТЕК {u}, отримано {c}, джерело {s}",
+  scheduleLine: "оновлення ДТЕК {u}, перевірено {c}, джерело {s}",
   none: "немає",
   sources: "Джерела",
   sourcesLine: "файл графіка {d}, сайт {s}",
@@ -1460,7 +1460,7 @@ uk: {
   n_eco_until: "Еко-режим до {0}",
   n_dtek_queues_unknown: "черга будинку невідома: її треба задати на ПК, де працює сервіс",
   n_dtek_no_schedule: "графіка немає",
-  n_dtek_stale: "графік застарів: востаннє отримано {0}, понад {1} хв тому",
+  n_dtek_stale: "графік застарів: джерело востаннє підтвердило його {0}, понад {1} хв тому",
   n_dtek_queue_not_fixed: "черга ще не визначена: показано всі черги будинку",
   n_dtek_group_refuted: "черга {0} з налаштувань не збігається з реальними відключеннями: два відключення поспіль відповідали {1}",
   n_dtek_group_not_house: "черги {0} з налаштувань немає серед черг будинку",
@@ -2077,7 +2077,8 @@ function renderDtek(w, th, mainsOn, hist) {
   const originText = [origin, doubt].filter(Boolean).join(', ');
   let s = w.queue && mine ? (originText ? row(t('queue'), esc(originText)) : '') : row(t('queue'), w.queue ? `${esc(qd(w.queue))} <span class="dim">(${esc(originText)})</span>`
     : w.queues.length ? `${esc(w.queues.map(qd).join(', '))} <span class="dim">(${esc([t('notFixed'), origin].filter(Boolean).join(', '))})</span>` : `<span class="dim">${t('unknown')}</span>`);
-  if (w.update || w.collectedAt) s += row(t('schedule'), t('scheduleLine', { u: w.update ? esc(siteAt(w.update)) : t('unknown'), c: w.collectedAt ? dmy(w.collectedAt) + ' ' + hm(w.collectedAt) : t('unknown'), s: esc(w.source ? val(w.source) : t('none')) }));
+  const checked = w.checkedAt || w.collectedAt;
+  if (w.update || checked) s += row(t('schedule'), t('scheduleLine', { u: w.update ? esc(siteAt(w.update)) : t('unknown'), c: checked ? dmy(checked) + ' ' + hm(checked) : t('unknown'), s: esc(w.source ? val(w.source) : t('none')) }));
   s += row(t('sources'), t('sourcesLine', { d: esc(val(w.datasetState)), s: esc(val(w.siteState)) }));
   // a set of queues: its planned outage is the union, and each interval says which of its queues it came from
   const isSet = (w.queueSet || []).length > 1;

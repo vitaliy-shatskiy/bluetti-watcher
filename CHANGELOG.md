@@ -6,6 +6,12 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- The outage card said "stale schedule" whenever the schedule had not changed for 90 minutes, and a refresh could not
+  clear it. It now goes by the source's own last check: an unchanged schedule stays current, and one whose source
+  stopped checking is still called stale. `/api/now` gives the time as `dtekWatcher.checkedAt`.
+
 ## [2.0.9] - 2026-12-28
 
 ### Fixed
