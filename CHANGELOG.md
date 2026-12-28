@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.0.9] - 2026-12-28
+
 ### Fixed
 
 - Cloud source: live readings from `getDeviceLastAlive` whose fields are populated (such as on `EL100V2`) are no longer
