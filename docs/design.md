@@ -159,7 +159,7 @@ The station = (address, model): `station.json` in the data directory (`{"address
 present, else config.json's `mac` and `type`. Bluetooth, the cloud's device match, the saved cloud serial key, `/api/now`
 `type` and health read it from one place (`StationConfig.Station`), at every poll. A station change resets what belonged
 to the old one: the cloud serial (in memory and saved), the encrypted flag, the block lists, the page capacity override
-(`capacity.json`, deleted), the learned efficiency and the fitted model (`runtimeEfficiency`, `runtimeModel`, with
+(`capacity.json`, deleted in the same save: when either file fails, neither changes), the learned efficiency and the fitted model (`runtimeEfficiency`, `runtimeModel`, with
 `runtimeCapacityWh` stamped to the new station's capacity). The change's instant is kept in `station.db` (meta
 `stationChangedAt`, Unix seconds): the measured drain's window (`StationService.DrainFrom`), the fitted model's history
 window (`StationService.ModelFrom`) and the page's battery-time estimate start no earlier than it, after a restart too.
@@ -324,12 +324,15 @@ The hours shown inform only; levels read only the measured rate, and only to ris
   aside (and the page omits Wh and cycle counts).
 - **Capacity stamp:** `station.db` meta `runtimeCapacityWh` holds the capacity (empty when unknown) that
   `runtimeEfficiency` and `runtimeModel` belong to. When it differs at start or after a capacity or station edit, both
-  cached entries are cleared and the new value is stamped. Upgrading from a version without `runtimeCapacityWh` treats
-  existing cached data as `2304` Wh (so `AC200PL` keeps it and other models refit).
+  cached entries are cleared and the new value is stamped. Upgrading from a version without `runtimeCapacityWh` takes
+  cached data as learned with config.json's `capacityWh`, or with 2304 Wh when it has none (so `AC200PL` and a config
+  that names its capacity keep it, other models refit). A capacity save raises `RuntimeGeneration` only: it never drops
+  a reading in flight.
 - **Measured rate:** the SOC drop over the trailing run of accepted readings off mains within `rateWindowMin` (the run
   ends at mains, a missing SOC or a gap), from its first SOC step to its last; needs `rateMinDrop` points over
   `rateMinSpanMin`. Hours = (SOC - target) / rate x mean output / current output, at most 30 days.
-- **Fallback:** capacity x SOC x efficiency / load (skipped when capacity is `null`). The efficiency is learned from
+- **Fallback:** capacity x SOC x efficiency / load (skipped when capacity is `null`; a configured `efficiency` counts
+  as 0.4 at least and 1 at most). The efficiency is learned from
   clean windows (no DC input, no SOC step over `socJumpFloor`): first taken whole, then a quarter of the way, bounded
   0.4-0.95 and at most `efficiency` + 0.05 (meta `runtimeEfficiency`).
 - **Fitted model** (`fittedRuntime`): drain = P0 + (1 + k) x output, least squares over clean stretches of every

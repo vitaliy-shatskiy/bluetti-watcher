@@ -190,7 +190,7 @@ public sealed class CapacityApiTests : IDisposable
             Assert.Equal("", _store.GetMeta(StationApi.ModelKey));
             Assert.Equal("2048", _store.GetMeta(StationApi.RuntimeCapacityKey));
             Assert.Equal(changedAt.ToString(System.Globalization.CultureInfo.InvariantCulture), _store.GetMeta(StationService.StationChangedKey));
-            Assert.Equal(genBefore + 2, cfg.ChoiceGeneration);
+            Assert.Equal(genBefore, cfg.ChoiceGeneration);   // a poll in flight keeps its reading
 
             // /api/now reports 2048 Wh and refits on existing station readings since stationChangedAt did not move.
             var nowResp = await api.HandleAsync(Req("GET", "/api/now", null, Host), CancellationToken.None);

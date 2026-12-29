@@ -26,7 +26,7 @@ internal sealed partial class StationApi
     private double? _learned;
     private long _learnedAt;
     private bool _learnedRead;
-    /// <summary>The choice generation the learned value was read under: a station change (which clears it) reads it again.</summary>
+    /// <summary>The runtime generation the learned value was read under: a station or capacity change (which clears it) reads it again.</summary>
     private long _learnedGeneration;
     private readonly HashSet<string> _logged = new(StringComparer.Ordinal);
 
@@ -42,38 +42,23 @@ internal sealed partial class StationApi
     }
 
     /// <summary>
-    /// Ensures cached runtime meta matches <see cref="StationConfig.EffectiveCapacityWh"/> across restarts, v2.0.9 upgrades
-    /// (treating prior cached data without a capacity stamp as 2304 Wh), and station/capacity changes.
+    /// Ensures cached runtime meta matches <see cref="StationConfig.EffectiveCapacityWh"/> across restarts, upgrades and
+    /// station/capacity changes. Data without a stamp comes from 2.0.10 or older: learned with config.json's capacityWh, or
+    /// with 2304 Wh when it had none.
     /// </summary>
     private bool SyncRuntimeCapacity()
     {
         lock (_capSyncGate)
         {
-            long generation = config.ChoiceGeneration;
+            long generation = config.RuntimeGeneration;
             if (_capSyncDone && _capSyncGeneration == generation) return true;
             try
             {
-                string? stored = store.GetMeta(RuntimeCapacityKey);
+                string? stamp = store.GetMeta(RuntimeCapacityKey);
                 int? effective = config.EffectiveCapacityWh;
                 string current = FormatCapacity(effective);
-                if (stored is null)
-                {
-                    bool hasCached = !string.IsNullOrEmpty(store.GetMeta(LearnedKey)) || !string.IsNullOrEmpty(store.GetMeta(ModelKey));
-                    if (hasCached && !string.Equals(current, "2304", StringComparison.Ordinal))
-                    {
-                        ClearRuntimeMeta(store, effective);
-                        ResetRuntimeCaches();
-                    }
-                    else
-                    {
-                        store.SetMeta(RuntimeCapacityKey, hasCached ? "2304" : current);
-                    }
-                }
-                else if (!string.Equals(stored, current, StringComparison.Ordinal))
-                {
-                    ClearRuntimeMeta(store, effective);
-                    ResetRuntimeCaches();
-                }
+                if (!string.Equals(stamp ?? FormatCapacity(config.CapacityWhSet ? config.CapacityWh : 2304), current, StringComparison.Ordinal)) ClearRuntimeCache(effective);
+                else if (stamp is null) store.SetMeta(RuntimeCapacityKey, current);
                 _capSyncGeneration = generation;
                 _capSyncDone = true;
                 return true;
@@ -87,19 +72,15 @@ internal sealed partial class StationApi
         }
     }
 
-    private void ResetRuntimeCaches()
+    /// <summary>The stored and the kept values go together under both gates: a writer that passed its generation check has written before the clear, a later one sees the new generation.</summary>
+    private void ClearRuntimeCache(int? effectiveCapacityWh)
     {
         lock (_learnGate)
-        {
-            _learned = null;
-            _learnedAt = 0;
-            _learnedRead = false;
-        }
         lock (_modelGate)
         {
-            _model = null;
-            _modelRead = false;
-            _modelTriedAt = long.MinValue;
+            ClearRuntimeMeta(store, effectiveCapacityWh);
+            (_learned, _learnedAt, _learnedRead) = (null, 0, false);
+            (_model, _modelRead, _modelTriedAt) = (null, false, long.MinValue);
         }
     }
 
@@ -117,7 +98,7 @@ internal sealed partial class StationApi
         if (config.EffectiveCapacityWh is null) return null;
         lock (_learnGate)
         {
-            long generation = config.ChoiceGeneration;
+            long generation = config.RuntimeGeneration;
             if (_learnedRead && _learnedGeneration == generation) return _learned;
             string? raw;
             try { raw = store.GetMeta(LearnedKey); }
@@ -157,7 +138,7 @@ internal sealed partial class StationApi
         if (!config.FittedRuntime || config.EffectiveCapacityWh is null) return null;
         lock (_modelGate)
         {
-            long generation = config.ChoiceGeneration;
+            long generation = config.RuntimeGeneration;
             if (_modelGeneration != generation)
             {
                 _modelRead = false;
@@ -179,7 +160,7 @@ internal sealed partial class StationApi
                     long from = service.ModelFrom(nowSec);
                     var rows = store.Readings(from, nowSec + 1, RefitRows);
                     var next = DischargeModel.Learn(rows, config, nowSec, store.EventTimes("eco-on", from, nowSec + 1));
-                    if (generation != config.ChoiceGeneration || config.EffectiveCapacityWh is null)
+                    if (generation != config.RuntimeGeneration || config.EffectiveCapacityWh is null)
                     {
                         return null;
                     }
@@ -194,7 +175,7 @@ internal sealed partial class StationApi
 
     /// <summary>True when an in-flight <see cref="Runtime"/> measurement may write <see cref="LearnedKey"/> (caller holds <c>_learnGate</c>).</summary>
     internal bool CanWriteLearned(long generation, long nowSec) =>
-        generation == config.ChoiceGeneration && _learnedRead && _learnedGeneration == generation && config.EffectiveCapacityWh is not null
+        generation == config.RuntimeGeneration && _learnedRead && _learnedGeneration == generation && config.EffectiveCapacityWh is not null
         && (_learned is null || nowSec - _learnedAt >= config.RateWindowMin * 60L || nowSec < _learnedAt);
 
     /// <summary>
@@ -205,7 +186,7 @@ internal sealed partial class StationApi
     internal RuntimeEstimate Runtime(Reading? current, DateTimeOffset now)
     {
         long nowSec = now.ToUnixTimeSeconds();
-        long generation = config.ChoiceGeneration;
+        long generation = config.RuntimeGeneration;
         var model = Model(nowSec);   // refits on mains too, so a cut that just ended is learned before the next one
         if (current is null || current.InAc > 0) return RuntimeEstimate.None;
         IReadOnlyList<HistoryRow> rows = [];

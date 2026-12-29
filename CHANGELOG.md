@@ -17,13 +17,14 @@ The release notes on GitHub are this file's section for the tag.
   `AC200PL` 2304 Wh). Modular (`AC300`, `AC500`, `EP600`, `EP760`, `EP800`, `EP2000`) and unknown models treat capacity
   as unknown (`null`) instead of assuming 2304 Wh; `/api/now` emits `"capacityWh": null` and the page omits Wh and
   cycle counts while measured `rate` runtime and raised safety levels still run.
+- A configured `efficiency` below 0.4 counts as 0.4 and above 1 as 1 in the battery-time formula.
 - `install.ps1` comments and dry-run notes describe model-based capacity defaults and page editing instead of 2304 Wh.
 
 ### Fixed
 
 - Cached `runtimeEfficiency` and `runtimeModel` now carry `runtimeCapacityWh` and are automatically reset whenever
-  capacity or station changes (including across upgrades and restarts; existing cached data with no stamp is treated
-  as 2304 Wh so `AC200PL` keeps it). Switching stations also deletes `capacity.json`, and the fitted model's history
+  capacity or station changes (including across upgrades and restarts; existing cached data with no stamp is taken
+  as learned with `capacityWh` of `config.json`, or 2304 Wh when it has none, so a right capacity keeps it). Switching stations also deletes `capacity.json`, and the fitted model's history
   window is clamped to `stationChangedAt`.
 
 ## [2.0.10] - 2026-12-28

@@ -121,10 +121,10 @@ internal sealed class SetupApi(StationConfig config, StationService service, IRe
             return Refuse(400, PageCodes.SetupBody, "body must be JSON { \"address\": \"AA:BB:CC:DD:EE:FF\", \"model\": \"<a known model>\" }, or { \"model\" } of the last cloud device list");
         if (PickStation(address, model, out var station) is { } refused) return refused;
         bool changed;
-        try { changed = config.SaveChoice(() => StationFile.Write(config.DataDir, station), () => config.PageStation = station); }
+        try { changed = SaveStationChoice(station, () => StationFile.Write(config.DataDir, station)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return Refuse(500, PageCodes.SetupSave, $"{StationFile.FileName} could not be written ({e.GetType().Name}); nothing changed");
+            return Refuse(500, PageCodes.SetupSave, $"{StationFile.FileName} could not be written or {CapacityFile.FileName} not deleted ({e.GetType().Name}); nothing changed");
         }
         if (changed) StationChanged();
         log(station.Address.Length > 0
@@ -183,15 +183,39 @@ internal sealed class SetupApi(StationConfig config, StationService service, IRe
     private HttpResponse DeleteStation()
     {
         bool changed;
-        try { changed = config.SaveChoice(() => File.Delete(StationFile.PathOf(config.DataDir)), () => config.PageStation = null); }
+        try { changed = SaveStationChoice(null, () => File.Delete(StationFile.PathOf(config.DataDir))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return Refuse(500, PageCodes.SetupSave, $"{StationFile.FileName} could not be deleted ({e.GetType().Name}); nothing changed");
+            return Refuse(500, PageCodes.SetupSave, $"{StationFile.FileName} or {CapacityFile.FileName} could not be deleted ({e.GetType().Name}); nothing changed");
         }
         if (changed) StationChanged();
         string mac = config.Station.Address;
         log(string.Create(CultureInfo.InvariantCulture, $"setup: the page's station is cleared; config.json applies ({(mac.Length > 0 ? mac : "no mac")})"));
         return new HttpResponse(204, "text/plain; charset=utf-8", []);
+    }
+
+    /// <summary>
+    /// The page's station (null = config.json's) saved by <paramref name="write"/>. Another station takes the page capacity of
+    /// the old one with it: capacity.json goes first and comes back when the station's own file fails, so both change or neither.
+    /// </summary>
+    private bool SaveStationChoice(StationIdentity? station, Action write)
+    {
+        bool other = false;
+        return config.SaveChoice(() =>
+        {
+            other = !config.Station.SameStation(station ?? config.ConfigStation);
+            if (other) CapacityFile.Delete(config.DataDir);
+            try { write(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (other && config.PageCapacityWh is { } wh) CapacityFile.Write(config.DataDir, wh);
+                throw;
+            }
+        }, () =>
+        {
+            config.PageStation = station;
+            if (other) config.PageCapacityWh = null;
+        });
     }
 
     /// <summary>
@@ -203,15 +227,9 @@ internal sealed class SetupApi(StationConfig config, StationService service, IRe
         service.StationChanged();
         bluetooth?.ForgetStation();
         cloud?.ForgetSerial();
-        try { CapacityFile.Delete(config.DataDir); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            log($"setup: {CapacityFile.FileName} could not be deleted ({e.GetType().Name})");
-        }
-        config.PageCapacityWh = null;
         store?.SetMeta(CloudBackfill.SerialKey, "");
         StationApi.ClearRuntimeMeta(store, config.EffectiveCapacityWh);
-        config.BumpChoice();
+        config.BumpRuntime();   // an /api/now between the save and this clear reads the cleared data
     }
 
     /// <summary>[{ id, enabled, available, problem: { code, text } | null }] in polling order.</summary>
@@ -272,7 +290,7 @@ internal sealed class SetupApi(StationConfig config, StationService service, IRe
         return HttpResponse.Json(200, SourcesJson());
     }
 
-    private static HttpResponse Refuse(int status, string code, string text) => HttpResponse.Json(status, Write(w =>
+    internal static HttpResponse Refuse(int status, string code, string text) => HttpResponse.Json(status, Write(w =>
     {
         w.WriteStartObject();
         w.WriteString("code", code);

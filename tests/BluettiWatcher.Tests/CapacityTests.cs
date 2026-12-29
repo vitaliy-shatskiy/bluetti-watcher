@@ -244,7 +244,7 @@ public sealed class CapacityTests : IDisposable
     }
 
     [Fact]
-    public async Task Upgrade_from_v209_on_EL100V2_clears_poisoned_efficiency_and_model()
+    public async Task Upgrade_without_a_stamp_on_EL100V2_clears_poisoned_efficiency_and_model()
     {
         using var w = new SourcesWorld(
             seed: store =>
@@ -266,7 +266,7 @@ public sealed class CapacityTests : IDisposable
     }
 
     [Fact]
-    public async Task Upgrade_from_v209_on_AC200PL_preserves_learned_efficiency_and_stamps_2304()
+    public async Task Upgrade_without_a_stamp_on_AC200PL_preserves_learned_efficiency_and_stamps_2304()
     {
         string learned = $"0.85;{T0.AddHours(-1).ToUnixTimeSeconds()}";
         using var w = new SourcesWorld(
@@ -381,7 +381,7 @@ public sealed class CapacityTests : IDisposable
     }
 
     [Fact]
-    public async Task StationChanged_bumps_generation_after_clearing_runtime_meta_even_without_page_capacity()
+    public async Task A_station_change_raises_the_runtime_generation_again_after_the_clear()
     {
         const ulong newStation = 0xAABBCCDDEE03;
         var c = new ScanConnector();
@@ -401,14 +401,15 @@ public sealed class CapacityTests : IDisposable
                 cfg.FittedRuntime = true;
             });
         Assert.Null(w.Config.PageCapacityWh);
-        long before = w.Config.ChoiceGeneration;
+        long before = w.Config.RuntimeGeneration, choice = w.Config.ChoiceGeneration;
 
         Assert.Equal(200, (await w.SendAsync(SourcesWorld.Req("POST", "/api/setup/scan"))).Status);
         var (status, _) = await w.SendAsync(SourcesWorld.Req("PUT", "/api/setup/station", """{"address":"AA:BB:CC:DD:EE:03","model":"EL100V2"}"""));
         Assert.Equal(200, status);
 
-        // SaveChoice bumps once, then StationChanged bumps unconditionally after clearing runtime meta.
-        Assert.Equal(before + 2, w.Config.ChoiceGeneration);
+        // SaveChoice raises both, then StationChanged raises the runtime one after clearing the meta.
+        Assert.Equal(choice + 1, w.Config.ChoiceGeneration);
+        Assert.Equal(before + 2, w.Config.RuntimeGeneration);
         Assert.Equal("", w.Store.GetMeta(StationApi.LearnedKey));
         Assert.Equal("", w.Store.GetMeta(StationApi.ModelKey));
         Assert.Equal("1024", w.Store.GetMeta(StationApi.RuntimeCapacityKey));

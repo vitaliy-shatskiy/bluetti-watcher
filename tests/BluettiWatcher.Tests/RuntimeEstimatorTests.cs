@@ -667,18 +667,18 @@ public sealed class RuntimeEstimatorTests : IDisposable
         store.SetMeta(StationApi.RuntimeCapacityKey, "2304");
         store.SetMeta(StationApi.LearnedKey, $"0.75;{nowSec}");
 
-        // Startup: _learnedRead is false while _learnedGeneration == ChoiceGeneration == 0.
-        Assert.False(api.CanWriteLearned(cfg.ChoiceGeneration, nowSec));
+        // Startup: _learnedRead is false while _learnedGeneration == RuntimeGeneration == 0.
+        Assert.False(api.CanWriteLearned(cfg.RuntimeGeneration, nowSec));
 
         // After Learned() reads the stored efficiency, a current generation may write once the window elapses.
         Seed(store, -60, -1, m => 80 - (m + 60) / 6);
         _ = api.Runtime(Bat(70), T0);
         Assert.Equal($"0.75;{nowSec}", store.GetMeta(StationApi.LearnedKey));
-        Assert.False(api.CanWriteLearned(cfg.ChoiceGeneration, nowSec));
-        Assert.True(api.CanWriteLearned(cfg.ChoiceGeneration, nowSec + cfg.RateWindowMin * 60L));
+        Assert.False(api.CanWriteLearned(cfg.RuntimeGeneration, nowSec));
+        Assert.True(api.CanWriteLearned(cfg.RuntimeGeneration, nowSec + cfg.RateWindowMin * 60L));
 
         // If generation advances, the older generation may no longer write back.
-        long oldGen = cfg.ChoiceGeneration;
+        long oldGen = cfg.RuntimeGeneration;
         cfg.BumpChoice();
         Assert.False(api.CanWriteLearned(oldGen, nowSec + cfg.RateWindowMin * 60L));
     }

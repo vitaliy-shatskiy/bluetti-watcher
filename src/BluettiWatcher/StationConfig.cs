@@ -200,7 +200,11 @@ internal sealed class StationConfig
 
     /// <summary>The station identity every consumer reads: the page's station, else config.json's mac and type.</summary>
     [JsonIgnore]
-    public StationIdentity Station => _pageStation ?? new StationIdentity(NonEmpty(Mac) ?? "", Type);
+    public StationIdentity Station => _pageStation ?? ConfigStation;
+
+    /// <summary>config.json's mac and type: the station when none is saved on the page.</summary>
+    [JsonIgnore]
+    public StationIdentity ConfigStation => new(NonEmpty(Mac) ?? "", Type);
 
     private long _choiceGeneration;
 
@@ -208,7 +212,22 @@ internal sealed class StationConfig
     [JsonIgnore]
     public long ChoiceGeneration => Interlocked.Read(ref _choiceGeneration);
 
-    public void BumpChoice() => Interlocked.Increment(ref _choiceGeneration);
+    public void BumpChoice()
+    {
+        Interlocked.Increment(ref _choiceGeneration);
+        BumpRuntime();
+    }
+
+    private long _runtimeGeneration;
+
+    /// <summary>
+    /// Raised with every <see cref="ChoiceGeneration"/> and by a capacity change: the battery-time data kept in memory is read
+    /// again. A capacity change leaves a reading in flight alone, so it never costs the hibernate decision a poll.
+    /// </summary>
+    [JsonIgnore]
+    public long RuntimeGeneration => Interlocked.Read(ref _runtimeGeneration);
+
+    public void BumpRuntime() => Interlocked.Increment(ref _runtimeGeneration);
 
     private readonly Lock _choiceLock = new();
 
@@ -228,6 +247,18 @@ internal sealed class StationConfig
             apply();
             BumpChoice();
             return !before.SameStation(Station);
+        }
+    }
+
+    /// <summary>One capacity save at a time, never beside a station save: the file by <paramref name="save"/> (it throws = nothing changed), then the value.</summary>
+    internal void SaveCapacity(Action save, int? capacityWh)
+    {
+        ArgumentNullException.ThrowIfNull(save);
+        lock (_choiceLock)
+        {
+            save();
+            PageCapacityWh = capacityWh;
+            BumpRuntime();
         }
     }
 

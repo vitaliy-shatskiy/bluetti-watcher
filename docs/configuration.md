@@ -78,7 +78,7 @@ A fuller file. Every value shown is the default except `mac`, `capacityWh`, `act
 | `mac` | string | none | The station's Bluetooth address, `AA:BB:CC:DD:EE:FF` (the BLUETTI app or Windows Bluetooth settings show it). Not needed when the cloud alone reads the station, or when a station is saved on the page (`station.json` wins over `mac` and `type`). An address that does not parse is reported in `/api/health` `problem`. |
 | `type` | string | `AC200PL` | The model as BLUETTI names it; also matched against the cloud's device model. Bluetooth reads the 29 models listed in [bluetti-protocol.md](bluetti-protocol.md). Any other name is read through the cloud alone while the cloud is on; otherwise it is reported in `/api/health` `problem` and nothing is polled. |
 | `capacityWh` | int or null | model table | Optional battery capacity, Wh, for the battery-time formula. Omitted or `null`: built-in nominal capacity for known fixed-battery models (for example `2304` for `AC200PL`, `1024` for `EL100V2`), or `null` (unknown) for modular (`AC300`, `AC500`, `EP600`, `EP760`, `EP800`, `EP2000`) and unknown models. Explicit 0 or negative stays unknown (`null`) with a warning at start. Editable on the page (`Settings → More settings`, saved in `capacity.json`, 50–100 000 Wh) without touching `config.json`. `install.ps1 -CapacityWh` writes it into a new config. |
-| `efficiency` | number | 0.85 | Inverter efficiency for the battery-time formula until a learned value exists. |
+| `efficiency` | number | 0.85 | Inverter efficiency for the battery-time formula until a learned value exists; below 0.4 it counts as 0.4, above 1 as 1. |
 
 ### Polling and readings
 
