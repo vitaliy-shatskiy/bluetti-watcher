@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29
+
 ### Added
 
 - Editable battery capacity in `Settings → More settings` (saved to `capacity.json`, 50–100 000 Wh) and
