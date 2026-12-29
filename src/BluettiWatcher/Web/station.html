@@ -113,7 +113,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
 .dgrid .c.now{outline:2px solid var(--text);outline-offset:2px}
 .dgrid .c.now.off{animation:glow 2s ease-in-out infinite}
 #dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}#dtekHours{margin-bottom:12px}
-.dlist{display:grid;gap:6px;font-size:13px}.dlist .dq:not(:first-child){margin-top:6px}.dday{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.dday>.dim{min-width:120px}.dlist.old .dday span{color:var(--dim)}
+.dlist{display:grid;gap:6px;font-size:13px}.dlist .dq:not(:first-child){margin-top:6px}.dday{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.dday>.dim{min-width:120px}.dlist.old .dday span{color:var(--dim)}.note a{color:var(--accent)}
 .dfc{margin:-6px 0 14px;font-size:13px}.dfc.ok{color:#9bd59f}.dfc.bad{color:#ef9191}
 .rfm{font-size:12px;color:var(--dim);margin-right:10px}.rfm.ok{color:var(--ok)}.rfm.bad{color:var(--bad)}
 .ib{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;margin-left:6px;border-radius:6px;color:var(--dim)}.ib:hover{background:var(--raised);color:var(--text)}.ib:focus-visible{outline:2px solid var(--accent)}.ib:disabled{cursor:default}.ib svg{width:16px;height:16px}.ib[aria-busy="true"] svg{animation:spin 1s linear infinite}
@@ -796,7 +796,7 @@ en: {
   dtekOldNext: "The old schedule has an outage {a}–{b}",
   dtekOldNoCuts: "The old schedule has no more outages",
   dtekLastPlan: "Last schedule",
-  dtekStaleWhy: "This happens during emergency outages, when the schedules are not in force.",
+  dtekStaleWhy: "The schedule may not be updated because of emergency outages: it is not in force then.",
   dtekSiteLink: "Check on the DTEK site",
   dtekBatteryTo: "The battery lasts until about {at}",
   dtekPowerOn: "power on",
@@ -1437,7 +1437,7 @@ uk: {
   dtekOldNext: "За старим графіком відключення {a}–{b}",
   dtekOldNoCuts: "У старому графіку відключень більше немає",
   dtekLastPlan: "Останній графік",
-  dtekStaleWhy: "Таке буває під час екстрених відключень, коли графіки не діють.",
+  dtekStaleWhy: "Графік може не оновлюватися через екстрені відключення: тоді він не діє.",
   dtekSiteLink: "Перевірити на сайті ДТЕК",
   dtekBatteryTo: "Батареї вистачить приблизно до {at}",
   dtekPowerOn: "світло є",
