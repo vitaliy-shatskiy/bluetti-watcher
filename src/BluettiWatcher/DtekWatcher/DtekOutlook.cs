@@ -124,6 +124,10 @@ internal static class DtekOutlook
         }
 
         var (plannedReturn, overdueMin) = Overdue(snap, shown, cut, back, now, tz);
+        // A plan not in force, or not confirmed for long, says when it meant power to be back, never that it will be.
+        bool emergency = InEmergency(snap, now);
+        if (emergency) overdueMin = null;
+        if (emergency || staleSince is not null) back = null;
 
         var (h, outageStartAt, outageEndAt) = SiteOutage(snap, cut, tz);
         // The plan first; with no planned window for this cut, the end the site itself gives for the running outage.
@@ -140,6 +144,8 @@ internal static class DtekOutlook
         {
             Notes = notes,
             CheckedAt = confirmed,
+            Emergency = emergency,
+            SiteUrl = SiteUrl(config),
             Overdue = overdueMin is not null,
             OverdueMin = overdueMin,
             PlannedReturn = plannedReturn,
@@ -167,6 +173,20 @@ internal static class DtekOutlook
         if (snap.Schedule is not { } s) return null;
         return snap.DatasetCheckedAt > s.CollectedAt ? snap.DatasetCheckedAt : s.CollectedAt;
     }
+
+    /// <summary>An announcement of emergency outages not confirmed for longer than this is no longer claimed.</summary>
+    private static readonly TimeSpan EmergencyFor = TimeSpan.FromHours(24);
+
+    private static bool InEmergency(DtekSnapshot snap, DateTimeOffset now)
+    {
+        if (!snap.Emergency || snap.EmergencyAt is not { } at) return false;
+        return now - (snap.DatasetCheckedAt > at ? snap.DatasetCheckedAt.Value : at) <= EmergencyFor;
+    }
+
+    /// <summary>The distributor's page: the default dataset is the default host's region; for another dataset only a host the config names.</summary>
+    private static string SiteUrl(DtekConfig config) =>
+        string.Equals(config.DatasetUrl, DtekConfig.DefaultDatasetUrl, StringComparison.Ordinal) || !string.Equals(config.Host, DtekConfig.DefaultHost, StringComparison.OrdinalIgnoreCase)
+            ? $"https://{config.Host}/ua/shutdowns" : "";
 
     private static string StateOf(DtekSchedule? schedule, bool old)
     {

@@ -14,8 +14,11 @@ public sealed class DtekWatcherOutlookTests
         DatasetTriedAt = At("2026-10-07 11:50"),
     };
 
-    private static DtekView View(DtekSnapshot snap, string now, bool cut = false, double? hoursLeft = null, DtekConfig? config = null) =>
-        DtekOutlook.Compute(config ?? Config(), snap, cut, hoursLeft, new ManualClock(At(now)), Kyiv);
+    private static DtekView View(DtekSnapshot snap, string now, bool cut = false, double? hoursLeft = null, DtekConfig? config = null)
+    {
+        if (cut) snap.DatasetCheckedAt = At(now);   // the source still confirms the plan: a stale one gives no return (rule 34)
+        return DtekOutlook.Compute(config ?? Config(), snap, cut, hoursLeft, new ManualClock(At(now)), Kyiv);
+    }
 
     // design.md §11 DTEK module, rules 1, 16
     [Fact]

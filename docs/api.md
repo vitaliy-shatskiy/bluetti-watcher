@@ -114,13 +114,15 @@ A note is `{ "code", "text", "args": [] }`: `code` is stable for translation, `t
 | `note`, `notes` | Text for the page, and notes. |
 | `source` | The schedule in use: `dataset`, `endpoint` (a dataset URL answering format B) or `site`. |
 | `update`, `collectedAt`, `checkedAt` | The distributor's own update time (as written), when the schedule was collected, and when its source last confirmed it (`collectedAt`, or a later check that found it unchanged). |
+| `emergency` | The distributor announced emergency outages: the schedules are not in force. |
+| `siteUrl` | The distributor's schedule page, or `""` when the source does not tell which it is. |
 | `datasetState`, `siteState` | Per source: `ok`, `failed`, `off`; the site also `blocked`. |
 | `queues`, `queuesSource` | The house's queues and where they came from (`config`, `site`, `schedule` = the only queue of the schedule in use, `""`). |
 | `queue`, `queueSource` | The queue followed (null when none) and how it was found (`config`, `matched`, `single`, `""`). |
 | `queueOrigin`, `queueContradictions` | `manual`, `detected`, `manual-refuted` or `""`; cuts in a row against the manual queue. |
 | `queueSet` | Members of the followed queue. |
 | `nextStart`, `nextEnd`, `nextQueue`, `nextQueues` | The first planned outage not over yet among the shown queues, and the queues it comes from. |
-| `return` | During a cut, the expected return; else null. |
+| `return` | During a cut, the expected return; null otherwise, and while the schedule is `stale` or an `emergency` is on (unless the site gave an end). |
 | `outageKind`, `outageStart`, `outageEnd`, `outageEndAt` | The site's current outage (texts as written; `outageEndAt` a time or null). |
 | `batteryLasts` | During a cut: `yes`, `no`, `unknown`; else null. |
 | `socAtReturn` | During a cut, the whole percent expected at `return`, from the same `hoursLeft` (at least 1 with `yes`, 0 with `no`); null when the return, `hoursLeft` or the charge is unknown. |

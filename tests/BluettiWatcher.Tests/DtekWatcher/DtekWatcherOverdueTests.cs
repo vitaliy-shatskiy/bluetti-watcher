@@ -41,8 +41,11 @@ public sealed class DtekWatcherOverdueTests : IDisposable
     };
 
     /// <summary><paramref name="toHibernate"/> defaults to <paramref name="hoursLeft"/>.</summary>
-    private static DtekView View(DtekSnapshot snap, string now, bool cut = true, double? hoursLeft = 2, double? toHibernate = null) =>
-        DtekOutlook.Compute(Config(), snap, cut, hoursLeft, new ManualClock(At(now)), Kyiv, toHibernate ?? hoursLeft);
+    private static DtekView View(DtekSnapshot snap, string now, bool cut = true, double? hoursLeft = 2, double? toHibernate = null)
+    {
+        snap.DatasetCheckedAt = At(now);   // the source still confirms the plan: a stale one gives no return (rule 34)
+        return DtekOutlook.Compute(Config(), snap, cut, hoursLeft, new ManualClock(At(now)), Kyiv, toHibernate ?? hoursLeft);
+    }
 
     // design.md §11 DTEK module, rule 24
     [Fact]

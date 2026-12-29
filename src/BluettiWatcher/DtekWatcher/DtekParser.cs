@@ -191,8 +191,23 @@ internal static class DtekParser
             if (!root.TryGetProperty("lastUpdated", out var at) || at.ValueKind != JsonValueKind.String || !at.TryGetDateTimeOffset(out var collected))
                 return new(DtekStatus.Format, null, null, false, "the dataset has no lastUpdated time");
             schedule.CollectedAt = collected;
-            return new(DtekStatus.Ok, schedule, etag, false, "");
+            return new(DtekStatus.Ok, schedule, etag, false, "") { Emergency = Emergency(root) };
         }
+    }
+
+    /// <summary>
+    /// The site's announcement, <c>attention.text</c>: emergency outages, and the schedules not in force. Both are asked for, so
+    /// a notice that they are over is none; any other shape is no announcement and never fails the schedule.
+    /// </summary>
+    private static bool Emergency(JsonElement root)
+    {
+        if (!root.TryGetProperty("attention", out var attention) || attention.ValueKind != JsonValueKind.Object
+            || !attention.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String) return false;
+        try
+        {
+            return text.GetString() is { } said && said.Contains("екстрені відключення", StringComparison.OrdinalIgnoreCase) && said.Contains("не діють", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (InvalidOperationException) { return false; }   // text that is no valid string
     }
 
     /// <summary>

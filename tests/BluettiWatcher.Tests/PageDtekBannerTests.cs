@@ -65,6 +65,48 @@ public sealed class PageDtekBannerTests
         }
     }
 
+    // Emergency outages, or a schedule not confirmed for long: the card gives no time of return and no "power until".
+    [Fact]
+    public void RenderDtek_PlanNotInForceOrStale_PromisesNoTimeOfReturn()
+    {
+        var r = RunDtek("""
+            const card = (o, mains) => { const p = paint(Object.assign(W(), { return: null, batteryLasts: mains === false ? 'unknown' : null, batteryUntil: '2026-11-27T19:30:00+02:00', siteUrl: 'https://site.example/ua/shutdowns' }, o), mains);
+              return { pill: p.dtekPill.html, body: p.dtekBody.html, grid: p.dtekGrid.html, chip: els.dtekChip.lastChild.textContent + ' ' + els.dtekChip.className }; };
+            const E = { emergency: true }, S = { state: 'stale' }, later = { nextStart: '2026-11-27T18:00:00+02:00', nextEnd: '2026-11-27T20:00:00+02:00' };
+            console.log(JSON.stringify({ emergencyOff: card(E, false), emergencyOn: card(E, true), emergencyUnknown: card(E, null),
+              emergencyNoPlan: card({ emergency: true, state: 'none', nextStart: null, nextEnd: null, windows: [] }, false),
+              staleOff: card(S, false), staleOffLater: card({ ...S, ...later }, false), staleOn: card({ ...S, ...later }, true), staleOver: card({ ...S, nextStart: null, nextEnd: null }, true) }));
+            """);
+        string Html(string k, string part) => r.GetProperty(k).GetProperty(part).GetString()!;
+        foreach (var c in r.EnumerateObject())
+        {
+            string all = c.Value.GetProperty("pill").GetString()! + c.Value.GetProperty("body").GetString();
+            foreach (string promise in new[] { "dtekOnUntil", "dtekFromTo", "forecastLasts", "lastsYes", "lastsUnknown", "expectedReturn", "cutNow", "dtekNoCuts" })
+                Assert.False(all.Contains(promise, StringComparison.Ordinal), $"{c.Name}: {promise} in {all}");
+            Assert.Contains("href=\"https://site.example/ua/shutdowns\"", c.Value.GetProperty("grid").GetString()!, StringComparison.Ordinal);
+        }
+        foreach (string k in new[] { "emergencyOff", "emergencyNoPlan" })
+        {
+            Assert.Contains("dtekEmergency</b><span>dtekReturnUnknown</span>", Html(k, "pill"), StringComparison.Ordinal);
+            Assert.Contains("dtekBatteryTo{\"at\":\"19:30\"} (hibernateAt{\"p\":10})", Html(k, "pill"), StringComparison.Ordinal);
+            Assert.Equal("dtekNotInForce chip warn", Html(k, "chip"));
+            Assert.DoesNotContain("dtekStaleWhy", Html(k, "grid"), StringComparison.Ordinal);
+        }
+        Assert.Contains("dtekEmergency</b><span>dtekEmergencyOn</span>", Html("emergencyOn", "pill"), StringComparison.Ordinal);
+        Assert.DoesNotContain("dtekBatteryTo", Html("emergencyOn", "pill"), StringComparison.Ordinal);
+        Assert.Contains("dtekEmergency</b></div>", Html("emergencyUnknown", "pill"), StringComparison.Ordinal);
+        foreach (string k in new[] { "staleOff", "staleOffLater" })
+        {
+            Assert.Contains("dtekNoPower</b><span>dtekReturnUnknown</span>", Html(k, "pill"), StringComparison.Ordinal);
+            Assert.Contains("dtekBatteryTo", Html(k, "pill"), StringComparison.Ordinal);
+            Assert.Contains("class=\"dlist old\"><div>dtekLastPlan</div>", Html(k, "grid"), StringComparison.Ordinal);
+            Assert.Contains("dtekStaleWhy", Html(k, "grid"), StringComparison.Ordinal);
+            Assert.Equal("dtekStale chip warn", Html(k, "chip"));
+        }
+        Assert.Contains("dtekOldNext{\"a\":\"18:00\",\"b\":\"20:00\"}", Html("staleOn", "pill"), StringComparison.Ordinal);
+        Assert.Contains("dtekOldNoCuts", Html("staleOver", "pill"), StringComparison.Ordinal);
+    }
+
     // A history row whose mains is null (a cloud point that cannot tell) is no data, not "power was off".
     [Fact]
     public void FactMinutes_UnknownMains_IsNoData()

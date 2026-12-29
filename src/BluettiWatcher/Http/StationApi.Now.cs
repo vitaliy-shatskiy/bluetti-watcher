@@ -245,6 +245,8 @@ internal sealed partial class StationApi
         w.WriteString("update", v.Update);
         Time(w, "collectedAt", v.CollectedAt);
         Time(w, "checkedAt", v.CheckedAt);
+        w.WriteBoolean("emergency", v.Emergency);
+        w.WriteString("siteUrl", v.SiteUrl);
         w.WriteString("datasetState", v.DatasetState);
         w.WriteString("siteState", v.SiteState);
         w.WriteStartArray("queues");

@@ -148,6 +148,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         _snap.DatasetETag = null;
         _snap.DatasetTriedAt = null;
         _snap.DatasetCheckedAt = null;
+        (_snap.Emergency, _snap.EmergencyAt) = (false, null);
         _snap.DatasetError = "";
         _snap.DatasetDetail = "";
         _historyUnsaved = true;
@@ -274,8 +275,8 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         dataset = Due(_snap.DatasetTriedAt, now, DatasetEvery) || (_forced && Due(_snap.DatasetTriedAt, now, ForcedEvery));
         if (dataset) _forced = false;
         site = Cfg.Site && Due(_snap.SiteTriedAt, now, SiteCadence());
-        // The validator stands only for a schedule still held: without one the whole answer is asked for.
-        etag = _snap.Schedule is null ? null : _snap.DatasetETag;
+        // The validator stands only for a schedule still held and an announcement once read: without them the whole answer is asked for.
+        etag = _snap.Schedule is null || _snap.EmergencyAt is null ? null : _snap.DatasetETag;
         return dataset || site;
     }
 
@@ -420,6 +421,14 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         return status == DtekStatus.Ok ? schedule : null;
     }
 
+    /// <summary>The announcement of the newest answer stands, whatever became of its schedule; an older one (a lagging mirror) says nothing.</summary>
+    private void Announce(bool emergency, DateTimeOffset at)
+    {
+        if (at < _snap.EmergencyAt) return;
+        if (emergency != _snap.Emergency) log($"dtek watcher: emergency outages are {(emergency ? "announced: the schedules are not in force" : "no longer announced")}");
+        (_snap.Emergency, _snap.EmergencyAt) = (emergency, at);
+    }
+
     private void Apply(DtekDatasetResult answer, DateTimeOffset now)
     {
         string before = _snap.DatasetError;
@@ -430,6 +439,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         if (answer is { Status: DtekStatus.Ok, NotModified: false, Schedule: { } schedule })
         {
             if (string.Equals(schedule.Source, "endpoint", StringComparison.Ordinal)) schedule.CollectedAt = now;   // format B carries no collection time: the read is it
+            Announce(answer.Emergency, schedule.CollectedAt < now ? schedule.CollectedAt : now);
             if (Accept(schedule, now, out var refused, out string problem) is { } sound)
             {
                 TakeIn(sound, now);

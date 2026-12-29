@@ -8,7 +8,7 @@ public sealed class DtekWatcherForecastTests
 {
     /// <summary>A cut at 18:00 in queue A's window 17:00-21:00: the return is 3 hours away.</summary>
     private static DtekView View(double? hoursLeft, double? soc, bool cut = true) =>
-        DtekOutlook.Compute(Config(queues: ["A"]), new DtekSnapshot { Schedule = TwoDays() }, cut, hoursLeft, new ManualClock(At("2026-10-07 18:00")), Kyiv, null, soc);
+        DtekOutlook.Compute(Config(queues: ["A"]), new DtekSnapshot { Schedule = TwoDays(), DatasetCheckedAt = At("2026-10-07 18:00") }, cut, hoursLeft, new ManualClock(At("2026-10-07 18:00")), Kyiv, null, soc);
 
     // design.md §11 DTEK module, rules 11, 32
     [Theory]

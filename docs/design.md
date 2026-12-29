@@ -504,6 +504,14 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     lasts, 0 when it does not, null when an input is unknown.
 33. **One queue:** with no configured queues and no site answer, a schedule in use holding exactly one queue names the
     house's queue (`queuesSource` `schedule`); with several none is inferred.
+34. **Not in force:** the dataset carries the site's announcement (`attention.text`). One that names emergency outages
+    (`екстрені відключення`) and says the schedules are not in force (`не діють`) sets `emergency`, from the newest answer
+    by collection time, kept in the state and claimed for at most 24 hours after its last confirmation (its collection or
+    `checkedAt`). In an emergency, and while the schedule is stale, the plan gives no `return`, so rules 11 and 32 answer
+    unknown and null; an emergency is never `overdue`. The plan itself (`windows`, `nextStart`, `plannedReturn`) is still
+    told, and the page shows it dimmed as the last schedule, with a link to the distributor's page (`siteUrl`). The
+    collector cannot read that page while it shows no schedule, so an emergency may reach the dataset late or not at all:
+    the schedule is then stale. The `cutWithin` rule (§12) goes on reading the plan.
 
 ## 12. Power modes (`modes.engine` = `v2`)
 

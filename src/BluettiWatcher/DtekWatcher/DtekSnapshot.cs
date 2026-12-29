@@ -20,6 +20,10 @@ internal sealed class DtekSnapshot
     public DateTimeOffset? DatasetTriedAt { get; set; }
     /// <summary>When the dataset's collector last checked the schedule in use and found it standing (design.md §11 rule 16).</summary>
     public DateTimeOffset? DatasetCheckedAt { get; set; }
+    /// <summary>The dataset's announcement of emergency outages (design.md §11 rule 34).</summary>
+    public bool Emergency { get; set; }
+    /// <summary>The collection time of the answer <see cref="Emergency"/> was read from; null = never read (a state of 2.1.0 or older).</summary>
+    public DateTimeOffset? EmergencyAt { get; set; }
     /// <summary>"" or the reason class of the dataset's running failure: network, format, failed, stale.</summary>
     public string DatasetError { get; set; } = "";
     public string DatasetDetail { get; set; } = "";

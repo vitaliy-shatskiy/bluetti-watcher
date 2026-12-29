@@ -42,8 +42,11 @@ public sealed class DtekWatcherQueueSetTests : IDisposable
         Schedule = Schedule(Evening()), House = new DtekHouse { Queues = Houses }, DatasetTriedAt = At("2026-10-07 11:50"), OpenCut = open,
     };
 
-    private static DtekView View(DtekSnapshot snap, string now, bool cut = false, string group = Set) =>
-        DtekOutlook.Compute(Config(group: group, queues: Houses), snap, cut, 3, new ManualClock(At(now)), Kyiv, 3);
+    private static DtekView View(DtekSnapshot snap, string now, bool cut = false, string group = Set)
+    {
+        if (cut) snap.DatasetCheckedAt = At(now);   // the source still confirms the plan: a stale one gives no return (rule 34)
+        return DtekOutlook.Compute(Config(group: group, queues: Houses), snap, cut, 3, new ManualClock(At(now)), Kyiv, 3);
+    }
 
     // design.md §11 DTEK module, rule 28 (b)
     [Fact]

@@ -113,7 +113,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
 .dgrid .c.now{outline:2px solid var(--text);outline-offset:2px}
 .dgrid .c.now.off{animation:glow 2s ease-in-out infinite}
 #dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}#dtekHours{margin-bottom:12px}
-.dlist{display:grid;gap:6px;font-size:13px}.dlist .dq:not(:first-child){margin-top:6px}.dday{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.dday>.dim{min-width:120px}
+.dlist{display:grid;gap:6px;font-size:13px}.dlist .dq:not(:first-child){margin-top:6px}.dday{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.dday>.dim{min-width:120px}.dlist.old .dday span{color:var(--dim)}
 .dfc{margin:-6px 0 14px;font-size:13px}.dfc.ok{color:#9bd59f}.dfc.bad{color:#ef9191}
 .rfm{font-size:12px;color:var(--dim);margin-right:10px}.rfm.ok{color:var(--ok)}.rfm.bad{color:var(--bad)}
 .ib{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;margin-left:6px;border-radius:6px;color:var(--dim)}.ib:hover{background:var(--raised);color:var(--text)}.ib:focus-visible{outline:2px solid var(--accent)}.ib:disabled{cursor:default}.ib svg{width:16px;height:16px}.ib[aria-busy="true"] svg{animation:spin 1s linear infinite}
@@ -725,6 +725,7 @@ en: {
   dtekOk: "schedule received",
   dtekStale: "stale schedule",
   dtekNone: "no schedule",
+  dtekNotInForce: "schedule not in force",
   originManual: "manual",
   originSingle: "the only one",
   originDetected: "detected by two cuts",
@@ -788,6 +789,16 @@ en: {
   dtekBackEarly: "Power is back before the schedule",
   dtekPlannedUntil: "by the schedule until {at}",
   dtekUnplanned: "Outage outside the schedule",
+  dtekEmergency: "Emergency outages",
+  dtekEmergencyOn: "power can go off at any time",
+  dtekNoPower: "No power",
+  dtekReturnUnknown: "when it will be back is not known",
+  dtekOldNext: "The old schedule has an outage {a}–{b}",
+  dtekOldNoCuts: "The old schedule has no more outages",
+  dtekLastPlan: "Last schedule",
+  dtekStaleWhy: "This happens during emergency outages, when the schedules are not in force.",
+  dtekSiteLink: "Check on the DTEK site",
+  dtekBatteryTo: "The battery lasts until about {at}",
   dtekPowerOn: "power on",
   dtekTodayDay: "Today {d}",
   dtekTomorrowDay: "Tomorrow {d}",
@@ -799,6 +810,7 @@ en: {
   outageRefresh: "Check the schedule now",
   outageRefreshing: "Checking the schedule…",
   outageRefreshed: "Schedule checked",
+  outageRefreshedOld: "No newer schedule yet",
   outageReadNetwork: "The schedule address could not be reached, try again",
   outageReadFormat: "The address answered, but not with a schedule the page can read",
   outageReadFailed: "The address refused to give the schedule",
@@ -1354,6 +1366,7 @@ uk: {
   dtekOk: "графік отримано",
   dtekStale: "графік застарів",
   dtekNone: "графіка немає",
+  dtekNotInForce: "графік не діє",
   originManual: "вручну",
   originSingle: "єдина",
   originDetected: "визначена за двома відключеннями",
@@ -1417,6 +1430,16 @@ uk: {
   dtekBackEarly: "Світло є раніше графіка",
   dtekPlannedUntil: "за графіком до {at}",
   dtekUnplanned: "Відключення поза графіком",
+  dtekEmergency: "Екстрені відключення",
+  dtekEmergencyOn: "світло можуть вимкнути будь-коли",
+  dtekNoPower: "Світла немає",
+  dtekReturnUnknown: "коли ввімкнуть, невідомо",
+  dtekOldNext: "За старим графіком відключення {a}–{b}",
+  dtekOldNoCuts: "У старому графіку відключень більше немає",
+  dtekLastPlan: "Останній графік",
+  dtekStaleWhy: "Таке буває під час екстрених відключень, коли графіки не діють.",
+  dtekSiteLink: "Перевірити на сайті ДТЕК",
+  dtekBatteryTo: "Батареї вистачить приблизно до {at}",
   dtekPowerOn: "світло є",
   dtekTodayDay: "Сьогодні {d}",
   dtekTomorrowDay: "Завтра {d}",
@@ -1428,6 +1451,7 @@ uk: {
   outageRefresh: "Перевірити графік зараз",
   outageRefreshing: "Перевіряю графік…",
   outageRefreshed: "Графік перевірено",
+  outageRefreshedOld: "Новішого графіка поки немає",
   outageReadNetwork: "Не вдалося зв'язатися з адресою графіка, спробуйте ще раз",
   outageReadFormat: "Адреса відповіла, але не графіком, який сторінка вміє прочитати",
   outageReadFailed: "Адреса відмовилася видати графік",
@@ -2087,7 +2111,9 @@ function renderDtek(w, th, mainsOn, hist) {
   };
   const row = (k, v) => `<div class="rowbar" style="grid-template-columns:150px 1fr"><span class="dim" title="${esc(k)}">${esc(k)}</span><span>${v}</span></div>`;
   const chip = $('dtekChip'), label = { ok: t('dtekOk'), stale: t('dtekStale'), none: t('dtekNone') }[w.state] || w.state;
-  chip.className = 'chip ' + (w.state === 'ok' ? 'ok' : w.state === 'stale' ? 'warn' : 'bad'); chip.lastChild.textContent = label;
+  // a plan not in force (emergency outages) or not confirmed for long is shown as the last one known: nothing here counts on its times
+  const emergency = !!w.emergency, doubtful = emergency || w.state === 'stale';
+  chip.className = 'chip ' + (doubtful ? 'warn' : w.state === 'ok' ? 'ok' : 'bad'); chip.lastChild.textContent = emergency ? t('dtekNotInForce') : label;
   const origin = { manual: t('originManual'), detected: w.queueSource === 'single' ? t('originSingle') : t('originDetected'), 'manual-refuted': t('originRefuted') }[w.queueOrigin] || '';
   const doubt = w.queueContradictions > 0 ? t('cutsAgainst', { n: Number(w.queueContradictions) }) : '';
   const offNow = w.nextStart && Date.parse(w.nextStart) <= nowMs;
@@ -2108,7 +2134,7 @@ function renderDtek(w, th, mainsOn, hist) {
   const isSet = (w.queueSet || []).length > 1;
   const nextFrom = isSet ? esc(qd((w.nextQueues || []).join('+'))) : esc(qd(w.nextQueue));
   // the banner names the planned outage, unless it speaks of a cut under way that is not that one; it never says which queues of a set
-  const nextInBanner = offNow || !(mainsOn === false || (w.overdue && mainsOn !== true));
+  const nextInBanner = doubtful || offNow || !(mainsOn === false || (w.overdue && mainsOn !== true));
   if (w.nextStart && (!nextInBanner || !w.queue || isSet)) s += row(t('nextOutage'), (offNow ? `<span class="warn">${t('cutNow')}</span> ${t('untilAt', { at: at(w.nextEnd) })}` : `${dmy(w.nextStart)} ${hm(w.nextStart)}–${endAt(w.nextStart, w.nextEnd)}`) + (w.queue && !isSet ? '' : ` <span class="dim">(${nextFrom})</span>`));
   else if (!w.nextStart && !nextInBanner && w.state !== 'none' && w.windows.length) s += row(t('nextOutage'), `<span class="dim">${t('noneInSchedule')}</span>`);
   // whether the battery lasts: its own state chip, never "battery lasts: yes"; with the charge at the return known, a line under the banner says it instead
@@ -2120,7 +2146,7 @@ function renderDtek(w, th, mainsOn, hist) {
     s += row(t('plannedReturn'), `<s>${dmy(w.plannedReturn)} ${hm(w.plannedReturn)}</s> <span class="bad">${t('overdueBy', { n: Number(w.overdueMin) })}${w.state === 'none' ? ' ' + t('againstLastPlan') : ''}</span>`);
     s += row(t('battery'), w.batteryUntil ? `${t('batteryUntil', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}` : `<span class="dim">${t('unknown')}</span>`);
     if (w.return) s += row(t('expectedReturn'), `${dmy(w.return)} ${hm(w.return)} <span class="dim">(${t('theSite')})</span>` + lastsText);
-  } else if (w.batteryLasts && !(offNow && mainsOn !== true && w.return && Date.parse(w.return) === Date.parse(w.nextEnd))) s += row(t('expectedReturn'), (w.return ? `${dmy(w.return)} ${hm(w.return)}` : `<span class="dim">${t('unknown')}</span>`) + lastsText);
+  } else if (w.batteryLasts && !(doubtful && !w.return) && !(offNow && mainsOn !== true && w.return && Date.parse(w.return) === Date.parse(w.nextEnd))) s += row(t('expectedReturn'), (w.return ? `${dmy(w.return)} ${hm(w.return)}` : `<span class="dim">${t('unknown')}</span>`) + lastsText);
   if (w.planChanges >= 1) s += row(t('plan'), `<span class="warn">${t('planChanged', { n: Number(w.planChanges) })}</span>`);
   if (w.lateBackMin !== null && w.lateBackMin !== undefined && w.lateCuts >= 3) {
     const n = Number(w.lateBackMin), k = Number(w.lateCuts);
@@ -2148,7 +2174,12 @@ function renderDtek(w, th, mainsOn, hist) {
   // window's end (the server's next window skips ended ones) is the planned one running late, and with no schedule known
   // the page cannot tell planned from unplanned, so it says only that the house is on battery
   const known = w.state !== 'none' && w.windows.length > 0;
-  $('dtekPill').innerHTML = (mine ? `<p class="dq">${t('yourQueue', { q: esc(qd(mine)) })}</p>` : '') + (mainsOn === true && offNow ? `<div class="dban ok"><b>${icoOn}${t('dtekBackEarly')}</b><span>${t('dtekPlannedUntil', { at: at(w.nextEnd) })}</span></div>`
+  const off = (title, sub) => `<div class="dban off"><b>${icoOff}${t(title)}</b>${sub ? `<span>${t(sub)}</span>` : ''}</div>`;
+  const unsure = emergency ? off('dtekEmergency', mainsOn === false ? 'dtekReturnUnknown' : mainsOn === true ? 'dtekEmergencyOn' : '')
+    : !doubtful || w.overdue || queueInBanner || (mainsOn === true && offNow) ? ''
+    : mainsOn === false ? off('dtekNoPower', 'dtekReturnUnknown') : offNow ? off('dtekBannerOff', 'dtekReturnUnknown')
+    : `<div class="dban"><b>${w.nextStart ? t('dtekOldNext', { a: at(w.nextStart), b: endAt(w.nextStart, w.nextEnd) }) : t('dtekOldNoCuts')}</b></div>`;
+  $('dtekPill').innerHTML = (mine ? `<p class="dq">${t('yourQueue', { q: esc(qd(mine)) })}</p>` : '') + (unsure ? unsure : mainsOn === true && offNow ? `<div class="dban ok"><b>${icoOn}${t('dtekBackEarly')}</b><span>${t('dtekPlannedUntil', { at: at(w.nextEnd) })}</span></div>`
     : mainsOn !== true && !offNow && w.overdue ? `<div class="dban off"><b>${icoOff}${t('dtekBannerOff')}</b><span class="bad">${t('overdueBy', { n: Number(w.overdueMin) })}</span>${lastsHtml}</div>`
     : mainsOn === false && !offNow ? `<div class="dban off"><b>${icoOff}${t(known ? 'dtekUnplanned' : 'gridOff')}</b>${lastsHtml}</div>`
     : !w.nextStart ? (queueInBanner ? `<div class="dban">${missing.map((q) => `<b class="dim">${notHeld(q)}</b>`).join('')}</div>` : w.state !== 'none' && w.windows.length ? `<div class="dban ok"><b>${icoOn}${t('dtekNoCuts')}</b></div>` : '')
@@ -2157,6 +2188,9 @@ function renderDtek(w, th, mainsOn, hist) {
   // under an outage banner (planned or not): the charge expected at the return
   if (fcAt) {
     $('dtekPill').innerHTML += `<div class="dfc ${w.batteryLasts === 'yes' ? 'ok' : 'bad'}">${w.batteryLasts === 'yes' ? t('forecastLasts', { at: at(fcAt), p: Number(w.socAtReturn) }) : t('forecastNotLasts', { at: at(fcAt) })}</div>`;
+  }
+  else if (unsure && mainsOn === false && !w.return && w.batteryUntil) {
+    $('dtekPill').innerHTML += `<div class="dfc">${t('dtekBatteryTo', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}</div>`;
   }
   // The schedule of the picked day (today / tomorrow tabs) as 24 hour cells in Kyiv time: an outage hour is amber, a half-hour outage fills its half.
   const ymd = (day) => day.split('.').reverse().join(''), kyivNow = new Date(nowMs).toISOString();
@@ -2203,7 +2237,9 @@ function renderDtek(w, th, mainsOn, hist) {
   const list = shown.map((q) => (missing.includes(q) ? (queueInBanner ? '' : `<div class="dday"><span class="dim">${notHeld(q)}</span></div>`)
     : (shown.length > 1 ? `<div class="dq">${t('queue')} ${esc(qd(q.queue))}</div>` : '')
     + dayRow(q, w.today, q.today, t('dtekTodayDay', { d: esc(w.today.slice(0, 5)) })) + dayRow(q, w.tomorrow, q.tomorrow, t('dtekTomorrowDay', { d: esc(w.tomorrow.slice(0, 5)) })))).join('');
-  $('dtekGrid').innerHTML = list ? `<div class="dlist">${list}${kyivTag ? `<div>${kyivTag}</div>` : ''}</div>` : '';
+  const link = doubtful && w.siteUrl ? ` <a href="${esc(w.siteUrl)}" target="_blank" rel="noopener noreferrer">${t('dtekSiteLink')}</a>` : '';
+  const why = doubtful && !emergency ? t('dtekStaleWhy') : '';
+  $('dtekGrid').innerHTML = (list ? `<div class="dlist${doubtful ? ' old' : ''}">${doubtful ? `<div>${t('dtekLastPlan')}</div>` : ''}${list}${kyivTag ? `<div>${kyivTag}</div>` : ''}</div>` : '') + (why || link ? `<div class="note">${why}${link}</div>` : '');
   // what the hour cells' hover says of the past, as text: one stretch per state
   if (fact && nowMin > 0) {
     const word = { on: t('dtekWasOn'), off: t('dtekWasOff'), nd: t('noData') };
@@ -3527,7 +3563,7 @@ const OS_URL = '/api/settings/outage-schedule', OS_POLLS = 90;
 const OS_EVERY = 30 * 60000;
 // The service's longest address. One far over it never reaches the check that says so: the body is over the HTTP server's limit.
 const OS_MAX_URL = 2048;
-let osView = null, osBusy = false, osMsg = null, osCheck = null;   // osCheck: { st: 'working' | 'done' | 'failed', key, e }
+let osView = null, osBusy = false, osMsg = null, osCheck = null;   // osCheck: { st: 'working' | 'done' | 'old' | 'failed', key, e }
 const OS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 8.6A5.3 5.3 0 1 1 11.6 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M12.4 1.6v3.2H9.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 // A write with the page's guard header: { ok, status, body } with the JSON body when there is one; status 0 = no answer.
 async function osWrite(method, url, body) {
@@ -3615,7 +3651,7 @@ async function osAwaitRead(before) {
     await new Promise((res) => setTimeout(res, 1000));
     const v = await osLoad();
     if (v && (v.triedAt ?? null) !== before) {
-      load(true);
+      await load(true);
       return osReadSays(v);
     }
   }
@@ -3628,6 +3664,8 @@ async function osRefreshNow() {
   const before = ((await osLoad()) || {}).triedAt ?? null;
   const r = await osWrite('POST', `${OS_URL}/refresh`);
   osCheck = r.ok ? await osAwaitRead(before) : { st: 'failed', key: osRefusal(r, 'outageCheckTryAgain', 'outageNotChecked') };
+  // the address answered, yet with nothing newer than the stale schedule: no green "checked" beside a stale chip
+  if (osCheck.st === 'done' && lastNow && lastNow.dtekWatcher && lastNow.dtekWatcher.state === 'stale') osCheck = { st: 'old', key: 'outageRefreshedOld' };
   osPaintCheck();
 }
 $('outageForm').onsubmit = (e) => { e.preventDefault(); osSave(); };
