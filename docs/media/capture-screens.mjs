@@ -25,6 +25,7 @@ const browser = await chromium.launch({ channel: 'chrome' });
 try {
   for (const s of SHOTS) {
     const ctx = await browser.newContext({ viewport: s.viewport, deviceScaleFactor: s.scale, colorScheme: 'dark', locale: s.locale });
+    await ctx.addInitScript((lang) => localStorage.setItem('station.lang', lang), s.locale.slice(0, 2));   // the page is English until told
     await serve(ctx, () => MINUTE, { setup: !!s.setup });
     const page = await ctx.newPage();
     await page.clock.setFixedTime(START + MINUTE * 60000);

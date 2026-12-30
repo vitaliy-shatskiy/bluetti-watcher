@@ -50,7 +50,7 @@ pwsh -NoProfile -File install.ps1 -Apply
 - **Power modes**: Normal, Eco, Max and your own, picked by Auto rules or by hand; every change undone on leaving.
 - **Safe hibernation**: levels act only on two agreeing readings; implausible jumps are rejected.
 - **Battery time learned from your station**: a loss model fitted to your past cuts, with a likely range.
-- **Dashboard** in English and Ukrainian: battery, load, time left, cut history, charts from 1 hour to 30 days; fits a phone.
+- **Dashboard** in English or Ukrainian (Settings → Language): battery, load, time left, cut history, charts from 1 hour to 30 days; fits a phone.
 - **Tray icon and Windows notifications**: mains lost and back, a mode the program switched, low battery, failures,
   station alarms; all off with one switch.
 - **Outage schedule**: planned outages on the battery chart, the charge expected when mains returns.

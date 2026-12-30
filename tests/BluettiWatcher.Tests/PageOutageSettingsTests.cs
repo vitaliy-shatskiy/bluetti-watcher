@@ -26,7 +26,7 @@ public sealed class PageOutageSettingsTests
         string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
         string script = $$"""
             const els = {};
-            const $ = (id) => els[id] || (els[id] = { id, hidden: id === 'setCard' || id === 'outageForm', innerHTML: '', textContent: '', className: '', value: '', placeholder: '', disabled: false, readOnly: false, attrs: {},
+            const $ = (id) => els[id] || (els[id] = { id, hidden: id === 'outageForm', innerHTML: '', textContent: '', className: '', value: '', placeholder: '', disabled: false, readOnly: false, attrs: {},
               setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } });
             var document = { hidden: false, activeElement: null, querySelectorAll: () => [], addEventListener() {} };
             const t = (k, p) => (p ? k + JSON.stringify(p) : k);
@@ -66,7 +66,7 @@ public sealed class PageOutageSettingsTests
         var r = Run("""
             (async () => {
               await osReady;
-              const out = { loaded: { card: !$('setCard').hidden, form: !$('outageForm').hidden, value: $('outageUrl').value, placeholder: $('outageUrl').placeholder } };
+              const out = { loaded: { form: !$('outageForm').hidden, value: $('outageUrl').value, placeholder: $('outageUrl').placeholder } };
               const save = async (value, answer, ...reads) => {
                 $('outageUrl').value = value; answers.push(answer, ...reads);
                 const p = osSave(); const during = { ...msg(), disabled: $('outageSave').disabled };
@@ -90,7 +90,6 @@ public sealed class PageOutageSettingsTests
             })();
             """);
         var loaded = r.GetProperty("loaded");
-        Assert.True(loaded.GetProperty("card").GetBoolean());   // shown with the module off
         Assert.True(loaded.GetProperty("form").GetBoolean());
         Assert.Equal("", loaded.GetProperty("value").GetString());
         Assert.Equal("https://config.example/schedule.json", loaded.GetProperty("placeholder").GetString());

@@ -29,13 +29,13 @@ public sealed class PageCapacitySettingsTests
         string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
         string script = $$"""
             const els = {};
-            const $ = (id) => els[id] || (els[id] = { id, hidden: id === 'setCard' || id === 'setMore' || id === 'capForm', innerHTML: '', textContent: '', className: '', value: '', placeholder: '', disabled: false, readOnly: false, attrs: {},
+            const $ = (id) => els[id] || (els[id] = { id, hidden: id === 'setMore' || id === 'capForm', innerHTML: '', textContent: '', className: '', value: '', placeholder: '', disabled: false, readOnly: false, attrs: {},
               setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; } });
             const langListeners = [];
             var document = {
               hidden: false,
               activeElement: null,
-              querySelectorAll: (sel) => sel === '#langSeg button' ? [{ addEventListener: (ev, fn) => { if (ev === 'click') langListeners.push(fn); } }] : [],
+              querySelectorAll: (sel) => sel === '#langSel' ? [{ addEventListener: (ev, fn) => { if (ev === 'change') langListeners.push(fn); } }] : [],
               addEventListener() {},
             };
             const KWH_FROM = 10000;
@@ -96,7 +96,6 @@ public sealed class PageCapacitySettingsTests
             (async () => {
               await capReady;
               console.log(JSON.stringify({
-                card: !$('setCard').hidden,
                 more: !$('setMore').hidden,
                 form: !$('capForm').hidden,
                 value: $('capWh').value,
@@ -104,7 +103,6 @@ public sealed class PageCapacitySettingsTests
               }));
             })();
             """);
-        Assert.True(model.GetProperty("card").GetBoolean());
         Assert.True(model.GetProperty("more").GetBoolean());
         Assert.True(model.GetProperty("form").GetBoolean());
         Assert.Equal("", model.GetProperty("value").GetString());
@@ -114,7 +112,6 @@ public sealed class PageCapacitySettingsTests
             (async () => {
               await capReady;
               console.log(JSON.stringify({
-                card: !$('setCard').hidden,
                 more: !$('setMore').hidden,
                 form: !$('capForm').hidden,
                 value: $('capWh').value,
@@ -122,7 +119,6 @@ public sealed class PageCapacitySettingsTests
               }));
             })();
             """, initialBody: "{ capacityWh: null, effectiveCapacityWh: null, source: 'unknown', modelCapacityWh: null }");
-        Assert.True(unknown.GetProperty("card").GetBoolean());
         Assert.True(unknown.GetProperty("form").GetBoolean());
         Assert.Equal("", unknown.GetProperty("value").GetString());
         Assert.Equal("capWhNotSet", unknown.GetProperty("placeholder").GetString());
@@ -142,11 +138,10 @@ public sealed class PageCapacitySettingsTests
         var missing = Run("""
             (async () => {
               await capReady;
-              console.log(JSON.stringify({ form: !$('capForm').hidden, card: !$('setCard').hidden, more: !$('setMore').hidden }));
+              console.log(JSON.stringify({ form: !$('capForm').hidden, more: !$('setMore').hidden }));
             })();
             """, initialBody: "undefined", initialStatus: 404);
         Assert.False(missing.GetProperty("form").GetBoolean());
-        Assert.False(missing.GetProperty("card").GetBoolean());
         Assert.False(missing.GetProperty("more").GetBoolean());
     }
 

@@ -13,7 +13,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | Feature | How a user reaches it | What proves it works | Notes |
 |---|---|---|---|
 | Page layout (cards, tiles, charts) | Open the `Bluetti Watcher` shortcut or the address | `PageStructureTests.cs`, `PageScriptTests.cs`, `PageSeparatorTests.cs` | No automated proof of the narrow render |
-| Language switch (EN, УКР) | Header buttons `EN` / `УКР` | `PageI18nTests.cs` (`The_language_defaults_to_the_browser_and_remembers_the_choice`, every key in both languages) | Reload keeps the choice |
+| Language (English by default, Ukrainian) | `Language` list on the `Settings` card | `PageI18nTests.cs` (`The_language_is_English_until_another_is_picked_in_Settings`, every key in both languages) | Reload keeps the choice |
 | Setup card: `Find by Bluetooth`, `Pick from my BLUETTI account` | First card while nothing can read a station, or `Change station` | `PageSetupTests.cs`, `PageSetupCloudTests.cs`, `PageStationSetupTests.cs`, `PageSetupCloseTests.cs` | Closes on the first reading after the save; none in two minutes: says what to check |
 | Battery ring and header chips (mains, `Every source off`, no reading, test mode, service down) | Open the page | `PageHonestHeaderTests.cs`, `PageNoStationTests.cs`, `PageDryRunNoReadingTests.cs`, `PageDownSourcesOffTests.cs`, `PageChargingTests.cs` | No reading in 26 hours: ring and live tiles hidden; "charging" only while the battery takes power |
 | Mode switch: `Auto`, `Normal`, `Eco`, `Max`, own modes | Header, `Power` group | `PageModesHeaderTests.cs`, `PageModeButtonsTests.cs`, `ModeFeedbackApiTests.cs` | Over four choices (three on a phone): `More modes`; `legacy` engine: Auto / Eco / Max |

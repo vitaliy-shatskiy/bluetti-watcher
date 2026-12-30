@@ -11,6 +11,12 @@ The release notes on GitHub are this file's section for the tag.
 - The outage card says when the distributor has announced emergency outages and its schedules are not in force
   (`dtekWatcher.emergency`) or may not be (`null`), and links to the distributor's page (`dtekWatcher.siteUrl`).
 
+### Changed
+
+- The page's language is picked in Settings (a list, English and Ukrainian) and no longer in the header. The page is in English
+  until another language is picked, whatever the browser's language; a choice made earlier stays.
+- The power modes stand at the top of the header without the "Power" label; each mode's tooltip says what it does.
+
 ### Removed
 
 - The 24-hour grid and "Today so far" under the outage card's Details: the list above and the battery chart show the same.

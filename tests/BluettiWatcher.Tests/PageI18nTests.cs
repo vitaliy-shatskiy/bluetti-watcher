@@ -215,12 +215,15 @@ public sealed partial class PageI18nTests
     private sealed record LangCase(string? Stored, bool GetThrows, bool SetThrows, string? Browser, string ExpectLang, string? ExpectWritten);
 
     [Fact]
-    public void The_language_defaults_to_the_browser_and_remembers_the_choice()
+    public void The_language_is_English_until_another_is_picked_in_Settings()
     {
         string page = Page();
-        // two buttons, English and Ukrainian, and no Russian
-        Assert.Contains("<button data-lang=\"en\" data-i18n=\"langEn\"></button><button data-lang=\"uk\" data-i18n=\"langUk\"></button>", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-lang=\"ru\"", page, StringComparison.Ordinal);
+        // a list on the Settings card, there with the service down too: English and Ukrainian, no Russian; nothing of it in the header
+        string select = "<label for=\"langSel\" data-i18n=\"language\"></label><select id=\"langSel\"><option value=\"en\" data-i18n=\"langEn\"></option><option value=\"uk\" data-i18n=\"langUk\"></option></select>";
+        int card = page.IndexOf("<div class=\"card mp\" id=\"setCard\">", StringComparison.Ordinal), at = page.IndexOf(select, StringComparison.Ordinal);
+        Assert.True(card >= 0 && at > card && at < page.IndexOf("id=\"srcCard\"", StringComparison.Ordinal), $"settings card {card}, language {at}");
+        Assert.DoesNotContain("langSeg", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=\"ru\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain("langRu", page, StringComparison.Ordinal);
         Assert.Contains("localStorage.setItem('station.lang'", page, StringComparison.Ordinal);   // the switch writes the choice
 
@@ -229,18 +232,16 @@ public sealed partial class PageI18nTests
         {
             new("ru", false, false, "en-US", "uk", "uk"),          // an older Russian choice becomes Ukrainian and is written back
             new("ru", false, true, "en-US", "uk", null),           // ... and a failing write changes nothing else
-            new("en", false, false, "uk-UA", "en", null),          // a stored choice beats the browser
+            new("en", false, false, "uk-UA", "en", null),
             new("uk", false, false, "en-US", "uk", null),
-            new(null, false, false, "uk", "uk", null),
-            new(null, false, false, "uk-UA", "uk", null),
-            new(null, false, false, "UK-ua", "uk", null),
-            new(null, false, false, "ru-RU", "en", null),          // Russian browsers get English
+            new(null, false, false, "uk", "en", null),             // the browser does not choose
+            new(null, false, false, "uk-UA", "en", null),
             new(null, false, false, "en-US", "en", null),
             new(null, false, false, null, "en", null),             // no language at all
-            new("de", false, false, "uk", "uk", null),             // an unknown stored value is ignored
-            new(null, true, false, "uk-UA", "uk", null),           // a throwing localStorage (private window)
+            new("de", false, false, "uk", "en", null),             // an unknown stored value is ignored
+            new(null, true, false, "uk-UA", "en", null),           // a throwing localStorage (private window)
             new(null, true, true, "en-US", "en", null),
-            new("ru", true, true, "uk", "uk", null),
+            new("ru", true, true, "uk", "en", null),
         };
         string json = System.Text.Json.JsonSerializer.Serialize(cases.Select(c => new { stored = c.Stored, get = c.GetThrows, set = c.SetThrows, nav = c.Browser }));
         string script = $$"""

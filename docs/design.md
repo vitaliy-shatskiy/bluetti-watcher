@@ -398,7 +398,7 @@ alerts below.
   outage while the banner speaks of another cut.
 - On mains the page says "charging" only while the input is more than 10 W above the load; else the battery is full or
   held and the input passes through ("Grid on", "on mains").
-- English and Ukrainian (the browser's language, `uk*` = Ukrainian; the header switch is remembered). Prose comes with
+- English, or Ukrainian picked in the Settings card's list; the browser keeps the choice. Prose comes with
   a stable code the page translates by (`{code, text, args}`); an unknown code is named as one the page
   does not know; the English text is behind a copy icon, never on the page. A refused write likewise: the 400 text only
   names the field, what the field takes comes from the action's schema (`mpTakes`) or the page's own limits.
