@@ -54,10 +54,11 @@ try {
     # ---- the constants of the exe
     $keys = Join-Path $base 'UpdateKeys.cs'
     $other = New-UpdateKeyPair -Copy { }
-    [IO.File]::WriteAllText($keys, "internal static class UpdateKeys`n{`n    public const string Current = `"$(Get-UpdatePublicKey $key)`";`n    internal const string Spare =`n        `"$(Get-UpdatePublicKey $spare)`";`n}`n")
+    $current = 'public const string Current = "{0}";'
+    [IO.File]::WriteAllLines($keys, @(($current -f $said[0]), '    internal const string Spare =', ('        "{0}";' -f (Get-UpdatePublicKey $spare))))
     Check 'the key of Current is named' ((Get-UpdateKeyName $key $keys) -ceq 'Current')
     Check 'the key of Spare is named, its value on the next line' ((Get-UpdateKeyName $spare $keys) -ceq 'Spare')
-    [IO.File]::WriteAllText($keys, "    // public const string Current = `"$(Get-UpdatePublicKey $key)`";`n    public const string Current = `"$other`";`n    public const string Old = `"$(Get-UpdatePublicKey $key)`";`n")
+    [IO.File]::WriteAllLines($keys, @(('// ' + $current -f $said[0]), ($current -f $other), ('public const string Old = "{0}";' -f $said[0])))
     Check 'a commented-out constant and one of another name do not count' ($null -eq (Get-UpdateKeyName $key $keys))
     Check 'no UpdateKeys.cs: an error, not "unknown key"' ((Get-ErrorText { Get-UpdateKeyName $key (Join-Path $base 'none.cs') }) -match 'none\.cs')
 
