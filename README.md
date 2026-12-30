@@ -336,11 +336,13 @@ comes back with the new version. Your settings, the history and the cloud token 
 
 - **It needs** PowerShell 7 and the mains: during a power cut nothing is installed.
 - **Automatic updates**, a switch on the same card, is off at first. When on, a release installs itself 24 hours after it
-  was signed, once the mains is on and no planned outage is within 30 minutes. A version that failed waits for the button.
+  was signed, once the mains is on and no planned outage is within 30 minutes. A version that failed or was
+  cut off waits for the button.
 - **When an update fails**, the previous version runs again and the card says why. After a power loss half-way, a working
   version runs within 10 minutes of your next sign-in to Windows, with nothing to do by hand.
 - **The admin broker** runs its own copy of the exe. When that copy is older, the card shows **Update the helper**; it
-  raises the Windows administrator prompt, which may only blink in the taskbar.
+  raises the Windows administrator prompt, which may only blink in the taskbar. After an install by hand it works only
+  while your version is the latest release.
 - **By hand**: `install.ps1 -Apply` from the new release's folder, as in [Install](#install). This is needed once to come
   to 2.2.0, as older versions have no button. If you use the admin broker, run it from an elevated PowerShell: that
   updates the broker too.

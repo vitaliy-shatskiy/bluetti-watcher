@@ -368,7 +368,7 @@ answers what the service knows.
 | `available` | `latest` can be installed; with `needs-mains` in `problem`, once the mains is back. |
 | `downloading`, `installing` | An update is under way. The service stops during `installing`, and the next answer may come from the new version. |
 | `failed` | The last check, download or installation failed: `problem` says why. |
-| `blocked` | There is a newer release, and this installation cannot update itself: `problem` says why. |
+| `blocked` | There is a newer release, and this installation cannot update itself: `problem` says why. Checked again within an hour. |
 
 | `broker.state` | Meaning |
 |---|---|
@@ -391,16 +391,16 @@ Problem codes:
 | `download-failed` | GitHub did not answer, or the download broke off. |
 | `bad-signature` | `update.json` is not signed by a key this version knows. |
 | `bad-file` | The signed text describes no release, or the zip has not the signed size or hash, or holds an entry that is refused. |
-| `withdrawn` | The version on offer is not the latest release any more. |
+| `withdrawn` | The version on offer was withdrawn: the latest release is a lower one, or there is none. |
 | `disk` | The files of the update, or `update-state.json`, cannot be read or written. |
 | `health` | The new version did not answer its health check; the previous one runs again. |
 | `installer-failed` | The installer failed or did not start; the previous version runs. |
 | `interrupted` | The installation was cut half-way; the previous version runs. |
 | `hung` | The installer was ended after 4 minutes; the previous version runs. |
-| `step-failed` | The new version runs (`state` `current`), a later step of its installer failed: see `update.log`. |
+| `step-failed` | The new version runs (`state` `current`), a later step of its installer failed: see `update.log`. Said until the next start of the service. |
 | `broker-declined` | The Windows prompt was declined; for 30 seconds the next press is refused with this code. |
 | `broker-refused` | The broker refused the update file and changed nothing. In a 409 also: there is no older broker to refresh. |
-| `broker-failed` | The refresh could not run or did not end in time. |
+| `broker-failed` | The refresh could not run or did not end in time; or the running version was installed by hand and is not the latest release, so its zip cannot be downloaded. |
 | `broker-manual` | With `manual`. |
 
 `args` holds the version for `withdrawn` and for the codes from `health` to `step-failed`, and is empty for the others.
@@ -411,7 +411,7 @@ ends an automatic download that is under way; an installer that runs already goe
 ## POST /api/update/install, POST /api/update/broker
 
 Behind the write guard, no body. 202 with the shape of `GET /api/update`: the work goes on in the service, and the page polls
-GET. `install` downloads, verifies and installs `latest`; `broker` raises the Windows elevation prompt and refreshes the
+GET. `install` downloads, verifies and installs `latest`, or a higher release that came out since; `broker` raises the Windows elevation prompt and refreshes the
 admin broker's copy to the running version.
 
 A press that cannot be taken on is 409 `{ "code", "message" }` and is not remembered. Codes: those above, `off` (updates are

@@ -120,6 +120,17 @@ Both need `gh`, signed in, and the private key in the environment variable `BLUE
 for that one run from a secret store; never write it to a file or type it into a command. Without a usable key `-Push`
 stops before it tags. Exit 0 passed, 1 a check failed, 2 could not run.
 
+Before a release that changes the update, do one real update by the button on your own PC:
+
+```powershell
+pwsh -NoProfile -File tools/update-trial.ps1                 # two trial builds, packed and signed; nothing is installed
+pwsh -NoProfile -File tools/update-trial.ps1 -Apply -Broker  # elevated: installs the lower one, then waits for both buttons
+```
+
+The trial builds trust a throwaway key and ask only `127.0.0.1`. `-Apply` replaces the installed service and its admin
+broker; the offer comes 5 minutes after the service's start. The PC runs a trial build afterwards: install a release over
+it. Exit 0 updated (without `-Apply`: built), 1 failed or nobody pressed in time, 2 could not run.
+
 ### The signing keys
 
 The exe trusts two public keys, the constants `Current` and `Spare` of `src/BluettiWatcher/Update/UpdateKeys.cs`. They stay

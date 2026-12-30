@@ -759,8 +759,8 @@ last known state; a release with no `update.json` is no offer and no error.
 1. The signature, before any field of `signed` is read.
 2. The fields: a version `X.Y.Z`, a plain zip name, a size up to 64 MB, a hash, a date.
 3. The version is higher than the running one and not lower than the highest ever verified here.
-4. Right before an installation `update.json` is asked for again and must name the same version; else the release was
-   withdrawn.
+4. Right before an installation `update.json` is asked for again. The same version goes on, and so does a higher one that
+   came out since; a lower one or none means that the offered release was withdrawn, and nothing is installed.
 5. The zip is written no further than its signed size; then its size and its SHA-256.
 6. Before it is unpacked, the size and the hash again, over the one handle it is then unpacked from, and every entry's
    name before the first is written: no `..`, root, drive, stream or device name, up to 1000 entries and 256 MB.
@@ -769,7 +769,8 @@ last known state; a release with no `update.json` is no offer and no error.
 **When it installs.** By a press: with the mains on or unknown; with the mains off the press is refused and not remembered.
 By itself, judged after every reading from the saved times: the switch on, the release signed 24 hours to 90 days ago,
 the mains confirmed by a reading younger than `maxGapSec` (not asked for with every source off), no planned outage on or
-within 30 minutes, and a version that has not failed and was never installed by itself before. The 24 hours leave time to
+within 30 minutes, and a version that has not failed and was never started by itself before: one cut before its installer
+began is offered again and waits for a press. The 24 hours leave time to
 withdraw a bad release; after 90 days an old one offered again does not install itself. A press has neither limit.
 
 **The temporary task.** `install.ps1` stops the service, so it cannot be the service's child. The service writes
@@ -790,7 +791,8 @@ Each run of the task is a supervisor:
 
 The service that runs afterwards reads the result, writes the event `updated` or `update-failed` and removes the file. A
 run that left no result for 15 minutes and has no task any more counts as interrupted. The unpacked release goes after the
-update; the zip stays until the broker's copy is current or missing.
+update; the zip stays until the broker's copy is current or missing. After an install by hand there is no zip: the
+broker's button downloads it first, which works only while the running version is the latest release.
 
 **The admin broker's copy** (section 13) is refreshed by its own exe in Program Files, started with `--broker-update`
 behind the Windows elevation prompt. The command takes no argument; the broker's folder comes from the exe's own location,
