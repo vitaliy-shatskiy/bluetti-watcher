@@ -147,6 +147,11 @@ main>*{animation-delay:calc((min(sibling-index(),6) - 1) * .06s)}
 .mp .enf{display:flex;flex-wrap:wrap;gap:6px 16px;margin:6px 0}
 #modesHib,.mp .lr{font-size:13px}
 .mp .lr{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:16px;max-width:520px;min-height:36px}
+/* the updates: rows like the language's, what is wrong or under way as a line under its row */
+.mp .lr .nm{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}
+#updBox :is(.msg,.help,#updCmd){max-width:520px}#updBox .msg{margin:0 0 6px}#updBox .msg:empty{display:none}#updBox .help{margin-top:-4px}#updBroker{margin-top:8px}
+#updCmd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-bottom:6px}#updCmd code{max-width:100%;overflow-x:auto;font-size:11px;white-space:nowrap}
+#updChip{align-self:center;margin-left:4px}
 /* a settings row: the name left, the control right, every control in one column */
 #modesHib .sr{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:16px;max-width:520px;min-height:36px}
 #modesHib .sr .nm{display:flex;align-items:center;gap:12px;color:var(--text)}
@@ -256,7 +261,7 @@ body.down #gridChip,body.down .top{filter:grayscale(1);opacity:.55}
 @media(max-width:400px){.modebox{grid-template-columns:minmax(0,1fr)}.modebox .seg{grid-auto-columns:minmax(0,auto)}}
 @media(max-width:360px){.tiles{grid-template-columns:minmax(0,1fr)}table{display:block;overflow-x:auto}.seg button{height:auto;min-height:24px;line-height:16px;display:flex;align-items:center}#rangeSeg button{padding:0 5px}}
 </style></head><body><main>
-<div class="card head"><div class="brand"><svg viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#26282c"/><rect x="8" y="11" width="16" height="12" rx="2.5" fill="none" stroke="#5fad65" stroke-width="2"/><rect x="24.5" y="14.5" width="2.5" height="5" rx="1" fill="#5fad65"/><path d="M17 13.5l-3.5 4.5h3l-1 3.5 3.5-4.5h-3z" fill="#5fad65"/></svg><div><h1 id="title"></h1><div class="sub" id="readAt"></div></div></div><div class="chips"><span class="chip" id="gridChip"><i></i><span></span></span><span class="chip" id="ecoChip" hidden><i></i><span></span></span><span class="chip warn" id="staleChip" hidden><i></i><span></span></span><span class="chip" id="srcOffChip" hidden><i></i><span></span></span><span class="chip acc" id="maxChip" hidden><i></i><span></span></span><span class="chip" id="noteChip" hidden><i></i><span></span></span></div><span class="sp"></span><div class="modebox"><div class="seg" id="modeSeg" role="group" data-i18n-aria="powerMode"><button data-m="auto" data-i18n="modeAuto" data-i18n-title="modeAutoTip"></button><button data-m="eco" data-i18n="modeEco" data-i18n-title="modeEcoTip"></button><button data-m="max" data-i18n="modeMax" data-i18n-title="modeMaxTip"></button></div><span class="cl" id="planLabel" data-i18n="afterEco"></span><div class="seg" id="planSeg" role="group" data-i18n-aria="afterEcoAria"><button data-p="balanced" data-i18n="planBalanced" data-i18n-title="planBalancedTip"></button><button data-p="high" data-i18n="planHigh" data-i18n-title="planHighTip"></button><button data-p="previous" data-i18n="planPrevious" data-i18n-title="planPreviousTip"></button></div><div class="mline"><div class="hint" id="modeLine" role="status" aria-live="polite"></div><span class="chip" id="planChip" hidden><i></i><span></span></span></div></div></div>
+<div class="card head"><div class="brand"><svg viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#26282c"/><rect x="8" y="11" width="16" height="12" rx="2.5" fill="none" stroke="#5fad65" stroke-width="2"/><rect x="24.5" y="14.5" width="2.5" height="5" rx="1" fill="#5fad65"/><path d="M17 13.5l-3.5 4.5h3l-1 3.5 3.5-4.5h-3z" fill="#5fad65"/></svg><div><h1 id="title"></h1><div class="sub" id="readAt"></div></div></div><div class="chips"><span class="chip" id="gridChip"><i></i><span></span></span><span class="chip" id="ecoChip" hidden><i></i><span></span></span><span class="chip warn" id="staleChip" hidden><i></i><span></span></span><span class="chip" id="srcOffChip" hidden><i></i><span></span></span><span class="chip acc" id="maxChip" hidden><i></i><span></span></span><span class="chip" id="noteChip" hidden><i></i><span></span></span><button type="button" class="lk" id="updChip" hidden></button></div><span class="sp"></span><div class="modebox"><div class="seg" id="modeSeg" role="group" data-i18n-aria="powerMode"><button data-m="auto" data-i18n="modeAuto" data-i18n-title="modeAutoTip"></button><button data-m="eco" data-i18n="modeEco" data-i18n-title="modeEcoTip"></button><button data-m="max" data-i18n="modeMax" data-i18n-title="modeMaxTip"></button></div><span class="cl" id="planLabel" data-i18n="afterEco"></span><div class="seg" id="planSeg" role="group" data-i18n-aria="afterEcoAria"><button data-p="balanced" data-i18n="planBalanced" data-i18n-title="planBalancedTip"></button><button data-p="high" data-i18n="planHigh" data-i18n-title="planHighTip"></button><button data-p="previous" data-i18n="planPrevious" data-i18n-title="planPreviousTip"></button></div><div class="mline"><div class="hint" id="modeLine" role="status" aria-live="polite"></div><span class="chip" id="planChip" hidden><i></i><span></span></span></div></div></div>
 <!-- First-run setup (/api/health sources: setup, or Change station): find the station over Bluetooth or pick it from the BLUETTI account -->
 <div class="card" id="setupCard" hidden><div class="bar"><h2 style="margin:0" data-i18n="setupTitle"></h2><span style="flex:1"></span><button type="button" class="lk" id="setupClose" hidden data-i18n="setupClose"></button></div>
   <div class="note" data-i18n="setupWhy"></div>
@@ -298,6 +303,14 @@ body.down #gridChip,body.down .top{filter:grayscale(1);opacity:.55}
 <!-- Settings (hibernation, notifications, the test notification): always open, painted by the modes script once the engine answered -->
 <div class="card mp" id="setCard"><h2 data-i18n="setTitle"></h2><div class="msg" id="setMsg" role="status" aria-live="polite" hidden></div><div id="modesHib"></div>
   <div class="lr"><label for="langSel" data-i18n="language"></label><select id="langSel"><option value="en" data-i18n="langEn"></option><option value="uk" data-i18n="langUk"></option></select></div>
+  <!-- the program's own updates (GET /api/update): painted by the updates script, hidden while the service has none to tell -->
+  <div id="updBox" hidden>
+    <div class="lr"><span id="updCur"></span><span class="dim" id="updState"></span></div>
+    <div class="lr" id="updNew" hidden><div class="nm"><span id="updOut"></span><a class="lk" id="updNotes" target="_blank" rel="noopener noreferrer" hidden></a></div><button type="button" class="b pri" id="updGo"></button></div>
+    <div class="msg" id="updMsg" role="status" aria-live="polite"></div>
+    <div id="updAutoRow"><div class="lr"><label for="updAuto" id="updAutoL" data-i18n="upAuto"></label><button type="button" class="sw" role="switch" id="updAuto" aria-checked="false" aria-labelledby="updAutoL" aria-describedby="updAutoHelp"><span class="tr"></span></button></div><div class="help" id="updAutoHelp" data-i18n="upAutoHelp"></div></div>
+    <div id="updBroker" hidden><div class="lr"><span id="updBrokerName"></span><button type="button" class="b" id="updBrokerGo" data-i18n="upBrokerGo"></button></div><div class="msg" id="updBrokerMsg" role="status" aria-live="polite"></div><div id="updCmd" hidden><code id="updCmdText"></code> <button type="button" class="b" id="updCmdCopy"></button></div></div>
+  </div>
   <details id="setMore" class="ofm" hidden><summary><span data-i18n="modesAdvanced"></span></summary>
     <form id="capForm" novalidate hidden><label for="capWh" data-i18n="capWhLabel"></label><div class="ofr"><input id="capWh" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="setMsg"><button class="b" id="capSave" data-i18n="capWhSave"></button></div></form>
     <form id="outageForm" novalidate hidden><label for="outageUrl" data-i18n="outageUrlLabel"></label><div class="ofr"><input id="outageUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="setMsg"><button class="b" id="outageSave" data-i18n="outageUrlSave"></button></div></form>
@@ -506,6 +519,48 @@ en: {
   ng_failures: "Failed actions",
   ng_faults: "Station faults",
   ng_overTemperature: "Overheating",
+  ng_updates: "Program updates",
+  upVersion: "Version {v}",
+  upLatest: "Nothing newer",
+  upOff: "Update checks are turned off",
+  upOut: "Version {v} is out",
+  upNotes: "What’s new",
+  upRelease: "Open the release page",
+  upInstall: "Update",
+  upAgain: "Try again",
+  upDownloading: "Downloading…",
+  upInstalling: "Installing…",
+  upInstallingNote: "The service stops for some seconds. This page shows the new version by itself",
+  upGoing: "Updating to version {v}",
+  upNoReturn: "The service has not come back after the update. It repairs itself within 10 minutes while you are signed in to Windows",
+  upAuto: "Automatic updates",
+  upAutoHelp: "Installed 24 hours after the release, with the mains on and no outage near",
+  upTryAgain: "The service did not answer. Try again",
+  upRefused: "The service did not take the request. Reload the page",
+  upBrokerOld: "Administrator helper {v} is out of date",
+  upBrokerOldAny: "The administrator helper is out of date",
+  upBrokerGo: "Update the helper",
+  upBrokerWaiting: "Windows asks for your permission. The request may be blinking in the taskbar",
+  up_needs_mains: "The update needs the mains. Install it once the power is back",
+  up_no_pwsh: "The update needs PowerShell 7, and this PC does not have it. Install it first",
+  up_policy_refuses: "Windows does not allow scripts to run here, so the update cannot start. Install the release by hand",
+  up_task_rights: "The program may not change its own scheduled task. Install the release by hand once, later updates will work from here",
+  up_other_folder: "This copy runs outside the folder it is installed to, so it cannot update itself. Install the release by hand",
+  up_download_failed: "The update was not downloaded. Check the internet connection and try again",
+  up_bad_signature: "The signature of the download is not genuine. It was deleted and nothing was installed. Wait for the next version",
+  up_bad_file: "The download is damaged. It was deleted and nothing was installed. Try again later",
+  up_withdrawn: "This version was withdrawn, nothing was installed. Wait for the next one",
+  up_disk: "The update could not be written to the disk. Free some space and try again",
+  up_health: "Version {0} did not start, so the previous one was put back. Try again or wait for the next version",
+  up_installer_failed: "Version {0} was not installed, the previous one runs on. Try again or wait for the next version",
+  up_interrupted: "The installation of version {0} was cut half-way, the previous one runs on. Try again",
+  up_hung: "The installation of version {0} took too long and was stopped. Try again or wait for the next version",
+  up_step_failed: "Version {0} is installed, but one of the last steps failed. Run the installer of this release by hand once",
+  up_busy: "An update is already under way. Wait for it to finish",
+  up_broker_declined: "You declined the Windows request, the old helper works on. Press the button again to update it",
+  up_broker_refused: "The helper did not accept the update file and stayed as it was. Wait for the next version",
+  up_broker_failed: "The helper was not updated, the old one works on. Try again",
+  up_broker_manual: "This helper cannot update itself. Run as administrator in the unpacked release folder:",
   modesTestSent: "Test notification sent: it shows for a few seconds at the bottom right of the main screen",
   modesTestNotSent: "Not sent: check that the service is running and try again",
   modesList: "Modes",
@@ -1144,6 +1199,48 @@ uk: {
   ng_failures: "Збої дій",
   ng_faults: "Несправності станції",
   ng_overTemperature: "Перегрів",
+  ng_updates: "Оновлення програми",
+  upVersion: "Версія {v}",
+  upLatest: "Новішої немає",
+  upOff: "Перевірку оновлень вимкнено",
+  upOut: "Вийшла версія {v}",
+  upNotes: "Що нового",
+  upRelease: "Відкрити сторінку релізу",
+  upInstall: "Оновити",
+  upAgain: "Спробувати ще раз",
+  upDownloading: "Завантаження…",
+  upInstalling: "Встановлення…",
+  upInstallingNote: "Служба зупиниться на кілька секунд. Ця сторінка сама покаже нову версію",
+  upGoing: "Оновлення до версії {v}",
+  upNoReturn: "Служба не повернулася після оновлення. Вона відновиться сама протягом 10 хвилин, поки ви не вийшли з Windows",
+  upAuto: "Автоматичні оновлення",
+  upAutoHelp: "Встановлюються через 24 години після релізу, коли є світло й найближчим часом немає відключення",
+  upTryAgain: "Служба не відповіла. Спробуйте ще раз",
+  upRefused: "Служба не прийняла запит. Перезавантажте сторінку",
+  upBrokerOld: "Помічник адміністратора {v} застарів",
+  upBrokerOldAny: "Помічник адміністратора застарів",
+  upBrokerGo: "Оновити помічника",
+  upBrokerWaiting: "Windows просить вашого дозволу. Вікно запиту може блимати на панелі завдань",
+  up_needs_mains: "Оновлення встановлюється лише від мережі. Встановіть його, коли з’явиться світло",
+  up_no_pwsh: "Щоб оновитися, потрібен PowerShell 7, а на цьому ПК його немає. Спершу встановіть його",
+  up_policy_refuses: "Windows не дозволяє тут запускати скрипти, тож оновлення не почнеться. Встановіть реліз вручну",
+  up_task_rights: "Програма не має права змінити власне завдання в планувальнику. Один раз встановіть реліз вручну, далі оновлення працюватимуть звідси",
+  up_other_folder: "Ця копія працює не з теки, куди її встановлено, тож не може оновити себе. Встановіть реліз вручну",
+  up_download_failed: "Оновлення не завантажилося. Перевірте інтернет і спробуйте ще раз",
+  up_bad_signature: "Підпис завантаженого файлу несправжній. Файл видалено, нічого не встановлено. Дочекайтеся наступної версії",
+  up_bad_file: "Завантажений файл пошкоджено. Його видалено, нічого не встановлено. Спробуйте пізніше",
+  up_withdrawn: "Цю версію відкликано, нічого не встановлено. Дочекайтеся наступної",
+  up_disk: "Не вдалося записати оновлення на диск. Звільніть місце й спробуйте ще раз",
+  up_health: "Версія {0} не запустилася, тож повернулася попередня. Спробуйте ще раз або дочекайтеся наступної версії",
+  up_installer_failed: "Версію {0} не встановлено, далі працює попередня. Спробуйте ще раз або дочекайтеся наступної версії",
+  up_interrupted: "Встановлення версії {0} обірвалося, далі працює попередня. Спробуйте ще раз",
+  up_hung: "Встановлення версії {0} тривало надто довго, його зупинено. Спробуйте ще раз або дочекайтеся наступної версії",
+  up_step_failed: "Версію {0} встановлено, але один з останніх кроків не вдався. Один раз запустіть інсталятор цього релізу вручну",
+  up_busy: "Оновлення вже триває. Дочекайтеся, поки воно завершиться",
+  up_broker_declined: "Ви відхилили запит Windows, далі працює старий помічник. Щоб оновити його, натисніть кнопку ще раз",
+  up_broker_refused: "Помічник не прийняв файл оновлення й лишився без змін. Дочекайтеся наступної версії",
+  up_broker_failed: "Помічника не оновлено, далі працює старий. Спробуйте ще раз",
+  up_broker_manual: "Цей помічник не вміє оновлюватися сам. Виконайте від імені адміністратора в розпакованій теці релізу:",
   modesTestSent: "Тестове сповіщення надіслано: воно видно кілька секунд унизу праворуч на головному екрані",
   modesTestNotSent: "Не надіслано: перевірте, що сервіс працює, і спробуйте знову",
   modesList: "Режими",
@@ -2228,7 +2325,8 @@ async function fetchAndShow(force, settle) {
     if (back) { downSince = 0; document.body.classList.toggle('down', false); }
     if (changed || force || back || to - lastT > STALE) show();
   } catch (e) {
-    if (!downSince) downSince = Date.now();
+    if (updHolds()) return;   // an update stops the service for some seconds: the updates block says so
+    if (!downSince) downSince = updLostAt || Date.now();
     paintDown();
   }
 }
@@ -3146,7 +3244,7 @@ async function mpHibernate(on) {
 // The notification switches (GET and PUT /api/settings/notifications): enabled over every group, each group its own;
 // null until the service answered. The tray and its toasts read the same file at once.
 var mpNotif = null, mpNotifOpen = false;
-const MP_NOTIF_GROUPS = ['mains', 'modeChanges', 'lowBattery', 'failures', 'faults', 'overTemperature'];
+const MP_NOTIF_GROUPS = ['mains', 'modeChanges', 'lowBattery', 'failures', 'faults', 'overTemperature', 'updates'];
 function mpLoadNotif() {
   return fetch('/api/settings/notifications', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
     .then((x) => { if (x) mpNotif = x; });
@@ -3324,7 +3422,7 @@ async function mpRefresh(own) {
   const gen = mpGen;
   let r;
   try { r = await fetch('/api/modes', { cache: 'no-store' }); } catch (e) {
-    if (mpView) { mpMsg = { kind: 'bad', text: t('serviceDown', { e: e.message }), down: true }; mpPaintTop(); }
+    if (mpView && !(typeof updHolds === 'function' && updHolds())) { mpMsg = { kind: 'bad', text: t('serviceDown', { e: e.message }), down: true }; mpPaintTop(); }
     return;
   }
   if (r.status === 409) { mpEngine = 'legacy'; mpView = null; $('modesCard').hidden = true; return; }
@@ -3892,4 +3990,146 @@ document.querySelectorAll('#langSel').forEach((e) => e.addEventListener('change'
 document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(srcTimer); srcTimer = null; } else srcLoad().then(srcSchedule); });
 const srcReady = srcLoad().then(srcSchedule);
 // --- end of the reading sources and setup ---
+
+// --- updates ---
+// The program's own updates in the Settings card (GET and PUT /api/update, POST .../install and .../broker) and the header's
+// link to them. Asked once a minute while the page is seen, every 2 s while an update or the Windows prompt is under way.
+const UPD_URL = '/api/update', UPD_EVERY = 60000, UPD_FOLLOW = 2000, UPD_REST_MS = 30000;
+// How long an update may keep the service away before the page says that it is down.
+const UPD_BACK_MS = 5 * 60000;
+const UPD_COMMAND = 'pwsh -NoProfile -File install.ps1 -Broker -Apply';
+const UPD_NOTES_ORIGIN = 'https://github.com/';
+let updView = null, updCurrent = '', updGone = false, updSeq = 0, updAskedAt = 0, updTimer = null;
+let updBusy = '';        // the write that is out: 'install', 'broker' or 'auto'
+let updErr = null;       // the last press's own failure: { what, code, text } of a refusal, or { what, key }
+let updRest = false;     // the helper's button rests after a declined prompt
+let updReload = false;   // the service runs another version: this page belongs to the old one
+var updLostAt = 0;       // since when an update keeps the service from answering
+const updRuns = () => !!updView && (updView.state === 'downloading' || updView.state === 'installing');
+// The service may be away for an update: one runs, or the press that starts it is still out.
+function updHolds() { return updBusy === 'install' || (updRuns() && (!updLostAt || Date.now() - updLostAt < UPD_BACK_MS)); }
+const updWaits = () => !!updView && !!updView.broker && updView.broker.state === 'waiting';
+function updSchedule(soon) {
+  clearTimeout(updTimer);
+  const step = soon || updHolds() || updWaits() ? UPD_FOLLOW : UPD_EVERY;
+  // counted from the last request: a page hidden and seen again asks no sooner
+  updTimer = document.hidden || updGone ? null : setTimeout(updLoad, Math.min(step, Math.max(0, updAskedAt + step - Date.now())));
+}
+async function updLoad() {
+  const seq = ++updSeq;
+  updAskedAt = Date.now();
+  try {
+    const r = await fetch(UPD_URL, { cache: 'no-store' }), v = r.ok ? await r.json() : null;
+    if (seq !== updSeq) return;   // a press went out since: its answer is the newer one
+    const away = updLostAt > 0;
+    if (v) { updTake(v); if (away && !updReload) load(true); }   // back with the old version: fresh readings at once
+    else if (r.status === 404) { updView = null; updGone = true; }   // an older service: nothing to ask again
+  } catch (e) {
+    if (seq !== updSeq) return;
+    if (updRuns()) {
+      updLostAt = updLostAt || Date.now();
+      if (!updHolds() && !downSince) load(true);   // away too long: the usual down view, at once
+    }
+  }
+  updPaint(); updSchedule();
+}
+function updTake(v) {
+  const b = v.broker || {};
+  if (updWaits() && b.state !== 'waiting' && b.problem) updRestNow();
+  if (JSON.stringify(v) !== JSON.stringify(updView)) updErr = null;
+  if (updCurrent && updCurrent !== v.current) updReload = true;
+  updCurrent = v.current; updView = v; updLostAt = 0;
+}
+function updRestNow() { updRest = true; setTimeout(() => { updRest = false; updPaint(); }, UPD_REST_MS); }
+// A reload would lose what is being typed: it waits for the editor, the rules or the field to be left.
+function updTyping() {
+  const a = document.activeElement;
+  return !!mpDraft || mpRulesDirty || (!!a && (a.id === 'capWh' || a.id === 'outageUrl'));
+}
+// A problem in the page's words; one the page does not know is a line that says so, the service's text behind the copy icon.
+function updSay(el, kind, p) {
+  let text = '', raw = '';
+  if (p && p.key) text = t(p.key);
+  else if (p) {
+    const k = `up_${String(p.code || '').replace(/-/g, '_')}`;
+    text = has(k) ? t(k, Object.assign({}, p.args)) : '';
+    if (!text || /\{\d\}/.test(text)) { text = t('noteUnknown'); raw = p.text || ''; }
+  }
+  el.className = `msg ${kind}`.trim();
+  if (el.textContent === text) return;   // written only when it changes: a screen reader says it once
+  el.textContent = text;
+  if (raw) el.append(mpCopyDetails(raw));
+}
+function updPaint() {
+  const v = updView, link = $('updChip');
+  $('updBox').hidden = !v;
+  if (!v) { link.hidden = true; return; }
+  if (updReload && !updTyping()) { updReload = false; location.reload(); return; }
+  const off = v.state === 'off', runs = updHolds(), lost = updRuns() && !runs, going = runs || updBusy === 'install';
+  const newer = !!v.latest && v.latest !== v.current && !off && v.state !== 'current';
+  $('updCur').textContent = t('upVersion', { v: v.current });
+  $('updState').textContent = off ? t('upOff') : v.state === 'current' && v.checkedAt ? t('upLatest') : '';
+  link.hidden = !newer || lost;
+  link.textContent = newer ? t(runs ? 'upGoing' : 'upOut', { v: v.latest }) : '';
+  $('updNew').hidden = !newer;
+  $('updOut').textContent = newer ? t('upOut', { v: v.latest }) : '';
+  const notes = $('updNotes'), url = String(v.notesUrl || ''), go = $('updGo');
+  notes.hidden = !url.startsWith(UPD_NOTES_ORIGIN);
+  if (notes.hidden) notes.removeAttribute('href'); else notes.href = url;
+  notes.textContent = t(v.state === 'blocked' ? 'upRelease' : 'upNotes');
+  go.hidden = lost || !(v.canInstall || going);
+  go.disabled = going || !!updBusy; go.setAttribute('aria-busy', String(going));
+  go.textContent = t(going ? (v.state === 'installing' ? 'upInstalling' : 'upDownloading') : v.state === 'failed' ? 'upAgain' : 'upInstall');
+  const err = (broker) => (updErr && (updErr.what === 'broker') === broker ? updErr : null), p = off || going ? null : v.problem;
+  if (lost) updSay($('updMsg'), 'bad', { key: 'upNoReturn' });
+  else if (err(false)) updSay($('updMsg'), 'bad', err(false));
+  else if (runs && v.state === 'installing') updSay($('updMsg'), '', { key: 'upInstallingNote' });
+  else updSay($('updMsg'), !p || p.code === 'needs-mains' ? '' : v.state === 'failed' ? 'bad' : 'warn', p);
+  $('updAutoRow').hidden = off;
+  $('updAuto').setAttribute('aria-checked', String(!!v.auto)); $('updAuto').disabled = updBusy === 'auto';
+  const b = v.broker || {}, manual = b.state === 'manual';
+  $('updBroker').hidden = off || !(b.state === 'offered' || b.state === 'waiting' || manual);
+  $('updBrokerName').textContent = b.version ? t('upBrokerOld', { v: b.version }) : t('upBrokerOldAny');
+  $('updBrokerGo').hidden = b.state !== 'offered';
+  $('updBrokerGo').disabled = !!updBusy || updRest || runs;
+  if (manual) updSay($('updBrokerMsg'), '', { code: 'broker-manual' });
+  else if (b.state === 'waiting') updSay($('updBrokerMsg'), '', { key: 'upBrokerWaiting' });
+  else updSay($('updBrokerMsg'), 'bad', err(true) || b.problem);
+  $('updCmd').hidden = !manual;
+  $('updCmdText').textContent = UPD_COMMAND; $('updCmdCopy').textContent = t('modesCopy');
+}
+// One write at a time; the answer is the whole view. A refusal says why in the page's words, and the view it came from is read again.
+async function updWrite(what, method, url, body) {
+  if (updBusy || !updView) return;
+  updBusy = what; updErr = null; updSeq++; updPaint();
+  const r = await osWrite(method, url, body);
+  updBusy = ''; updSeq++; updAskedAt = Date.now();
+  if (r.ok && r.body) updTake(r.body);
+  else if (!r.ok) {
+    const code = r.body && typeof r.body.code === 'string' ? r.body.code : '';
+    updErr = code ? { what, code, text: r.body.message } : { what, key: r.status === 0 || r.status >= 500 ? 'upTryAgain' : 'upRefused' };
+    if (code === 'broker-declined') updRestNow();
+  }
+  updPaint();
+  if (r.status === 409) await updLoad(); else updSchedule(r.ok && what !== 'auto');
+}
+$('updGo').onclick = () => updWrite('install', 'POST', `${UPD_URL}/install`);
+$('updBrokerGo').onclick = () => { if (!updRest) return updWrite('broker', 'POST', `${UPD_URL}/broker`); };
+$('updAuto').onclick = async () => {
+  if (updBusy || !updView) return;
+  const on = !updView.auto;
+  updView = { ...updView, auto: on };   // shown at once; a refused change springs back and says why
+  await updWrite('auto', 'PUT', UPD_URL, { auto: on });
+  if (updErr && updErr.what === 'auto' && updView && updView.auto === on) { updView = { ...updView, auto: !on }; updPaint(); }
+};
+$('updCmdCopy').onclick = () => navigator.clipboard.writeText(UPD_COMMAND).then(() => { $('updCmdCopy').textContent = t('modesCopied'); }, () => {});
+$('updChip').onclick = () => {
+  $('updBox').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const b = [$('updGo'), $('updNotes')].find((e) => !e.hidden && !e.disabled);
+  if (b) b.focus({ preventScroll: true });
+};
+document.querySelectorAll('#langSel').forEach((e) => e.addEventListener('change', updPaint));
+document.addEventListener('visibilitychange', () => updSchedule());
+const updReady = updLoad();
+// --- end of updates ---
 </script></body></html>

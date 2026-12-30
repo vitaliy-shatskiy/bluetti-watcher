@@ -73,6 +73,23 @@ public sealed partial class PageI18nTests
         Assert.Equal(consts, PageCodes.Notes.Order(StringComparer.Ordinal));
     }
 
+    // the codes of GET /api/update's problems; a name or a number the page fills in stands in both languages
+    [Theory]
+    [InlineData("needs-mains,no-pwsh,policy-refuses,task-rights,other-folder,download-failed,bad-signature,bad-file,withdrawn,disk,busy,broker-declined,broker-refused,broker-failed,broker-manual", false)]
+    [InlineData("health,installer-failed,interrupted,hung,step-failed", true)]
+    public void Every_update_problem_has_its_words_in_both_languages(string codes, bool namesTheVersion)
+    {
+        ArgumentNullException.ThrowIfNull(codes);
+        string page = Page().Replace("\r\n", "\n", StringComparison.Ordinal);
+        var (start, ukAt, end) = Blocks(page);
+        foreach (string block in new[] { page[start..ukAt], page[ukAt..end] })
+        {
+            var words = DictEntry().Matches(block).ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value, StringComparer.Ordinal);
+            foreach (string key in codes.Split(',').Select(c => "up_" + c.Replace('-', '_')))
+                Assert.True(words.TryGetValue(key, out string? text) && text.Contains("{0}", StringComparison.Ordinal) == namesTheVersion, key);
+        }
+    }
+
     [Theory]
     [InlineData("Max held back: battery emergency", "max-held", "")]
     [InlineData("Eco held back: battery emergency", "eco-held", "")]
