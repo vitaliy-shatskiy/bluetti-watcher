@@ -58,6 +58,26 @@
     <EmbeddedResource Include="..\..\integrations\claude-code\power-mode.stop.rules.md" LogicalName="power-mode.stop.rules.md" />
     <EmbeddedResource Include="..\..\integrations\claude-code\power-mode.hibernate.rules.md" LogicalName="power-mode.hibernate.rules.md" />
   </ItemGroup>
+  <!-- A trial build updates itself from a server on this PC, signed with a test key: UpdateTestFeed is its address,
+       UpdateTestKey the public key (SubjectPublicKeyInfo, base64). Both are empty in every other build. A release cannot get
+       them by accident: they are refused on a CI runner, from the environment and for any address but loopback. -->
+  <PropertyGroup Condition="'$(UpdateTestFeed)$(UpdateTestKey)' != ''">
+    <DefineConstants>$(DefineConstants);UPDATE_TEST_FEED</DefineConstants>
+  </PropertyGroup>
+  <Target Name="WriteUpdateTrial" BeforeTargets="CoreCompile" Condition="'$(UpdateTestFeed)$(UpdateTestKey)' != ''">
+    <Error Condition="'$(CI)' != '' Or '$(GITHUB_ACTIONS)' != ''" Text="UpdateTestFeed is for a trial build on a developer's PC, never for a release" />
+    <Error Condition="'$([System.Environment]::GetEnvironmentVariable(`UpdateTestFeed`))$([System.Environment]::GetEnvironmentVariable(`UpdateTestKey`))' != ''" Text="UpdateTestFeed and UpdateTestKey are given with -p:, never by the environment" />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch(`$(UpdateTestFeed)`, `^http://127\.0\.0\.1:[0-9]{1,5}$`))" Text="UpdateTestFeed must be http://127.0.0.1:port" />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch(`$(UpdateTestKey)`, `^[A-Za-z0-9+/]+=*$`))" Text="UpdateTestKey must be a public key in base64" />
+    <PropertyGroup>
+      <_UpdateTrialFile>$(IntermediateOutputPath)UpdateTrial.g.cs</_UpdateTrialFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_UpdateTrialFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace BluettiWatcher.Update%3B;internal static class UpdateTrial;{;    public const string Feed = &quot;$(UpdateTestFeed)&quot;%3B;    public const string Key = &quot;$(UpdateTestKey)&quot;%3B;}" />
+    <ItemGroup>
+      <Compile Include="$(_UpdateTrialFile)" />
+    </ItemGroup>
+  </Target>
   <!-- The doc-comment file feeds the analyzers at build time; the published folder does not carry it. -->
   <Target Name="DropDocFileFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
