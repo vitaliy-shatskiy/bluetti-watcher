@@ -8,7 +8,7 @@ public sealed class PageForecastTests
     public void Details_do_not_repeat_the_queue_the_outage_or_the_days_named_above()
     {
         var r = PageDtekBannerTests.RunDtek("""
-            const p = (o, mains) => { const x = paint(Object.assign(W(), o), mains); return { body: x.dtekBody.html, hours: x.dtekHours.html }; };
+            const p = (o, mains) => { const x = paint(Object.assign(W(), o), mains); return { body: x.dtekBody.html }; };
             const later = { nextStart: "2026-11-27T18:00:00+02:00", nextEnd: "2026-11-27T20:00:00+02:00" };
             console.log(JSON.stringify({
               cut: p({ socAtReturn: 42 }, false),
@@ -26,7 +26,6 @@ public sealed class PageForecastTests
         {
             foreach (string twice in new[] { "1.1", "nextOutage", "expectedReturn", "27.11.2026</span>", "28.11.2026</span>" })
                 Assert.DoesNotContain(twice, Body(k), StringComparison.Ordinal);
-            Assert.DoesNotContain("queue 1.1", r.GetProperty(k).GetProperty("hours").GetString()!, StringComparison.Ordinal);
             Assert.Contains("originManual", Body(k), StringComparison.Ordinal);   // where the queue came from is said nowhere else
         }
         // the banner speaks of the cut under way, so the next planned one stays
@@ -39,7 +38,7 @@ public sealed class PageForecastTests
         Assert.Contains("nextOutage", Body("set"), StringComparison.Ordinal);
     }
 
-    /// <summary>The list and the grid draw outages alone: what else a day says stays in Details.</summary>
+    /// <summary>The list draws outages alone: what else a day says stays in Details.</summary>
     [Fact]
     public void Details_keep_the_possible_and_unknown_hours_and_the_day_of_a_queue_not_held_today()
     {

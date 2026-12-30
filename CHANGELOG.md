@@ -11,6 +11,10 @@ The release notes on GitHub are this file's section for the tag.
 - The outage card says when the distributor has announced emergency outages and its schedules are not in force
   (`dtekWatcher.emergency`), and links to the distributor's page (`dtekWatcher.siteUrl`).
 
+### Removed
+
+- The 24-hour grid and "Today so far" under the outage card's Details: the list above and the battery chart show the same.
+
 ### Fixed
 
 - A stale schedule no longer promises when the power will be back or that the battery lasts until then: the card says the

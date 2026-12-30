@@ -28,7 +28,7 @@ public sealed class PageDtekBannerTests
     }
 
     /// <summary>
-    /// Runs the page's renderDtek (with dtf, kyivZone, kyivOffsetDiffers, factMinutes, pad and qd) in Kyiv time at the fixture's
+    /// Runs the page's renderDtek (with dtf, kyivZone, kyivOffsetDiffers, pad and qd) in Kyiv time at the fixture's
     /// NOW, after the fixture; `paint(w, mainsOn)` renders and returns the painted elements by id.
     /// </summary>
     internal static JsonElement RunDtek(string test)
@@ -36,7 +36,7 @@ public sealed class PageDtekBannerTests
         string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
         string code = string.Join("\n", Line(page, @"^const pad = .*;$"), Line(page, @"^const qd = .*;$"),
             PageI18nTests.FunctionText(page, "dtf"), PageI18nTests.FunctionText(page, "kyivZone"), PageI18nTests.FunctionText(page, "kyivOffsetDiffers"),
-            PageI18nTests.FunctionText(page, "factMinutes"), PageI18nTests.FunctionText(page, "renderDtek"));
+            PageI18nTests.FunctionText(page, "renderDtek"));
         string script = Fixture + "\n" + $$"""
             const src = {{JsonSerializer.Serialize(code)}};
             const RealDate = Date;
@@ -45,8 +45,8 @@ public sealed class PageDtekBannerTests
             const $ = (id) => els[id] || (els[id] = { id, hidden: false, innerHTML: '', textContent: '', className: '', disabled: false, lastChild: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } });
             const t = (k, p) => (p ? k + JSON.stringify(p) : k);
             const val = (c) => String(c ?? ''), notesText = () => '', has = () => false;
-            const render = new Function('Date', '$', 't', 'val', 'notesText', 'has', 'var dtekDay = "today"; function show() {}\n' + src + '\nreturn renderDtek;')(FakeDate, $, t, val, notesText, has);
-            const paint = (w, mainsOn) => { els = {}; render(w, { hibernateAt: 10 }, mainsOn, null); const out = {}; for (const k of Object.keys(els)) out[k] = { html: els[k].innerHTML, text: els[k].textContent, hidden: els[k].hidden }; return out; };
+            const render = new Function('Date', '$', 't', 'val', 'notesText', 'has', src + '\nreturn renderDtek;')(FakeDate, $, t, val, notesText, has);
+            const paint = (w, mainsOn) => { els = {}; render(w, { hibernateAt: 10 }, mainsOn); const out = {}; for (const k of Object.keys(els)) out[k] = { html: els[k].innerHTML, text: els[k].textContent, hidden: els[k].hidden }; return out; };
             """ + "\n" + test;
         return JsonElement.Parse(PageI18nTests.RunScript(script, "Europe/Kyiv"));
     }
@@ -122,20 +122,6 @@ public sealed class PageDtekBannerTests
             Assert.Contains("forecastLasts{\"at\":\"15:30\",\"p\":17}", pill.GetString()!, StringComparison.Ordinal);
             Assert.DoesNotContain("dtekReturnUnknown", pill.GetString()!, StringComparison.Ordinal);
         }
-    }
-
-    // A history row whose mains is null (a cloud point that cannot tell) is no data, not "power was off".
-    [Fact]
-    public void FactMinutes_UnknownMains_IsNoData()
-    {
-        string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
-        string script = PageI18nTests.FunctionText(page, "factMinutes") + "\n" + """
-            const day0 = Date.UTC(2026, 11, 20, 22, 0), at = (min) => new Date(day0 + min * 60000).toISOString();
-            const rows = [{ at: at(0), soc: 100, mains: null }, { at: at(5), soc: 100, mains: true }, { at: at(10), soc: 100, mains: false }];
-            console.log(JSON.stringify(factMinutes(rows, day0, 12)));
-            """;
-        var m = JsonElement.Parse(PageI18nTests.RunScript(script, "Europe/Kyiv")).EnumerateArray().Select(e => e.GetString()).ToArray();
-        Assert.Equal(["nd", "nd", "nd", "nd", "nd", "on", "on", "on", "on", "on", "off", "nd"], m);
     }
 
     [Fact]

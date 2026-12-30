@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bluetti Watcher</title><link rel="icon" id="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2212%22 fill=%22%23191a1c%22/%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2224%22 fill=%22none%22 stroke=%22%235fad65%22 stroke-width=%227%22/%3E%3C/svg%3E">
 <style>
-:root{--frame:#111214;--bg:#1a1b1e;--raised:#26282c;--line:#2c2e33;--edge:rgba(255,255,255,.06);--text:#e4e6ea;--dim:#8b8e95;--ok:#5fad65;--warn:#e0a53a;--bad:#db5c5c;--accent:#548af7;--load:#548af7;--cut:rgba(224,165,58,.10);--onc:rgba(95,173,101,.08);--offc:rgba(224,165,58,.42)}
+:root{--frame:#111214;--bg:#1a1b1e;--raised:#26282c;--line:#2c2e33;--edge:rgba(255,255,255,.06);--text:#e4e6ea;--dim:#8b8e95;--ok:#5fad65;--warn:#e0a53a;--bad:#db5c5c;--accent:#548af7;--load:#548af7;--cut:rgba(224,165,58,.10)}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--frame);color:var(--text);font:13px/18px "Segoe UI",system-ui,sans-serif;padding:20px}
@@ -96,31 +96,14 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
 .dban.off{background:rgba(224,165,58,.10);border:1px solid rgba(224,165,58,.35);color:#f3c879}
 .dban.ok{background:rgba(95,173,101,.09);border:1px solid rgba(95,173,101,.3);color:#9bd59f}
 .dban span{color:var(--text)}
-.dtop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .dq{color:var(--dim);font-size:12px}p.dq{margin:0;font-size:13px;color:var(--text)}
-.dgrid{display:grid;grid-template-columns:repeat(12,1fr);gap:6px}
-.dgrid .c{height:58px;border-radius:9px;border:1px solid var(--edge);background:var(--onc);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:12px;font-variant-numeric:tabular-nums;color:#b9c6ba;transition:transform .15s,border-color .15s;position:relative;overflow:hidden}
-.dgrid .c>span,.dgrid .c>svg{position:relative;z-index:1}
-.dgrid .c .fact{position:absolute;inset:0;pointer-events:none}
-.fact.on{background:repeating-linear-gradient(135deg,rgba(95,173,101,.6) 0 2px,transparent 2px 7px)}
-.fact.off{background:repeating-linear-gradient(135deg,rgba(219,92,92,.65) 0 2px,transparent 2px 7px)}
-.fact.nd{background:repeating-linear-gradient(135deg,rgba(139,142,149,.45) 0 2px,transparent 2px 7px)}
-.dgrid .c svg{width:14px;height:14px;color:#6fbf75}
-.dgrid .c:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.18)}
-.dgrid .c.off{background:var(--offc);border-color:rgba(224,165,58,.55);color:#ffe2a8}
-.dgrid .c.off svg{color:#ffd27a}
-.dgrid .c.nd{background:repeating-linear-gradient(135deg,rgba(139,142,149,.12) 0 2px,transparent 2px 7px);color:var(--dim)}
-.dgrid .c.now{outline:2px solid var(--text);outline-offset:2px}
-.dgrid .c.now.off{animation:glow 2s ease-in-out infinite}
-#dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}#dtekHours{margin-bottom:12px}
+#dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}
 .dlist{display:grid;gap:6px;font-size:13px}.dlist .dq:not(:first-child){margin-top:6px}.dday{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.dday>.dim{min-width:120px}.dlist.old .dday span{color:var(--dim)}.note a{color:var(--accent)}
 .dfc{margin:-6px 0 14px;font-size:13px}.dfc.ok{color:#9bd59f}.dfc.bad{color:#ef9191}
 .rfm{font-size:12px;color:var(--dim);margin-right:10px}.rfm.ok{color:var(--ok)}.rfm.bad{color:var(--bad)}
 .ib{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;margin-left:6px;border-radius:6px;color:var(--dim)}.ib:hover{background:var(--raised);color:var(--text)}.ib:focus-visible{outline:2px solid var(--accent)}.ib:disabled{cursor:default}.ib svg{width:16px;height:16px}.ib[aria-busy="true"] svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.ofm{margin-top:12px;max-width:520px;font-size:13px}.ofm form+form{margin-top:12px}.ofm label{display:block;margin-bottom:6px}.ofr{display:flex;gap:8px;align-items:center}.ofr input{flex:1;min-width:0;min-height:24px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--text);font:inherit;font-size:12px}.ofr input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.slegend{display:flex;gap:8px 18px;color:var(--dim);font-size:12px;flex-wrap:wrap;margin:14px 0 4px}
-.slegend+.dday{margin-top:14px}
-.slegend b{display:inline-block;width:18px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+.ofm{margin-top:12px;max-width:520px;font-size:13px}.ofm form+form{margin-top:12px}.ofm label{display:block;margin-bottom:6px}.ofr{display:flex;gap:8px;align-items:center}.ofr input{flex:1;min-width:0;min-height:24px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--text);font:inherit;font-size:12px}.ofr input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
 .kpi{background:var(--frame);border:1px solid var(--edge);border-radius:10px;padding:12px 14px;min-width:0}
 /* label, value and note rows shared across a row of tiles: a label that wraps moves every value of the row together */
@@ -135,7 +118,6 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 @keyframes breathe{0%,100%{box-shadow:0 0 0 0 currentColor}50%{box-shadow:0 0 0 4px transparent}}
-@keyframes glow{0%,100%{box-shadow:0 0 0 0 rgba(224,165,58,.0)}50%{box-shadow:0 0 12px 2px rgba(224,165,58,.55)}}
 main>*{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
 main>*{animation-delay:calc((min(sibling-index(),6) - 1) * .06s)}
 .top>.card,.tiles>.card{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
@@ -266,12 +248,12 @@ body.down #gridChip,body.down .top{filter:grayscale(1);opacity:.55}
 /* wide monitors (2K): a wider page, the same layout */
 @media(min-width:1800px){main{max-width:1560px}body{padding:28px}.top{grid-template-columns:360px 1fr}.ring svg{width:280px;height:280px}.ring .pct{font-size:64px;line-height:68px}.v{font-size:34px;line-height:42px}}
 @media(min-width:2200px){html{zoom:1.15}}
-@media(max-width:900px){.head{grid-template-columns:1fr auto;grid-template-areas:"brand lang" "chips chips" "mode mode"}.top{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}.modebox{grid-template-columns:auto 1fr}.modebox .cl{text-align:left}.modebox .hint{text-align:left}.modebox .mline{justify-content:flex-start}.dgrid{grid-template-columns:repeat(6,1fr)}}
+@media(max-width:900px){.head{grid-template-columns:1fr auto;grid-template-areas:"brand lang" "chips chips" "mode mode"}.top{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}.modebox{grid-template-columns:auto 1fr}.modebox .cl{text-align:left}.modebox .hint{text-align:left}.modebox .mline{justify-content:flex-start}}
 /* phones */
 @media(max-width:600px){body{padding:10px}main{gap:8px}.brand h1 .model{display:block}#title .model{margin-left:0}.card{padding:14px;border-radius:12px}.tiles{gap:8px}.v{font-size:24px;line-height:30px}.v small{font-size:12px;margin:0 4px 0 2px}
   .ring svg{width:200px;height:200px}.ring .pct{font-size:46px;line-height:50px}
   #modeSeg button,#planSeg button{padding:0 6px}#modeMore{padding:0 6px;max-width:90px}
-  .dgrid{gap:4px}.dgrid .c{height:48px;font-size:11px;gap:3px}.dban b{font-size:14px}
+  .dban b{font-size:14px}
   #dtekBody .rowbar{grid-template-columns:1fr!important;gap:0;margin-bottom:6px}
   .ring svg{width:220px;height:220px}.ring .wh{font-size:11px;line-height:15px}.ring{padding:12px}
   td,th{padding:6px 4px;font-size:11px;white-space:normal}.bar{flex-wrap:wrap}}
@@ -301,7 +283,7 @@ body.down #gridChip,body.down .top{filter:grayscale(1);opacity:.55}
 </div>
 
 <div class="card" id="dtekCard" hidden><div class="bar"><h2 style="margin:0" data-i18n="dtekTitle"></h2><span style="flex:1"></span><span class="rfm" id="dtekRefreshMsg" role="status" aria-live="polite"></span><span class="chip" id="dtekChip"><i></i><span></span></span><button type="button" class="ib" id="dtekRefresh" hidden data-i18n-aria="outageRefresh" data-i18n-title="outageRefresh"></button></div>
-  <div id="dtekPill" style="margin-top:10px"></div><div id="dtekGrid"></div><details id="dtekMore"><summary data-i18n="dtekDetails"></summary><div id="dtekHours"></div><div id="dtekBody"></div></details><div class="note" id="dtekNote"></div></div>
+  <div id="dtekPill" style="margin-top:10px"></div><div id="dtekGrid"></div><details id="dtekMore"><summary data-i18n="dtekDetails"></summary><div id="dtekBody"></div></details><div class="note" id="dtekNote"></div></div>
 
 <div class="card">
   <div class="bar"><h2 style="margin:0" data-i18n="batteryAndLoad"></h2><span style="flex:1"></span>
@@ -778,14 +760,8 @@ en: {
   dtekBannerOff: "Scheduled outage now",
   dtekFromTo: "{a}–{b}",
   dtekCutUntil: "outage until {b}",
-  dtekFirstHalf: "no power for the first 30 min",
-  dtekSecondHalf: "no power for the second 30 min",
   dtekDetails: "Details",
   dtekOnUntil: "Power on until {at}",
-  dtekWasOn: "power was on",
-  dtekWasOff: "power was off",
-  dtekSoFar: "Today so far",
-  dtekFact: "{a}–{b} {w}",
   dtekBackEarly: "Power is back before the schedule",
   dtekPlannedUntil: "by the schedule until {at}",
   dtekUnplanned: "Outage outside the schedule",
@@ -799,10 +775,8 @@ en: {
   dtekStaleWhy: "The schedule may not be updated because of emergency outages: it is not in force then.",
   dtekSiteLink: "Check on the DTEK site",
   dtekBatteryTo: "The battery lasts until about {at}",
-  dtekPowerOn: "power on",
   dtekTodayDay: "Today {d}",
   dtekTomorrowDay: "Tomorrow {d}",
-  dtekNowHour: "current hour",
   legendPlanned: "planned outage",
   forecastLasts: "The battery lasts until {at}, about {p}% left",
   forecastNotLasts: "The battery will not last until {at}",
@@ -1419,14 +1393,8 @@ uk: {
   dtekBannerOff: "Світла немає за графіком",
   dtekFromTo: "{a}–{b}",
   dtekCutUntil: "відключення до {b}",
-  dtekFirstHalf: "світла не буде перші 30 хв",
-  dtekSecondHalf: "світла не буде другі 30 хв",
   dtekDetails: "Подробиці",
   dtekOnUntil: "Світло є до {at}",
-  dtekWasOn: "світло було",
-  dtekWasOff: "світла не було",
-  dtekSoFar: "Сьогодні вже",
-  dtekFact: "{a}–{b} {w}",
   dtekBackEarly: "Світло є раніше графіка",
   dtekPlannedUntil: "за графіком до {at}",
   dtekUnplanned: "Відключення поза графіком",
@@ -1440,10 +1408,8 @@ uk: {
   dtekStaleWhy: "Графік може не оновлюватися через екстрені відключення: тоді він не діє.",
   dtekSiteLink: "Перевірити на сайті ДТЕК",
   dtekBatteryTo: "Батареї вистачить приблизно до {at}",
-  dtekPowerOn: "світло є",
   dtekTodayDay: "Сьогодні {d}",
   dtekTomorrowDay: "Завтра {d}",
-  dtekNowHour: "поточна година",
   legendPlanned: "відключення за графіком",
   forecastLasts: "Батареї вистачить до {at}, залишиться близько {p}%",
   forecastNotLasts: "Батареї не вистачить до {at}",
@@ -2075,20 +2041,7 @@ function kyivOffsetDiffers(ms) {
 }
 
 // DTEK Watcher: the planned outages of the house's queue, as the service read them. Every text of the site is escaped.
-// What the station saw in each minute of today up to now: 'on' (mains), 'off' (battery) or 'nd' (no accepted reading within 10 minutes,
-// or one that cannot tell mains).
-// `day0` = the start of today's first minute in ms. A reading holds until the next one, or for one minute before a longer silence.
-function factMinutes(rows, day0, upto) {
-  const m = new Array(Math.max(0, upto)).fill('nd'), gap = 10 * 60000, end = day0 + upto * 60000, ok = rows.filter((r) => r.soc !== null);
-  for (let i = 0; i < ok.length; i++) {
-    const t = Date.parse(ok[i].at), next = i + 1 < ok.length ? Date.parse(ok[i + 1].at) : Date.now();
-    if (next <= day0 || t >= end) continue;
-    const to = next - t <= gap ? next : t + 60000, st = ok[i].mains == null ? 'nd' : ok[i].mains ? 'on' : 'off';
-    for (let k = Math.max(0, Math.floor((t - day0) / 60000)); k < Math.min(upto, Math.ceil((to - day0) / 60000)); k++) m[k] = st;
-  }
-  return m;
-}
-function renderDtek(w, th, mainsOn, hist) {
+function renderDtek(w, th, mainsOn) {
   const card = $('dtekCard');
   card.hidden = !w || w.state === 'off';
   if (card.hidden) return;
@@ -2154,7 +2107,7 @@ function renderDtek(w, th, mainsOn, hist) {
   }
   if (w.outageKind || w.outageEnd) s += row(t('siteSays'), `${esc(w.outageKind || t('outage'))}${w.outageStart ? ' ' + t('fromX', { x: esc(siteAt(w.outageStart)) }) : ''}${w.outageEnd ? ' ' + t('untilAt', { at: esc(siteAt(w.outageEnd)) }) : ''}`);
   // the days of a shown queue stand above; here only what the list does not say: which queue of a set each interval came from,
-  // the hours the schedule calls possible or unknown (the list and the grid draw outages alone), the day of a queue the list
+  // the hours the schedule calls possible or unknown (the list draws outages alone), the day of a queue the list
   // calls not held, and the queues not shown
   for (const q of w.windows) {
     // a set's rows: the day alone as the label (the queue row names the set), the union with where each interval came from
@@ -2193,41 +2146,9 @@ function renderDtek(w, th, mainsOn, hist) {
   else if (unsure && mainsOn === false && !w.return && w.batteryUntil) {
     $('dtekPill').innerHTML += `<div class="dfc">${t('dtekBatteryTo', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}</div>`;
   }
-  // The schedule of the picked day (today / tomorrow tabs) as 24 hour cells in Kyiv time: an outage hour is amber, a half-hour outage fills its half.
-  const ymd = (day) => day.split('.').reverse().join(''), kyivNow = new Date(nowMs).toISOString();
+  const ymd = (day) => day.split('.').reverse().join('');
   const minOf = (iso, day) => { const d = ymd(kyivDmy(iso)), k = ymd(day); if (d < k) return 0; if (d > k) return 1440; const [h, m] = kyivHm(iso).split(':').map(Number); return h * 60 + m; };
-  const nowMin = minOf(kyivNow, kyivDmy(kyivNow)), nowDay = kyivDmy(kyivNow);
-  const tomorrowPicked = dtekDay === 'tomorrow', day = tomorrowPicked ? w.tomorrow : w.today;
-  // the hours already past, today only: what really happened, hatched over the plan
-  const fact = !tomorrowPicked && day === nowDay && hist && hist.length ? factMinutes(hist, nowMs - nowMs % 60000 - nowMin * 60000, nowMin) : null;
-  const tab = (key, label, has) => `<button data-day="${key}" aria-pressed="${dtekDay === key}">${esc(label)}${has ? '' : ` <span class="dim">${t('noData')}</span>`}</button>`;
-  let grid = shown.length ? `<div class="dtop"><span class="dq">${mine ? '' : `${t('queue')} ${esc(shown.map((q) => qd(q.queue)).join(', '))}`}</span><div class="seg" id="dtekTabs">${tab('today', t('dtekTodayDay', { d: w.today.slice(0, 5) }), shown.some((q) => q.today))}${tab('tomorrow', t('dtekTomorrowDay', { d: w.tomorrow.slice(0, 5) }), shown.some((q) => q.tomorrow))}</div></div>` : '';
-  for (const q of shown) {
-    const text = tomorrowPicked ? q.tomorrow : q.today;
-    const spans = (q.intervals || []).map((i) => [minOf(i.start, day), minOf(i.end, day)]).filter(([a, b]) => b > a);
-    let cells = '';
-    for (let h = 0; h < 24; h++) {
-      const a0 = h * 60, b0 = a0 + 60, cover = spans.map(([a, b]) => [Math.max(a, a0), Math.min(b, b0)]).filter(([a, b]) => b > a).sort((p, q2) => p[0] - q2[0]);
-      const full = cover.length === 1 && cover[0][0] === a0 && cover[0][1] === b0;
-      const fill = cover.length && !full ? `background:linear-gradient(90deg,${cover.map(([a, b]) => `transparent ${(a - a0) / 0.6}%,var(--offc) ${(a - a0) / 0.6}% ${(b - a0) / 0.6}%,transparent ${(b - a0) / 0.6}%`).join(',')}),var(--onc)` : '';
-      const cls = ['c', text ? '' : 'nd', cover.length ? 'off' : '', day === nowDay && nowMin >= a0 && nowMin < b0 ? 'now' : ''].filter(Boolean).join(' ');
-      let over = '', factTip = '';
-      if (fact && a0 < nowMin) {
-        // one line per phase, in order: its clock span, what it was and how long
-        const to = Math.min(b0, nowMin), word = { on: t('dtekWasOn'), off: t('dtekWasOff'), nd: t('noData') }, clock = (k) => `${pad(Math.floor(k / 60) % 24)}:${pad(k % 60)}`;
-        for (let k = a0; k < to;) {
-          let j = k; while (j < to && fact[j] === fact[k]) j++;
-          // every phase layer spans the whole cell and is clipped to its minutes, so the stripes run on across phases
-          over += `<i class="fact ${fact[k]}" style="clip-path:inset(0 ${((b0 - j) / 0.6).toFixed(2)}% 0 ${((k - a0) / 0.6).toFixed(2)}%)"></i>`;
-          factTip += `&#10;${clock(k)}–${clock(j)} ${word[fact[k]]} (${j - k} ${t('uMin')})`; k = j;
-        }
-      }
-      cells += `<div class="${cls}" style="${text ? fill : ''}" title="${pad(h)}:00–${pad((h + 1) % 24)}:00, ${text ? (cover.length ? t('outage') : t('dtekPowerOn')) : t('noData')}${factTip}">${over}<span>${pad(h)}–${pad(h + 1)}</span>${text ? (cover.length ? icoOff : icoOn) : ''}</div>`;
-    }
-    grid += (shown.length > 1 ? `<div class="dq" style="margin:10px 0 6px">${t('queue')} ${esc(qd(q.queue))}</div>` : '') + `<div class="dgrid">${cells}</div>`;
-  }
-  if (shown.length) grid += `<div class="slegend"><span><b style="background:var(--onc);border:1px solid var(--edge)"></b>${t('dtekPowerOn')}</span><span><b style="background:var(--offc)"></b>${t('outage')}</span><span><b style="background:linear-gradient(90deg,var(--offc) 50%,var(--onc) 50%)"></b>${t('dtekFirstHalf')}</span><span><b style="background:linear-gradient(90deg,var(--onc) 50%,var(--offc) 50%)"></b>${t('dtekSecondHalf')}</span><span><b style="outline:2px solid var(--text);outline-offset:-2px"></b>${t('dtekNowHour')}</span>${fact ? `<span><b style="background:repeating-linear-gradient(135deg,rgba(95,173,101,.9) 0 2px,transparent 2px 5px)"></b>${t('dtekWasOn')}</span><span><b style="background:repeating-linear-gradient(135deg,rgba(219,92,92,.9) 0 2px,transparent 2px 5px)"></b>${t('dtekWasOff')}</span>` : ''}<span><b style="background:repeating-linear-gradient(135deg,rgba(139,142,149,.4) 0 2px,transparent 2px 5px)"></b>${t('noData')}</span>${kyivTag}</div>`;
-  // on top: per shown queue, today's and tomorrow's outage windows as times; the 24-hour grid sits in Details
+  // on top: per shown queue, today's and tomorrow's outage windows as times (Kyiv)
   const clock = (k) => (k >= 1440 ? '24:00' : `${pad(Math.floor(k / 60))}:${pad(k % 60)}`);
   const dayRow = (q, d, text, label) => {
     const spans = (q.intervals || []).map((i) => [minOf(i.start, d), minOf(i.end, d)]).filter(([a, b]) => b > a);
@@ -2241,15 +2162,6 @@ function renderDtek(w, th, mainsOn, hist) {
   const link = doubtful && w.siteUrl ? ` <a href="${esc(w.siteUrl)}" target="_blank" rel="noopener noreferrer">${t('dtekSiteLink')}</a>` : '';
   const why = doubtful && !emergency ? t('dtekStaleWhy') : '';
   $('dtekGrid').innerHTML = (list ? `<div class="dlist${doubtful ? ' old' : ''}">${doubtful ? `<div>${t('dtekLastPlan')}</div>` : ''}${list}${kyivTag ? `<div>${kyivTag}</div>` : ''}</div>` : '') + (why || link ? `<div class="note">${why}${link}</div>` : '');
-  // what the hour cells' hover says of the past, as text: one stretch per state
-  if (fact && nowMin > 0) {
-    const word = { on: t('dtekWasOn'), off: t('dtekWasOff'), nd: t('noData') };
-    let past = '';
-    for (let k = 0, j; k < nowMin; k = j) { j = k; while (j < nowMin && fact[j] === fact[k]) j++; past += `<span>${t('dtekFact', { a: clock(k), b: clock(j), w: word[fact[k]] })}</span>`; }
-    grid += `<div class="dday"><span class="dim">${t('dtekSoFar')}</span>${past}</div>`;
-  }
-  $('dtekHours').innerHTML = grid;
-  $('dtekHours').onclick =(e) => { const b = e.target.closest('[data-day]'); if (b) { dtekDay = b.dataset.day; show(); } };
   $('dtekBody').innerHTML = s;
   $('dtekNote').textContent = notesText(w.notes, w.note);
 }
@@ -2261,7 +2173,7 @@ function show() {
   mpHoldFocus();
   // mains from the last reading, unknown when it is older than 10 minutes
   const last = lastRows && lastRows.length ? lastRows[lastRows.length - 1] : null;
-  renderDtek(lastNow.dtekWatcher, lastNow.thresholds, last && Date.now() - Date.parse(last.at) < 600000 ? last.mains ?? null : null, lastRows);
+  renderDtek(lastNow.dtekWatcher, lastNow.thresholds, last && Date.now() - Date.parse(last.at) < 600000 ? last.mains ?? null : null);
   { const l = mpView && $('ms-hibernate-l'); if (l) l.textContent = mpHibText(); }   // painted before the answer that names the level
   { const w = lastNow.dtekWatcher, raw = w && noteDetails(w.notes, w.note); if (raw) $('dtekNote').append(mpCopyDetails(raw)); }
   setupPaint();   // a saved station's first reading closes the setup card
@@ -2466,7 +2378,6 @@ function paintPlanChip(D) {
   if (pc.hidden !== !plan) pc.hidden = !plan;
 }
 var ecoTimer = null; // the eco countdown's one-second tick, stopped while the page is hidden
-var dtekDay = 'today'; // the DTEK tab picked: today or tomorrow
 var introChart = true; // the chart draws its lines in on the first paint and on a range switch, not on the minute repaint
 var cutsOpen = false; // the power cuts table lists every cut the stored history holds, not the last eight
 var rangePicked = false; // a range button pressed on this page: the chart keeps that range even for a silent station

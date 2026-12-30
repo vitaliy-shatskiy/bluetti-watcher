@@ -391,8 +391,8 @@ alerts below.
 - One HTML file embedded in the exe, no external libraries; charts from 1 hour to 30 days; fits a phone, Full HD and
   2K.
 - The outage schedule's banner checks the plan against the last reading (at most 10 minutes old): back before the
-  planned end = green, an unplanned outage = amber. Past hours show what happened, hatched over the plan. The battery
-  chart draws `planned` (section 11, rule 12) as striped bands.
+  planned end = green, an unplanned outage = amber. What happened and what was planned are
+  compared on the battery chart, which draws `planned` (section 11, rule 12) as striped bands.
 - The outage card says each thing once: `Details` repeats neither the queue, the outage nor the days shown above it. It
   keeps what they leave out: possible and unknown hours, the queue behind each interval of a set, the next planned
   outage while the banner speaks of another cut.

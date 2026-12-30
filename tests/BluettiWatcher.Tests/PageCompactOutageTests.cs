@@ -1,27 +1,27 @@
 namespace BluettiWatcher.Tests;
 
-/// <summary>The schedule card: a compact list of the outage windows on top, the 24-hour grid with its tabs and legend inside Details.</summary>
+/// <summary>The schedule card: a compact list of the outage windows on top, the rows of what it does not say inside Details.</summary>
 public sealed class PageCompactOutageTests
 {
     [Fact]
-    public void Compact_list_is_on_top_and_the_grid_sits_in_details()
+    public void Compact_list_is_on_top_and_no_hour_grid_repeats_it()
     {
-        // markup: the list above Details, the grid inside it before the detail rows; the card stays above the battery chart
+        // markup: the list above Details, the detail rows inside it; the card stays above the battery chart
         string page = PageI18nTests.Page();
         int list = page.IndexOf("id=\"dtekGrid\"", StringComparison.Ordinal), more = page.IndexOf("<details id=\"dtekMore\">", StringComparison.Ordinal);
-        int hours = page.IndexOf("id=\"dtekHours\"", StringComparison.Ordinal), body = page.IndexOf("id=\"dtekBody\"", StringComparison.Ordinal);
+        int body = page.IndexOf("id=\"dtekBody\"", StringComparison.Ordinal);
         int end = page.IndexOf("</details>", more, StringComparison.Ordinal), chart = page.IndexOf("data-i18n=\"batteryAndLoad\"", StringComparison.Ordinal);
-        Assert.True(list > 0 && list < more && more < hours && hours < body && body < end && page.IndexOf("id=\"dtekCard\"", StringComparison.Ordinal) < list && end < chart,
-            $"list {list}, details {more}, grid {hours}, rows {body}, details end {end}, chart {chart}");
+        Assert.True(list > 0 && list < more && more < body && body < end && page.IndexOf("id=\"dtekCard\"", StringComparison.Ordinal) < list && end < chart,
+            $"list {list}, details {more}, rows {body}, details end {end}, chart {chart}");
 
         var r = PageDtekBannerTests.RunDtek("""
             const w = Object.assign(W(), { queue: null, queues: ['GPV1.1', 'GPV4.1'], windows: [
               { queue: 'GPV1.1', today: '10:00-14:00, 22:00-00:00', tomorrow: 'no cuts', intervals: [iv(27, '10:00', '14:00'), { start: '2026-11-27T22:00:00+02:00', end: '2026-11-28T00:00:00+02:00', queues: ['GPV1.1'] }] },
               { queue: 'GPV4.1', today: '06:00-09:00', tomorrow: '', intervals: [iv(27, '06:00', '09:00', 'GPV4.1')] }] });
             const o = paint(w, null), one = paint(W(), null);
-            console.log(JSON.stringify({ list: o.dtekGrid.html, hours: o.dtekHours.html, single: one.dtekGrid.html }));
+            console.log(JSON.stringify({ list: o.dtekGrid.html, single: one.dtekGrid.html }));
             """);
-        string html = r.GetProperty("list").GetString()!, grid = r.GetProperty("hours").GetString()!, single = r.GetProperty("single").GetString()!;
+        string html = r.GetProperty("list").GetString()!, single = r.GetProperty("single").GetString()!;
         // per queue, today then tomorrow, times only; a window to midnight ends at 24:00
         string[] inOrder =
         [
@@ -36,14 +36,10 @@ public sealed class PageCompactOutageTests
             Assert.True(i >= 0, $"'{part}' not found after offset {at} in: {html}");
             at = i + part.Length;
         }
-        Assert.DoesNotContain("dgrid", html, StringComparison.Ordinal);
-        // one queue: no queue heading in the list (the grid in Details names it)
+        foreach (string gone in new[] { "dgrid", "dtekHours", "dtekTabs", "slegend", "dtekSoFar" }) Assert.DoesNotContain(gone, page, StringComparison.Ordinal);
+        // one queue: no queue heading in the list
         Assert.DoesNotContain("queue 1.1", single, StringComparison.Ordinal);
         Assert.Contains("dtekFromTo{\"a\":\"18:00\",\"b\":\"20:00\"}", single, StringComparison.Ordinal);
-        // the grid, its tabs and its legend now sit in Details
-        Assert.Contains("class=\"dgrid\"", grid, StringComparison.Ordinal);
-        Assert.Contains("id=\"dtekTabs\"", grid, StringComparison.Ordinal);
-        Assert.Contains("class=\"slegend\"", grid, StringComparison.Ordinal);
         var (en, uk) = PageI18nTests.Dictionaries(page.Replace("\r\n", "\n", StringComparison.Ordinal));
         Assert.True(en.Contains("outageDayNone") && uk.Contains("outageDayNone"));
     }

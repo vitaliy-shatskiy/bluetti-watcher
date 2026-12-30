@@ -201,7 +201,7 @@ A report helps: [station support](https://github.com/vitaliy-shatskiy/bluetti-wa
   schedule and a mode picked by hand still work. The cloud may stop working if BLUETTI changes its API.
   [Details](docs/design.md#4-cloud-fallback).
 - **Outage schedule** (off by default): the next planned outage and today's and tomorrow's outage windows for your
-  queue, a 24-hour grid under Details, the last 30 days of planned outages as striped bands on the battery chart. During
+  queue, the last 30 days of planned outages as striped bands on the battery chart. During
   a cut the card says until when the battery lasts and how much charge is left when mains returns. Turn it on with
   `"dtekWatcher": { "enabled": true, "queues": ["GPV1.1"] }`, or save a schedule address on the Settings card, under
   More settings (a schedule with several queues needs `queues` too). Two formats are read: the DTEK dataset (Kyiv
