@@ -183,7 +183,7 @@ public sealed class BrokerUpdateTests : IDisposable
             return V220;
         };
         Assert.Equal(0, (await Run()).Exit);
-        Assert.Equal(2, (await second!).Exit);
+        Assert.Equal((2, "another update is at work"), await second!);
         Assert.Equal("new", Text(Exe));
         Assert.Equal("old", Text(Old));
     }
@@ -209,7 +209,7 @@ public sealed class BrokerUpdateTests : IDisposable
         Put(Old, "older");
         await using (new FileStream(Old, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            Assert.Equal(2, (await Run()).Exit);
+            Assert.Equal((2, "a run of the exe replaced last is not over: try again in 2 minutes"), await Run());
         }
         Assert.Equal("old", Text(Exe));
         Assert.Equal("older", Text(Old));

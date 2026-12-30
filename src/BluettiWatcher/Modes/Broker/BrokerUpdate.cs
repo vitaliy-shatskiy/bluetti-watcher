@@ -35,15 +35,22 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
             var work = new DirectoryInfo(Work);
             work.Create(rights);
             work.SetAccessControl(rights);   // the installer resets the rights of a folder that is there already
-            // One update at a time: the open handle decides, and it goes with its process.
-            var one = new FileStream(Path.Combine(Work, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
-            await using (one) return await RefreshAsync(Path.Combine(profile, "AppData", "Local", "bluetti-watcher", "update"), ct);
+            await using var one = TakeLock();
+            if (one is null) return (CouldNotRun, "another update is at work");
+            return await RefreshAsync(Path.Combine(profile, "AppData", "Local", "bluetti-watcher", "update"), ct);
         }
         // NotSupportedException: the name led to a pipe or a device.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             return (CouldNotRun, $"{e.GetType().Name}: {e.Message}");
         }
+    }
+
+    /// <summary>One update at a time: the open handle decides, and it goes with its process. Null while another one has it.</summary>
+    private FileStream? TakeLock()
+    {
+        try { return new FileStream(Path.Combine(Work, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _ = e; return null; }   // the second: it is being deleted at this moment
     }
 
     private async Task<(int Exit, string Text)> RefreshAsync(string updateDir, CancellationToken ct)
