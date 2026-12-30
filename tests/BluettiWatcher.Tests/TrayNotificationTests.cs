@@ -43,6 +43,9 @@ public sealed class TrayNotificationTests : IDisposable
     [InlineData("action-failed", "Failures", "Action failed", "Error")]
     [InlineData("mode-refused", "Failures", "Mode refused", "Warning")]
     [InlineData(StateActions.GridHigh, "Faults", "Grid voltage high", "Warning")]
+    [InlineData("update-available", "Updates", "Update available", "Info")]
+    [InlineData("updated", "Updates", "Bluetti Watcher updated", "Info")]
+    [InlineData("update-failed", "Updates", "Update failed", "Warning")]
     public void Each_notified_event_maps_to_its_group_title_and_icon(string kind, string group, string title, string level)
     {
         var n = TrayNotices.FromEvent(kind, "battery 9 % - the flag says critical", 9);
@@ -168,6 +171,16 @@ public sealed class TrayNotificationTests : IDisposable
         Assert.Equal([NotificationKind.OverTemperature, NotificationKind.Faults, NotificationKind.OverTemperature], _view.Notices.Select(n => n.Kind));
     }
 
+    [Theory]
+    [InlineData("""{ "failures": false }""", 1)]   // a file of an older version: on
+    [InlineData("""{ "updates": false }""", 0)]
+    public void Updates_have_their_own_switch_and_are_on_without_the_key(string file, int shown)
+    {
+        File.WriteAllText(SettingsFile, file);
+        new TrayController(_view, Store()).OnEvent("update-available", "Bluetti Watcher 2.2.1 is out");
+        Assert.Equal(shown, _view.Notices.Count);
+    }
+
     [Fact]
     public void Over_temperature_has_its_own_switch()
     {
@@ -245,7 +258,7 @@ public sealed class TrayNotificationTests : IDisposable
     {
         var r = NotificationSettingsApi.Handle(Req("GET", null), Store(), Port);
         Assert.Equal(200, r.Status);
-        Assert.Equal("""{"enabled":true,"mains":true,"modeChanges":true,"lowBattery":true,"failures":true,"faults":true,"overTemperature":true}""", Encoding.UTF8.GetString(r.Body));
+        Assert.Equal("""{"enabled":true,"mains":true,"modeChanges":true,"lowBattery":true,"failures":true,"faults":true,"overTemperature":true,"updates":true}""", Encoding.UTF8.GetString(r.Body));
     }
 
     [Fact]
@@ -282,7 +295,7 @@ public sealed class TrayNotificationTests : IDisposable
     public void The_test_notice_shows_even_with_every_group_switched_off()
     {
         var store = Store();
-        using (var doc = JsonDocument.Parse("""{ "mains": false, "modeChanges": false, "lowBattery": false, "failures": false, "faults": false, "overTemperature": false }"""))
+        using (var doc = JsonDocument.Parse("""{ "mains": false, "modeChanges": false, "lowBattery": false, "failures": false, "faults": false, "overTemperature": false, "updates": false }"""))
             Assert.Null(store.Update(doc.RootElement));
         new TrayController(_view, store).SendTest();
         Assert.Equal("Test notification", Assert.Single(_view.Notices).Title);

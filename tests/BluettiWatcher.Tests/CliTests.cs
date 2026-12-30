@@ -29,7 +29,16 @@ public sealed class CliTests
         Assert.Equal(CliAction.Run, Cli.Parse(["--dry-run", "--port", "18999"]).Action);
         Assert.Equal(CliAction.Version, Cli.Parse(["--version"]).Action);
         Assert.Equal(CliAction.CloudLogin, Cli.Parse(["--cloud-login", "--data-dir", "x"]).Action);
+        Assert.Equal(CliAction.BrokerUpdate, Cli.Parse(["--broker-update"]).Action);
     }
+
+    // it runs elevated: no path, version or folder is taken from the line
+    [Theory]
+    [InlineData("--broker-update", "2.2.1")]
+    [InlineData("--broker-update", "--data-dir", "x")]
+    [InlineData("--port", "18999", "--broker-update")]
+    public void The_broker_update_takes_no_argument(params string[] args) =>
+        Assert.Equal(CliAction.Error, Cli.Parse(args).Action);
 
     [Theory]
     [InlineData("--config")]

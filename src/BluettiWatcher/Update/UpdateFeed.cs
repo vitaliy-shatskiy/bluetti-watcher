@@ -11,7 +11,7 @@ internal sealed class UpdateFeed : IDisposable
 {
     private const string Repository = "https://github.com/vitaliy-shatskiy/bluetti-watcher";
     private const int MaxRedirects = 5;
-    private const int MaxUpdateJson = 64 * 1024;
+    internal const int MaxUpdateJson = 64 * 1024;
     internal static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan DownloadLimit = TimeSpan.FromMinutes(10);
 

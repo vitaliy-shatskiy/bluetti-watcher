@@ -33,6 +33,9 @@ internal static class TrayNotices
             "hibernate-warning" => Make(NotificationKind.LowBattery, "The PC will hibernate", Sentence(detail), NoticeLevel.Error),
             "action-failed" => Make(NotificationKind.Failures, "Action failed", detail, NoticeLevel.Error),
             "mode-refused" => Make(NotificationKind.Failures, "Mode refused", detail, NoticeLevel.Warning),
+            Update.UpdateService.AvailableEvent => Make(NotificationKind.Updates, "Update available", Sentence(detail), NoticeLevel.Info),
+            Update.UpdateService.UpdatedEvent => Make(NotificationKind.Updates, "Bluetti Watcher updated", Sentence(detail), NoticeLevel.Info),
+            Update.UpdateService.FailedEvent => Make(NotificationKind.Updates, "Update failed", Sentence(detail), NoticeLevel.Warning),
             StateActions.GridHigh => Make(NotificationKind.Faults, "Grid voltage high", Sentence(detail), NoticeLevel.Warning),
             _ => null,
         };

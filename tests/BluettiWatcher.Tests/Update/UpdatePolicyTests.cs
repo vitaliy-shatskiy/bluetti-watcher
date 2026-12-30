@@ -97,7 +97,8 @@ public sealed class UpdatePolicyTests
     public void Unconfirmed_NotTheLatestAnyMore_IsWithdrawn()
     {
         Assert.Null(UpdatePolicy.Unconfirmed(V221, Found(V221)));
-        Assert.Equal("withdrawn", UpdatePolicy.Unconfirmed(V221, Found(V230))!.Code);
+        Assert.Null(UpdatePolicy.Unconfirmed(V221, Found(V230)));   // a newer one came out since: the press installs that
+        Assert.Equal("withdrawn", UpdatePolicy.Unconfirmed(V230, Found(V221))!.Code);
         Assert.Equal("withdrawn", UpdatePolicy.Unconfirmed(V221, new FeedAnswer.NoRelease())!.Code);
         Assert.Equal("download-failed", UpdatePolicy.Unconfirmed(V221, new FeedAnswer.NoAnswer("HTTP 502"))!.Code);
         Assert.Equal("bad-signature", UpdatePolicy.Unconfirmed(V221, new FeedAnswer.Refused(new PageNote("bad-signature", "")))!.Code);

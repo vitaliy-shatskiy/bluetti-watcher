@@ -139,6 +139,8 @@ internal sealed class StationConfig
     public bool TrimWorkingSet { get; set; } = true;
     /// <summary>The notification-area icon and the Windows notifications (README, Using it); false or <c>--no-tray</c> = none.</summary>
     public bool Tray { get; set; } = true;
+    /// <summary>The daily look for a newer release on GitHub, and with it the update from the page; false = no request at all.</summary>
+    public bool UpdateCheck { get; set; } = true;
 
     /// <summary>
     /// A hibernation during a cut arms the wake task this many minutes ahead (10 to 1440); 0 = off, the default until the

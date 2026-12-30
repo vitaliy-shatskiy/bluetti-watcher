@@ -11,7 +11,7 @@ using BluettiWatcher.Tray;
 
 // Command line: see Cli.Usage (--help). The service prints nothing (it logs to service.log); every other command prints
 // into the terminal it was started from.
-// Exit: 0 stopped (or token saved, help, version) · 1 the login failed · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0.
+// Exit: 0 stopped (or token saved, help, version) · 1 the login failed, or the broker refused · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0.
 using var console = ConsoleOut.Attach();
 var outcome = await Cli.ExecuteAsync(args, Console.Out, Console.Error, async cfg =>
 {
@@ -116,12 +116,15 @@ static BluettiWatcher.Modes.Broker.BrokerStatus BrokerState() => BluettiWatcher.
 // The catalogue's discovery takes seconds: built at start, so the page's first ask is answered at once.
 var modesApi = modes is null ? null : new ModesApi(config, modes);
 modesApi?.WarmCatalogue();
+// The program's own update: its own task beside the poll loop; off (no request) with updateCheck false and in a dry run.
+using var updateFeed = new BluettiWatcher.Update.UpdateFeed(time);
+using var updates = ProgramSteps.CreateUpdates(config, service, updateFeed, runner, store, time, Log);
 var api = new StationApi(config, service, store, time, started, dtek, Log, () => bluetooth.StationEncrypted, () => bluetooth.BluetoothStalled,
         () =>
         {
             using var planSwitch = new BluettiWatcher.PowerMode.PowerModeSwitch([.. BluettiWatcher.PowerMode.PowerModeSwitch.ProcessEnvironment(), .. config.PowerModeEnvironment], TextWriter.Null);
             return planSwitch.ActivePlan();
-        }, account, bluetooth.StationBlocks, modesApi, notificationSettings, BrokerState, new SetupApi(config, service, sources, Log, scan, store, bluetooth, cloud));
+        }, account, bluetooth.StationBlocks, modesApi, notificationSettings, BrokerState, new SetupApi(config, service, sources, Log, scan, store, bluetooth, cloud), updates);
 // The notification-area icon and the notifications: a thread of this process, only in an interactive session (README, Using it).
 using var trayHost = ProgramSteps.StartTray(config, modes, service, time, Log);
 var tray = ProgramSteps.TrayOf(trayHost, notificationSettings);
@@ -143,14 +146,16 @@ Log(ProgramSteps.StartedLine(config));
 var serving = http.RunAsync(stop.Token);
 var scheduleReads = dtek.RunAsync(stop.Token);
 var historyRuns = backfill.RunAsync(stop.Token);
+var updateRuns = updates.RunAsync(stop.Token);
 // The token is refreshed once a day while the source allows the cloud, even when Bluetooth answers (design.md §4 AC11).
 var keepAlive = cloud.RunKeepAliveAsync(stop.Token);
 // A page choice applies when it is saved, never after a station read that is still running.
 var presses = service.RunPressesAsync(stop.Token);
-await ProgramSteps.RunLoopAsync(config, service, time, dtek, backfill, ShowTray, Log, stop.Token);
+await ProgramSteps.RunLoopAsync(config, service, time, dtek, backfill, updates, ShowTray, Log, stop.Token);
 await serving;
 await scheduleReads;
 await historyRuns;
+await updateRuns;
 await keepAlive;
 try { await presses; }
 catch (OperationCanceledException) { /* the press loop ends with the stop */ }
@@ -226,11 +231,22 @@ namespace BluettiWatcher
                 addEvent, log, config.DryRun).RunAsync(ct);
         }
 
+        /// <summary>The update looks at what the service has already: the last accepted reading and the next planned outage.</summary>
+        public static BluettiWatcher.Update.UpdateService CreateUpdates(StationConfig config, StationService service, BluettiWatcher.Update.UpdateFeed feed, ProcessRunner runner, StationStore store, TimeProvider time, Action<string> log)
+        {
+            var running = typeof(StationService).Assembly.GetName().Version ?? new Version(0, 0, 0);
+            return new BluettiWatcher.Update.UpdateService(config, running, () => (service.LastAccepted, service.LastAcceptedAt, service.NextCut?.Invoke()),
+                feed, new BluettiWatcher.Update.UpdateInstaller(config, runner, log),
+                new BluettiWatcher.Update.BrokerRefresh(running, () => BluettiWatcher.Modes.Broker.BrokerVersion.Read(BluettiWatcher.Modes.Broker.BrokerPaths.Default),
+                    BluettiWatcher.Update.BrokerRefresh.ElevateAsync, time, log),
+                (kind, detail) => store.AddEvent(time.GetLocalNow(), kind, detail), time, log);
+        }
+
         public static string StartedLine(StationConfig config) =>
             $"Bluetti Watcher started: http://127.0.0.1:{config.Port}/ · source {config.SourceName}{(config.PageSource is null && config.PageEnabled is null ? "" : " (set on the page)")} · reader {(config.CloudOnly ? "cloud only" : "Bluetooth")} · data {config.DataDir}{(config.CloudOn ? " · cloud fallback" : "")}{(config.DryRun ? " · DRY RUN" : "")}";
 
         /// <summary>The service loop: polls on its schedule, applies page choices, redraws the tray; ends with the stop.</summary>
-        public static async Task RunLoopAsync(StationConfig config, StationService service, TimeProvider time, DtekWatcherGuard dtek, CloudBackfill backfill,
+        public static async Task RunLoopAsync(StationConfig config, StationService service, TimeProvider time, DtekWatcherGuard dtek, CloudBackfill backfill, BluettiWatcher.Update.UpdateService updates,
             Action showTray, Action<string> log, CancellationToken stop)
         {
             long lastCompact = time.GetTimestamp();
@@ -250,6 +266,7 @@ namespace BluettiWatcher
                         schedule.Next(delay);
                         dtek.AfterPoll(service.State);   // the finished cut goes to the queue search; nothing comes back
                         backfill.AfterPoll(service.LastAcceptedAt);   // a gap that just ended wakes the back-fill
+                        updates.AfterPoll();   // judged from the saved times after each reading, in its own task
                         // Between polls the process keeps only what it holds: the garbage of the poll and of the page's requests goes back
                         // to Windows (a workstation gen0 budget is sized from the CPU cache, tens of MB, and the exe takes no DOTNET_GC* variable).
                         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
