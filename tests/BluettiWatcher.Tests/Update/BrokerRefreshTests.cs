@@ -60,11 +60,17 @@ public sealed class BrokerRefreshTests : IDisposable
         Directory.CreateDirectory(_desk.InUpdate("2.2.1"));
         UpdateDesk.Put(_desk.InUpdate("2.2.1", "update.json"), "{}");
         UpdateDesk.Put(_desk.InUpdate("2.2.1", "bw.zip"), "");
-        _desk.Elevate = _ => Task.FromResult(0);
+        Directory.CreateDirectory(_desk.InUpdate("2.3.0"));   // of an update that failed: the command would take the highest
+        _desk.Elevate = _ =>
+        {
+            Assert.Equal([_desk.InUpdate("2.2.1")], Directory.GetDirectories(_desk.InUpdate()));
+            return Task.FromResult(0);
+        };
         var service = _desk.Start("2.2.1");
         Assert.Null(service.PressBroker());
         await service.PassAsync(CancellationToken.None);
         Assert.Equal(0, _desk.Requests);
+        Assert.Null(Seen(service).Problem);
     }
 
     [Fact]

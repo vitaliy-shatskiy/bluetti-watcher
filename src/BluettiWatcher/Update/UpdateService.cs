@@ -508,8 +508,13 @@ internal sealed class UpdateService : IDisposable
     /// <summary>The signed zip of the running version for the broker: the one the update left, else downloaded (a hand-run installation leaves none).</summary>
     private async Task<PageNote?> RunningZipAsync(CancellationToken ct)
     {
-        if (_installer.HasZip(_running)) return null;
+        // The elevated command takes the highest version it finds: a failed update's folder must not be that one.
+        var others = _installer.Leftovers(_running, brokerDone: false);
+        bool there = _installer.HasZip(_running);
+        if (there && others.Count == 0) return null;
         if (await TaskInTheWayAsync(_running, ct) is { } busy) return busy;
+        _installer.Remove(others);
+        if (there) return null;
         return await AskAsync(UpdateStep.None, ct) switch
         {
             null => Disk(),
