@@ -19,11 +19,23 @@ public sealed class BrokerVersionTests
     public void Check_OwnAndBrokerVersion_NameTheState(string own, string? broker, string state) =>
         Assert.Equal(state, BrokerVersion.Check(Version.Parse(own), broker is null ? null : Version.Parse(broker)).State);
 
-    [Fact]
-    public void Check_StaleBroker_TellsTheElevatedStep()
+    // 2.2.0 is the first broker that can replace itself: an older one needs the installer, whatever the service is
+    [Theory]
+    [InlineData("1.8.0", "1.7.0", "run install.ps1 -Broker -Apply in an elevated shell")]
+    [InlineData("2.2.1", "2.1.9.0", "run install.ps1 -Broker -Apply in an elevated shell")]
+    [InlineData("2.2.1.0", "2.2.0", "press \"Update the helper\" in the page's settings")]
+    public void Check_StaleBroker_TellsTheStepItKnows(string own, string broker, string step)
     {
-        var s = BrokerVersion.Check(new Version(1, 8, 0), new Version(1, 7, 0));
-        Assert.Contains("install.ps1 -Broker -Apply", s.Problem, StringComparison.Ordinal);
+        Version mine = Version.Parse(own), theirs = Version.Parse(broker);
+        Assert.Equal($"the admin broker is {theirs.ToString(3)}, older than the service ({mine.ToString(3)}): {step}", BrokerVersion.Check(mine, theirs).Problem);
+    }
+
+    // the text sends the user to a button: it carries the button's own label
+    [Fact]
+    public void Check_StaleBroker_NamesTheButtonAsThePageHasIt()
+    {
+        using var page = new StreamReader(typeof(StationApi).Assembly.GetManifestResourceStream("station.html")!);
+        Assert.Contains("upBrokerGo: \"Update the helper\"", page.ReadToEnd(), StringComparison.Ordinal);
     }
 
     [Fact]
