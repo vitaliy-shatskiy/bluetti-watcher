@@ -2,31 +2,48 @@
 release.ps1 - cut a release from main: DRY RUN by default, prints each check and what -Push would do, changes nothing.
 
   pwsh -NoProfile -File tools/release.ps1           dry run: the checks, then what would happen
-  pwsh -NoProfile -File tools/release.ps1 -Push     tag, push the tag, wait for the release, verify it
+  pwsh -NoProfile -File tools/release.ps1 -Push     tag, push the tag, wait for the release, verify it, sign it
+  pwsh -NoProfile -File tools/release.ps1 -SignOnly verify and sign the release of a tag that exists already
 
-Checks (both modes): the branch is main, the tree is clean (untracked files count), HEAD is origin/main after a fetch,
-the version in src/BluettiWatcher/BluettiWatcher.csproj has its "## [X.Y.Z] - YYYY-MM-DD" section in CHANGELOG.md (the
-release notes are that section), and the tag vX.Y.Z exists neither here nor on origin.
+Checks (dry run and -Push): the branch is main, the tree is clean (untracked files count), HEAD is origin/main after a
+fetch, the version in src/BluettiWatcher/BluettiWatcher.csproj has its "## [X.Y.Z] - YYYY-MM-DD" section in CHANGELOG.md
+(the release notes are that section), and the tag vX.Y.Z exists neither here nor on origin.
 
 -Push, only when every check passed: the annotated tag vX.Y.Z on HEAD, pushed to origin (that starts release.yml); the
-release.yml run for HEAD watched to its end (gh run watch); the release's zip and its .sha256 downloaded (gh release
-download), the hash compared, the zip unpacked into a temp folder and its install.ps1 run as a dry run (it reads this
-PC's install and changes nothing). Needs gh, signed in.
+release.yml run for HEAD watched to its end (gh run watch); then the release is verified and signed:
+  1. its zip and .sha256 downloaded (gh release download), the hash compared;
+  2. the zip's GitHub build attestation: made in this repository by release.yml from the tagged commit;
+  3. the zip unpacked into a temp folder, its scripts compared with the tagged commit's;
+  4. its install.ps1 run as a dry run (it reads this PC's install and changes nothing); nothing of the zip runs earlier;
+  5. update.json written, signed (tools/update-sign.ps1) and uploaded to the release. A release without it is offered by
+     no installed service.
+-SignOnly does those five steps for the tag of the csproj's version, when the run or a step after it failed. It wants a
+clean tree at the tagged commit (git switch --detach vX.Y.Z). Safe to repeat: an update.json that this key signed for
+this zip stays, with its date.
 
-Exit: 0 every check passed (and with -Push the release is verified) · 1 a check failed · 2 could not run (no git, no
-gh or not signed in, the fetch failed, no version in the csproj).
+Both need gh, signed in, and the private key in BLUETTI_UPDATE_KEY, its public half a constant of
+src/BluettiWatcher/Update/UpdateKeys.cs; without it -Push stops before it tags. The key is taken out of the environment
+first: no program started here gets it. A dry run with a key set says which constant it belongs to.
+
+Exit: 0 every check passed (with -Push and -SignOnly the release is verified and signed) · 1 a check failed · 2 could not
+run (no git, no gh or not signed in, no usable key, the fetch failed, no version in the csproj).
 #>
 [CmdletBinding()]
 param(
     [switch] $Push,
+    [switch] $SignOnly,
     [string] $Repo = (Split-Path -Parent $PSScriptRoot),
+    # The repository the exe asks for updates; named in every gh call, whatever gh's own default is.
+    [string] $GitHubRepo = 'vitaliy-shatskiy/bluetti-watcher',
     [string] $Remote = 'origin',
     [string] $Branch = 'main',
     [int] $FindRunSec = 120
 )
 $ErrorActionPreference = 'Stop'
 $script:failed = 0
-$script:pushed = $false
+$script:tagged = $false
+$keyText = $env:BLUETTI_UPDATE_KEY
+Remove-Item -LiteralPath env:BLUETTI_UPDATE_KEY -ErrorAction Ignore
 
 function Write-Check([bool] $ok, [string] $text) {
     if ($ok) { Write-Output "ok    $text" } else { $script:failed++; Write-Output "FAIL  $text" }
@@ -47,7 +64,10 @@ function Invoke-Gh {
 }
 
 # ---- what this run needs before any check
+if ($Push -and $SignOnly) { Stop-Release 2 'COULD NOT RUN: -Push signs too; -SignOnly is for a tag that exists already' }
+$acts = $Push -or $SignOnly
 try {
+    . (Join-Path $PSScriptRoot 'update-sign.ps1')
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Stop-Release 2 'COULD NOT RUN: git is not on PATH' }
     if ((Invoke-Git rev-parse --is-inside-work-tree).Text -ne 'true') { Stop-Release 2 "COULD NOT RUN: $Repo is not a git checkout" }
     $csproj = Join-Path $Repo 'src\BluettiWatcher\BluettiWatcher.csproj'
@@ -56,89 +76,153 @@ try {
     if (-not $m -or -not $m.Success) { Stop-Release 2 "COULD NOT RUN: no <Version>X.Y.Z</Version> in $csproj" }
     $version = $m.Groups[1].Value
     $tag = "v$version"
-    if ($Push) {
-        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Stop-Release 2 'COULD NOT RUN: gh is not on PATH (-Push watches the release run and downloads the release)' }
+    if ($acts) {
+        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Stop-Release 2 'COULD NOT RUN: gh is not on PATH (it watches the release run, downloads the release and uploads update.json)' }
         $auth = Invoke-Gh auth status
         if ($auth.Code -ne 0) { Stop-Release 2 "COULD NOT RUN: gh is not signed in ($($auth.Out | Select-Object -First 1))" }
+    }
+    if ($acts -or $keyText) {
+        $key = Open-UpdateKey $keyText
+        $keysFile = Join-Path $Repo 'src\BluettiWatcher\Update\UpdateKeys.cs'
+        $keyName = Get-UpdateKeyName $key $keysFile
+        if (-not $keyName) { Stop-Release 2 "COULD NOT RUN: the key in BLUETTI_UPDATE_KEY is neither Current nor Spare of ${keysFile}: no installed service would accept its signature" }
     }
     $fetch = Invoke-Git fetch --quiet --tags $Remote $Branch
     if ($fetch.Code -ne 0) { Stop-Release 2 "COULD NOT RUN: git fetch $Remote $Branch failed: $($fetch.Text)" }
 }
 catch { Stop-Release 2 "COULD NOT RUN: $($_.Exception.Message)" }
 
-# ---- the checks (both modes)
+# ---- the checks
 Write-Output "release: version $version (tag $tag) from $csproj"
-$branchNow = (Invoke-Git rev-parse --abbrev-ref HEAD).Text
-Write-Check ($branchNow -ceq $Branch) "on the branch $Branch$(if ($branchNow -cne $Branch) { " (HEAD is on $branchNow)" })"
+if ($keyName) { Write-Output "ok    the key in BLUETTI_UPDATE_KEY is $keyName of UpdateKeys.cs" }
 $dirty = (Invoke-Git status --porcelain --untracked-files=all).Out | Where-Object { $_ }
 Write-Check (-not $dirty) "the tree is clean$(if ($dirty) { " ($(@($dirty).Count) changed or untracked: $((@($dirty) | Select-Object -First 3) -join '; '))" })"
 $head = (Invoke-Git rev-parse HEAD).Text
-$upstream = Invoke-Git rev-parse "refs/remotes/$Remote/$Branch"
-Write-Check ($upstream.Code -eq 0 -and $upstream.Text -eq $head) "HEAD $($head.Substring(0, [Math]::Min(7, $head.Length))) is $Remote/$Branch$(if ($upstream.Code -ne 0) { ' (no such remote branch)' } elseif ($upstream.Text -ne $head) { " (that is $($upstream.Text.Substring(0, 7)): pull or push first)" })"
-$section = if (Test-Path -LiteralPath $changelog) { [regex]::IsMatch([IO.File]::ReadAllText($changelog), "(?m)^## \[$([regex]::Escape($version))\] - \d{4}-\d{2}-\d{2}\s*$") } else { $false }
-Write-Check $section "CHANGELOG.md has the section ## [$version] - <date>"
-$localTag = (Invoke-Git rev-parse -q --verify "refs/tags/$tag").Code -eq 0
-$remoteTags = Invoke-Git ls-remote --tags $Remote "refs/tags/$tag"
+$local = Invoke-Git rev-parse -q --verify "refs/tags/$tag^{commit}"
+$localTag = $local.Code -eq 0
+# An annotated tag has two lines: the tag's own object, then (^{}) the commit it names.
+$remoteTags = Invoke-Git ls-remote --tags $Remote "refs/tags/$tag" "refs/tags/$tag^{}"
 if ($remoteTags.Code -ne 0) { Stop-Release 2 "COULD NOT RUN: git ls-remote $Remote failed: $($remoteTags.Text)" }
 $remoteTag = [bool]$remoteTags.Text
-Write-Check (-not $localTag -and -not $remoteTag) "the tag $tag is new$(if ($localTag -or $remoteTag) { " (it exists $(@($(if ($localTag) { 'here' }), $(if ($remoteTag) { "on $Remote" }) | Where-Object { $_ }) -join ' and '): bump the version)" })"
 
-if (-not $Push) {
+if ($SignOnly) {
+    $remoteCommit = "$($remoteTags.Out | Where-Object { $_ -match '^[0-9a-f]{40,}\t' } | Select-Object -Last 1)".Split("`t")[0]
+    Write-Check ($localTag -and $local.Text -ceq $remoteCommit) "the tag $tag is one commit here and on $Remote$(if (-not $localTag -or -not $remoteTag) { " (it is missing $(if ($localTag) { "on $Remote" } else { 'here' }))" })"
+    Write-Check ($localTag -and $local.Text -ceq $head) "HEAD is the commit of $tag$(if ($localTag -and $local.Text -cne $head) { " (git switch --detach $tag)" })"
+}
+else {
+    $branchNow = (Invoke-Git rev-parse --abbrev-ref HEAD).Text
+    Write-Check ($branchNow -ceq $Branch) "on the branch $Branch$(if ($branchNow -cne $Branch) { " (HEAD is on $branchNow)" })"
+    $upstream = Invoke-Git rev-parse "refs/remotes/$Remote/$Branch"
+    Write-Check ($upstream.Code -eq 0 -and $upstream.Text -eq $head) "HEAD $($head.Substring(0, [Math]::Min(7, $head.Length))) is $Remote/$Branch$(if ($upstream.Code -ne 0) { ' (no such remote branch)' } elseif ($upstream.Text -ne $head) { " (that is $($upstream.Text.Substring(0, 7)): pull or push first)" })"
+    $section = if (Test-Path -LiteralPath $changelog) { [regex]::IsMatch([IO.File]::ReadAllText($changelog), "(?m)^## \[$([regex]::Escape($version))\] - \d{4}-\d{2}-\d{2}\s*$") } else { $false }
+    Write-Check $section "CHANGELOG.md has the section ## [$version] - <date>"
+    Write-Check (-not $localTag -and -not $remoteTag) "the tag $tag is new$(if ($localTag -or $remoteTag) { " (it exists $(@($(if ($localTag) { 'here' }), $(if ($remoteTag) { "on $Remote" }) | Where-Object { $_ }) -join ' and '): bump the version)" })"
+}
+
+if (-not $acts) {
     Write-Output "would tag $tag (annotated) on $head and push it to ${Remote}: release.yml builds and publishes the release"
     Write-Output 'would watch the release.yml run for that commit to its end (gh run watch)'
-    Write-Output "would download bluetti-watcher-$version-win-x64.zip and its .sha256 (gh release download $tag), compare the hash, unpack it and run its install.ps1 as a dry run"
+    Write-Output "would download bluetti-watcher-$version-win-x64.zip and its .sha256 (gh release download $tag), compare the hash and check the zip's build attestation"
+    Write-Output "would unpack it, compare its scripts with that commit's and run its install.ps1 as a dry run"
+    Write-Output "would sign update.json and upload it to the release$(if (-not $keyName) { ' (-Push needs the private key in BLUETTI_UPDATE_KEY; none is set)' })"
     Write-Output "dry run: nothing changed.$(if (-not $script:failed) { ' Run with -Push to release.' })"
     exit $(if ($script:failed) { 1 } else { 0 })
 }
-if ($script:failed) { Stop-Release 1 "$script:failed check(s) failed: nothing was tagged or pushed" }
+if ($script:failed) { Stop-Release 1 "$script:failed check(s) failed: nothing was $(if ($Push) { 'tagged or pushed' } else { 'signed or uploaded' })" }
 
-# ---- -Push: from here a failure is a failed release (1), never "did not run"
-$work = Join-Path ([IO.Path]::GetTempPath()) ("bluetti-watcher-release-$version-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-try {
-    $made = Invoke-Git tag -a $tag -m "Bluetti Watcher $version"
+# ---- -Push and -SignOnly: with the tag out a failure is a failed release (1), never "did not run"
+$repeat = "(once that is settled: tools/release.ps1 -SignOnly)"
+
+# The tag pushed and its release.yml run watched to the end.
+function Start-ReleaseRun {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'the script is a dry run without -Push')]
+    param()
+    $made = Invoke-Git tag -a $tag -m "Bluetti Watcher $version" $head
     if ($made.Code -ne 0) { Stop-Release 1 "git tag $tag failed: $($made.Text)" }
     $sent = Invoke-Git push $Remote "refs/tags/$tag"
     if ($sent.Code -ne 0) { Stop-Release 1 "git push $Remote $tag failed: $($sent.Text) (the local tag stays; delete it with git tag -d $tag)" }
-    $script:pushed = $true
+    $script:tagged = $true
     Write-Output "do    tagged $tag on $head and pushed it to $Remote"
 
     # The run appears a few seconds after the push: found by the tagged commit, bounded.
     $deadline = [DateTime]::UtcNow.AddSeconds($FindRunSec)
     $runId = $null
     while (-not $runId) {
-        $list = Invoke-Gh run list --workflow release.yml --event push --limit 20 --json 'databaseId,headSha'
+        $list = Invoke-Gh run list --repo $GitHubRepo --workflow release.yml --event push --limit 20 --json 'databaseId,headSha'
         if ($list.Code -eq 0 -and $list.Text) { $runId = @($list.Text | ConvertFrom-Json | Where-Object { $_.headSha -eq $head } | Select-Object -First 1 -ExpandProperty databaseId) | Select-Object -First 1 }
         if ($runId) { break }
-        if ([DateTime]::UtcNow -ge $deadline) { Stop-Release 1 "no release.yml run for $head within $FindRunSec s (gh run list: $($list.Text))" }
+        if ([DateTime]::UtcNow -ge $deadline) { Stop-Release 1 "no release.yml run for $head within $FindRunSec s (gh run list: $($list.Text)) $repeat" }
         Start-Sleep -Seconds 5
     }
     Write-Output "do    watching the release.yml run $runId"
-    $watch = Invoke-Gh run watch $runId --exit-status --interval 30
-    if ($watch.Code -ne 0) { Stop-Release 1 "the release.yml run $runId failed (gh run view $runId --log-failed): $(@($watch.Out) | Select-Object -Last 3)" }
+    $watch = Invoke-Gh run watch $runId --repo $GitHubRepo --exit-status --interval 30
+    if ($watch.Code -ne 0) { Stop-Release 1 "the release.yml run $runId failed (gh run view $runId --log-failed): $(@($watch.Out) | Select-Object -Last 3) $repeat" }
     Write-Output "ok    the release.yml run $runId passed"
+}
 
-    $null = New-Item -ItemType Directory -Path $work
-    $got = Invoke-Gh release download $tag --pattern '*.zip' --pattern '*.zip.sha256' --dir $work
-    if ($got.Code -ne 0) { Stop-Release 1 "gh release download $tag failed: $($got.Text)" }
-    $zip = @(Get-ChildItem -LiteralPath $work -Filter '*.zip' -File)
+# The release's zip into $work, proven to be the build of the tagged commit; $zip is its file.
+function Test-ReleaseZip {
+    # update.json is there after an earlier signing only: gh fails when no pattern matches, not when one does not.
+    $got = Invoke-Gh release download $tag --repo $GitHubRepo --pattern '*.zip' --pattern '*.zip.sha256' --pattern update.json --dir $work
+    if ($got.Code -ne 0) { Stop-Release 1 "gh release download $tag failed: $($got.Text) $repeat" }
+    $zips = @(Get-ChildItem -LiteralPath $work -Filter '*.zip' -File)
     $sum = @(Get-ChildItem -LiteralPath $work -Filter '*.zip.sha256' -File)
-    if ($zip.Count -ne 1 -or $sum.Count -ne 1) { Stop-Release 1 "the release $tag must carry one zip and one .sha256; it has $($zip.Count) and $($sum.Count)" }
+    if ($zips.Count -ne 1 -or $sum.Count -ne 1) { Stop-Release 1 "the release $tag must carry one zip and one .sha256; it has $($zips.Count) and $($sum.Count)" }
+    $script:zip = $zips[0]
+    if ($zip.Name -cne "bluetti-watcher-$version-win-x64.zip") { Stop-Release 1 "the zip of $tag is named $($zip.Name), not bluetti-watcher-$version-win-x64.zip" }
     $want = ([IO.File]::ReadAllText($sum[0].FullName).Trim() -split '\s+')[0].ToLowerInvariant()
-    $have = (Get-FileHash -LiteralPath $zip[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($want -ne $have) { Stop-Release 1 "the hash of $($zip[0].Name) is $have, its .sha256 says $want" }
-    Write-Output "ok    $($zip[0].Name) matches its .sha256 ($have)"
+    $have = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($want -ne $have) { Stop-Release 1 "the hash of $($zip.Name) is $have, its .sha256 says $want" }
+    Write-Output "ok    $($zip.Name) matches its .sha256 ($have)"
 
+    $vouched = Invoke-Gh attestation verify $zip.FullName --repo $GitHubRepo --signer-workflow "$GitHubRepo/.github/workflows/release.yml" --source-digest $head --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+    if ($vouched.Code -ne 0) { Stop-Release 1 "no valid build attestation of $($zip.Name) by release.yml of $GitHubRepo for ${head}: $($vouched.Text)" }
+    Write-Output "ok    the build attestation names $GitHubRepo, release.yml and $head"
+}
+
+# The unpacked release: the commit's own scripts, and an installer that runs.
+function Test-ReleaseScripts {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'all of them')]
+    param()
     $pkg = Join-Path $work 'pkg'
-    Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $pkg
+    # .NET refuses an entry that leads out of the folder.
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $pkg)
+    $foreign = @(Get-ForeignReleaseFile $pkg $Repo $head)
+    if ($foreign) { Stop-Release 1 "$($zip.Name) holds files that are not those of ${tag}: $($foreign -join ', '); nothing of it was run" }
+    Write-Output "ok    the scripts of $($zip.Name) are those of $tag"
     $installer = Join-Path $pkg 'install.ps1'
-    if (-not (Test-Path -LiteralPath $installer)) { Stop-Release 1 "no install.ps1 in $($zip[0].Name)" }
+    if (-not (Test-Path -LiteralPath $installer)) { Stop-Release 1 "no install.ps1 in $($zip.Name)" }
     $PSNativeCommandUseErrorActionPreference = $false
     $dry = @(& pwsh -NoProfile -NonInteractive -File $installer 2>&1 | ForEach-Object { "$_" })
     $dryCode = $LASTEXITCODE
     $dry | ForEach-Object { Write-Output "      install: $_" }
     if ($dryCode -ne 0) { Stop-Release 1 "the release's install.ps1 dry run exited $dryCode" }
-    Write-Output "release: $tag is out and verified (gh release view $tag)"
+}
+
+# update.json signed and uploaded, unless the release has the one this key signed for this zip.
+function Add-ReleaseSignature {
+    $manifest = Join-Path $work 'update.json'
+    if ((Test-Path -LiteralPath $manifest) -and (Test-UpdateManifest $manifest $zip.FullName $version $key)) {
+        Write-Output "ok    the release's update.json is signed with this key for this zip already: it stays"
+        return
+    }
+    New-UpdateManifest -Zip $zip.FullName -Version $version -Out $manifest -Key $key
+    $up = Invoke-Gh release upload $tag $manifest --clobber --repo $GitHubRepo
+    if ($up.Code -ne 0) { Stop-Release 1 "the upload of update.json to $tag failed: $($up.Text) $repeat" }
+    Write-Output "do    signed update.json ($keyName) and uploaded it to $tag"
+}
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ("bluetti-watcher-release-$version-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    if ($Push) { Start-ReleaseRun }
+    $script:tagged = $true
+    $null = New-Item -ItemType Directory -Path $work
+    Test-ReleaseZip
+    Test-ReleaseScripts
+    Add-ReleaseSignature
+    Write-Output "release: $tag is out, verified and signed (gh release view $tag)"
     exit 0
 }
-catch { Stop-Release $(if ($script:pushed) { 1 } else { 2 }) "$(if ($script:pushed) { "FAILED after the push of ${tag}: " } else { 'COULD NOT RUN: ' })$($_.Exception.Message)" }
+catch { Stop-Release $(if ($script:tagged) { 1 } else { 2 }) "$(if ($script:tagged) { "FAILED with $tag out: " } else { 'COULD NOT RUN: ' })$($_.Exception.Message)" }
 finally { if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue } }
