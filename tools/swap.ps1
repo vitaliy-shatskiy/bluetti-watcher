@@ -14,18 +14,32 @@ Rules:
   - a task this code disabled is enabled again on every way out; while it is disabled the marker file
     installer-disabled-task lies next to bin, so a run after a hard kill or a power loss enables and starts it first.
     A task disabled by anything else (the user) has no marker and is left as it is
+  - the staged files are on the disk before the first rename: a power loss leaves whole files or the old bin
+  - one install run at a time: it holds an unshared handle on install.lock, which Windows closes with the process
 #>
+. (Join-Path $PSScriptRoot 'wake-task.ps1')
 
 $script:WatcherExe = 'BluettiWatcher.exe'
 # What the logon task starts: BluettiWatcher.exe is a console program (a terminal waits for it), and a task that starts a
 # console program opens a console window; the twin is the same exe with the Windows (GUI) subsystem and opens none.
 $script:WatcherServiceExe = 'BluettiWatcherService.exe'
 $script:WatcherUnverified = '.unverified'
+# The temporary task that runs tools/update-run.ps1 while an update is under way.
+$script:WatcherUpdateTask = 'BluettiWatcherUpdate'
 
 function Write-WatcherLog {
     param($Log, [string] $Text)
     # A logger that fails never fails a step: a swap that worked is not undone for its log line.
     if ($Log) { try { $null = & $Log $Text } catch { Write-Warning "install log failed: $($_.Exception.Message)" } }
+}
+
+# The processes that run from the directory. One query: without elevation Get-Process throws and catches inside for the
+# path of every process of another account, seconds of downtime on each look.
+function Get-WatcherProcessIn {
+    param([Parameter(Mandatory)][string] $Dir)
+    $prefix = $Dir.TrimEnd('\') + '\'
+    Get-CimInstance -ClassName Win32_Process -Property ProcessId, Name, ExecutablePath |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
 }
 
 # The task and process operations install.ps1 uses. The tests pass fakes with the same keys.
@@ -38,9 +52,7 @@ function Get-WatcherTaskOps {
         StopTask    = { param($name) Stop-ScheduledTask -TaskName $name }
         ProcessesIn = {
             param($dir)
-            $prefix = $dir.TrimEnd('\') + '\'
-            @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
-                ForEach-Object { "$($_.ProcessName) (pid $($_.Id))" })
+            @(Get-WatcherProcessIn $dir | ForEach-Object { "$([IO.Path]::GetFileNameWithoutExtension($_.Name)) (pid $($_.ProcessId))" })
         }
         Sleep       = { param($ms) Start-Sleep -Milliseconds $ms }
     }
@@ -65,11 +77,67 @@ function Get-WatcherSwapOps {
     # The installed exe only: a process started by hand outlives Stop-ScheduledTask.
     $ops.KillIn = {
         param($dir)
-        $prefix = $dir.TrimEnd('\') + '\'
-        Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force
+        # One that is gone by now is no error; one that cannot be ended is named by the wait that follows.
+        Get-WatcherProcessIn $dir | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     }
     $ops.MoveDir = { param($from, $to) [IO.Directory]::Move($from, $to) }
+    $ops.GetSddl = (Get-WatcherWakeTaskOps).GetSddl
+    # 0x10 = TASK_DONT_ADD_PRINCIPAL_ACE: the list is written as given
+    $ops.SetSddl = { param($name, $sddl) $svc = New-Object -ComObject 'Schedule.Service'; $svc.Connect(); $svc.GetFolder('\').GetTask($name).SetSecurityDescriptor($sddl, 0x10) }
+    # The only registration of the logon task and of the temporary update task.
+    $ops.RegisterTask = {
+        param($Name, $Action, $Trigger, $Principal, $Settings, $Description)
+        $null = Register-ScheduledTask -TaskName $Name -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description $Description -Force
+    }
+    $ops.RemoveTask = { param($name) Unregister-ScheduledTask -TaskName $name -Confirm:$false }
+    # The process that listens on 127.0.0.1:<port>, $null when none does.
+    $ops.PortOwner = { param($port) (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
+    # Since Windows started.
+    $ops.Uptime = { [TimeSpan]::FromMilliseconds([Environment]::TickCount64) }
     $ops
+}
+
+# The handle that makes this the only install run, to be disposed at its end; $null when another run holds it. Throws
+# when the file cannot be opened for another reason.
+function Open-WatcherInstallLock {
+    param([Parameter(Mandatory)][string] $Path)
+    try { [IO.File]::Open($Path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    catch {
+        # 0x80070020 = ERROR_SHARING_VIOLATION
+        if ($_.Exception.InnerException.HResult -eq -2147024864) { return $null }
+        throw
+    }
+}
+
+# The file, or every file under the directory, written through to the disk. One that cannot be opened is a log line.
+function Sync-WatcherPath {
+    param([Parameter(Mandatory)][string] $Path, $Log)
+    foreach ($f in Get-ChildItem -LiteralPath $Path -Recurse -File -Force) {
+        try { $h = [IO.File]::Open($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite); try { $h.Flush($true) } finally { $h.Dispose() } }
+        catch { Write-WatcherLog $Log "$($f.FullName) was not flushed to the disk: $($_.Exception.Message)" }
+    }
+}
+
+# The user's full control of the logon task: registered from an elevated shell it gives the user read only, and the
+# service, which runs without elevation, could neither disable nor register it for an update. The same access list as the
+# wake task's; the task runs with the user's own rights, so this gives the user nothing new. @{ ok; text }, never throws.
+function Grant-WatcherTaskRights {
+    param([Parameter(Mandatory)][string] $TaskName, [Parameter(Mandatory)][hashtable] $Ops)
+    try {
+        if ((Test-WatcherWakeTaskSddl (& $Ops.GetSddl $TaskName)) -cne 'ok') { $null = & $Ops.SetSddl $TaskName (Get-WatcherWakeTaskSddl) }
+        $verdict = Test-WatcherWakeTaskSddl (& $Ops.GetSddl $TaskName)
+        if ($verdict -cne 'ok') { return @{ ok = $false; text = "the user has no full control of the task '$TaskName' ($verdict)" } }
+        @{ ok = $true; text = "the user has full control of the task '$TaskName'" }
+    }
+    catch { @{ ok = $false; text = "the user has no full control of the task '$TaskName' ($($_.Exception.Message)): run install.ps1 -Apply in an elevated shell once" } }
+}
+
+# True when bin holds the exe of this release and it passed the health check.
+function Test-WatcherInstalled {
+    param([Parameter(Mandatory)][string] $Bin, [Parameter(Mandatory)][string] $ReleaseBin)
+    $installed = Join-Path $Bin $script:WatcherExe
+    (Test-Path -LiteralPath $installed) -and -not (Test-WatcherUnverified $Bin) -and
+    (Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -ceq (Get-FileHash -LiteralPath (Join-Path $ReleaseBin $script:WatcherExe) -Algorithm SHA256).Hash
 }
 
 # True while the binaries of the directory have not passed the health check.
@@ -91,6 +159,8 @@ function Get-WatcherTaskState {
 function Disable-WatcherTask {
     param([Parameter(Mandatory)][string] $TaskName, [Parameter(Mandatory)][string] $Marker, [Parameter(Mandatory)][hashtable] $Ops)
     [IO.File]::WriteAllText($Marker, "the installer disabled the task '$TaskName' for a swap; the next install run enables and starts it")
+    # On the disk first: a power loss that kept the disabled task but not its marker would leave it disabled for good.
+    Sync-WatcherPath $Marker
     $null = & $Ops.DisableTask $TaskName
 }
 
@@ -225,6 +295,26 @@ function New-WatcherTaskDefinition {
     }
 }
 
+# The temporary task's definition: the logon task's user, triggers and settings. conhost --headless: no window. The time
+# limit ends only conhost, never the script behind it (the script ends its own child after 4 minutes): it frees the task
+# for its next run should the script itself hang.
+function New-WatcherUpdateTaskDefinition {
+    param(
+        [Parameter(Mandatory)][string] $Script,
+        [Parameter(Mandatory)][string] $WorkingDirectory,
+        [Parameter(Mandatory)][string] $User
+    )
+    $conhost = Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
+    $def = New-WatcherTaskDefinition -Exe $conhost -Port 0 -WorkingDirectory $WorkingDirectory -User $User
+    $def.Action = New-ScheduledTaskAction -Execute $conhost -WorkingDirectory $WorkingDirectory `
+        -Argument "--headless `"$([Environment]::ProcessPath)`" -NoProfile -NonInteractive -File `"$Script`""
+    $def.Settings.ExecutionTimeLimit = 'PT5M'
+    # No restart on failure: the 5-minute trigger is the next run.
+    $def.Settings.RestartCount = 0
+    $def.Settings.RestartInterval = $null
+    $def
+}
+
 # The service twin of $Dir\BluettiWatcher.exe: a copy whose PE Subsystem field is 2 (Windows GUI), written beside it.
 # Made only when missing: the twin in a live bin is running and cannot be replaced, and a staging directory starts
 # empty. True when it was written. Throws, writing nothing, on a file that is not a PE image.
@@ -280,6 +370,9 @@ function Install-WatcherBinaries {
     $swapped = $false
     try {
         try {
+            # Before the downtime: the flush takes as long as the disk needs.
+            [IO.File]::WriteAllText((Join-Path $Staging $script:WatcherUnverified), 'these binaries have not passed the health check yet')
+            Sync-WatcherPath $Staging $Log
             if ($hadTask) {
                 if ($mustEnable) { $isDisabled = $true; Disable-WatcherTask -TaskName $TaskName -Marker $Marker -Ops $Ops }
                 $null = & $Ops.StopTask $TaskName
@@ -293,7 +386,6 @@ function Install-WatcherBinaries {
             # A bin that never passed the health check is thrown away; bin.old, the last one that passed, stays.
             $keep = $hadBin -and (Test-WatcherUnverified $Bin) -and (Test-Path -LiteralPath $Previous -PathType Container)
             $aside = if ($keep) { $failed } else { $Previous }
-            [IO.File]::WriteAllText((Join-Path $Staging $script:WatcherUnverified), 'these binaries have not passed the health check yet')
             if ($hadBin) {
                 if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force }
                 $null = & $Ops.MoveDir $Bin $aside
