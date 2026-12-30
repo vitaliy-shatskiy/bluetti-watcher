@@ -42,9 +42,7 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
         // NotSupportedException: the name led to a pipe or a device.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            return (CouldNotRun, File.Exists(ExeOf(paths))
-                ? $"{e.GetType().Name}: {e.Message}"
-                : $"the new exe did not take its place and the old one could not be put back ({e.Message}): run install.ps1 -Broker -Apply in an elevated shell");
+            return (CouldNotRun, $"{e.GetType().Name}: {e.Message}");
         }
     }
 
@@ -114,7 +112,6 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
     {
         string exe = ExeOf(paths), next = NextOf(paths);
         var rights = new FileInfo(exe).GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
-        rights.SetAccessRuleProtection(isProtected: true, preserveInheritance: true);   // the inherited ones become its own: a new file takes only those
         try
         {
             File.Delete(next);
@@ -130,25 +127,24 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
     }
 
     /// <summary>
-    /// A running exe can be renamed, never overwritten. Between the two renames there is no exe under the task's name: a power
-    /// cut there needs install.ps1 -Broker -Apply, and /api/health says so (the broker is missing).
+    /// The new exe under the task's name in one step, the old one kept as .old while it runs: a power cut leaves the one or the
+    /// other there, never none. Windows refuses to replace the only name of a running exe, so the old file gets its second name first.
     /// </summary>
     internal static void Swap(BrokerPaths paths)
     {
         string exe = ExeOf(paths), old = OldOf(paths);
-        File.Move(exe, old);
-        try { File.Move(NextOf(paths), exe); }
+        File.CreateHardLink(old, exe);
+        try { File.Move(NextOf(paths), exe, overwrite: true); }
         catch
         {
-            File.Move(old, exe);
+            File.Delete(old);
             throw;
         }
     }
 
-    /// <summary>The exe replaced last, once nothing runs from it; kept while no exe stands in its place.</summary>
+    /// <summary>The exe replaced last, once nothing runs from it.</summary>
     internal static void RemoveOld(BrokerPaths paths)
     {
-        if (!File.Exists(ExeOf(paths))) return;
         try { File.Delete(OldOf(paths)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _ = e; /* it still runs: the next run deletes it */ }
     }

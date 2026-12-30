@@ -18,7 +18,7 @@ public sealed class BrokerUpdateTests : IDisposable
     private readonly string _dir = Directory.CreateTempSubdirectory("bw-broker-update-").FullName;
     private readonly BrokerPaths _paths;
     private SecuredFile? _policy = new($$"""{ "version": 1, "userSid": "{{Sid}}" }""", "S-1-5-32-544", true, []);
-    private Version _installed = V220;
+    private Func<Version> _installed = () => V220;
 
     public BrokerUpdateTests()
     {
@@ -55,7 +55,7 @@ public sealed class BrokerUpdateTests : IDisposable
     }
 
     private Task<(int Exit, string Text)> Run() =>
-        new BrokerUpdate(_paths, () => _policy, sid => sid == Sid ? Path.Combine(_dir, "profile") : null, () => _installed, Keys, MyRights()).RunAsync(CancellationToken.None);
+        new BrokerUpdate(_paths, () => _policy, sid => sid == Sid ? Path.Combine(_dir, "profile") : null, () => _installed(), Keys, MyRights()).RunAsync(CancellationToken.None);
 
     /// <summary>The old exe alone in bin\, and no copy left behind.</summary>
     private void NothingChanged()
@@ -117,7 +117,7 @@ public sealed class BrokerUpdateTests : IDisposable
         byte[] other = [.. Release], noExe = Zip(("install.ps1", "exit 0"));
         other[^1] ^= 1;
         using var foreign = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        if (what == "lower version") _installed = V230;
+        if (what == "lower version") _installed = () => V230;
         Downloaded(what switch
         {
             "signature" => UpdateJson(text, over: "{}"),
@@ -134,7 +134,7 @@ public sealed class BrokerUpdateTests : IDisposable
     [Fact]
     public async Task Refresh_SameVersion_IsDoneAndChangesNothing()
     {
-        _installed = new Version(2, 2, 1, 0);   // as an assembly has it
+        _installed = () => new Version(2, 2, 1, 0);   // as an assembly has it
         Downloaded(UpdateJson(TextFor(Release)));
         Assert.Equal((0, "the broker is 2.2.1 already"), await Run());
         NothingChanged();
@@ -173,16 +173,19 @@ public sealed class BrokerUpdateTests : IDisposable
     }
 
     [WindowsFact]
-    public async Task Refresh_AnotherOneAtWork_Is2AndChangesNothing()
+    public async Task Refresh_AnotherOneAtWork_SecondIs2AndTheFirstIsDone()
     {
         Downloaded(UpdateJson(TextFor(Release)));
-        Directory.CreateDirectory(Work);
-        await using (new FileStream(Path.Combine(Work, "lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose))
+        Task<(int Exit, string Text)>? second = null;
+        _installed = () =>
         {
-            Assert.Equal(2, (await Run()).Exit);
-            Assert.Equal("old", Text(Exe));
-        }
+            second ??= Run();   // the first run is in the middle of its work
+            return V220;
+        };
         Assert.Equal(0, (await Run()).Exit);
+        Assert.Equal(2, (await second!).Exit);
+        Assert.Equal("new", Text(Exe));
+        Assert.Equal("old", Text(Old));
     }
 
     [Fact]
@@ -213,7 +216,7 @@ public sealed class BrokerUpdateTests : IDisposable
     }
 
     [WindowsFact]
-    public void Swap_NewExeCannotBeMoved_TheOldOneIsBack()
+    public void Swap_NewExeCannotBeMoved_TheOldOneStays()
     {
         Put(BrokerUpdate.NextOf(_paths), "new");
         using (new FileStream(BrokerUpdate.NextOf(_paths), FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -222,14 +225,6 @@ public sealed class BrokerUpdateTests : IDisposable
         }
         Assert.Equal("old", Text(Exe));
         Assert.False(File.Exists(Old));
-    }
-
-    [Fact]
-    public void RemoveOld_NoExeInItsPlace_KeepsTheOnlyOne()
-    {
-        File.Move(Exe, Old);
-        BrokerUpdate.RemoveOld(_paths);
-        Assert.Equal("old", Text(Old));
     }
 
     // Seam: Windows' lock on the image of a running process, which no open file handle has.

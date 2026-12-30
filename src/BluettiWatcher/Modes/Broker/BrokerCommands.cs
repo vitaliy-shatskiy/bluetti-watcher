@@ -52,7 +52,7 @@ internal static class BrokerCommands
         int exit = 2;
         string text = "the time was up, nothing changed";
         try { (exit, text) = await update.RunAsync(stop.Token); }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { /* exit 2 with the text above: nothing is cancelled after the first rename */ }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { /* exit 2 with the text above: nothing is cancelled once the exe is being replaced */ }
         log.Write($"broker update, exit {exit}: {text}");
         await (exit == 0 ? output : error).WriteLineAsync($"Bluetti Watcher: {text}");
         return exit;
