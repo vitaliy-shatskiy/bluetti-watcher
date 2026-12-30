@@ -10,8 +10,8 @@ internal sealed record DtekView(
 {
     /// <summary>When the schedule in use was last confirmed at its source: its collection, or a later check that found it unchanged (design.md §11 rule 16).</summary>
     public DateTimeOffset? CheckedAt { get; init; }
-    /// <summary>The distributor announced emergency outages: the schedules are not in force, so no return is given (design.md §11 rule 34).</summary>
-    public bool Emergency { get; init; }
+    /// <summary>The distributor announced emergency outages: the schedules are not in force; null = they may not be. Either way the plan gives no return (design.md §11 rule 34).</summary>
+    public bool? Emergency { get; init; } = false;
     /// <summary>The distributor's own schedule page for a person to open; "" when the configured source does not tell which it is.</summary>
     public string SiteUrl { get; init; } = "";
     /// <summary>During a cut: the planned window it belonged to has ended and no window covers now (design.md §11 rule 24).</summary>

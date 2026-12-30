@@ -77,6 +77,9 @@ public sealed class PageDtekBannerTests
               emergencyNoPlan: card({ emergency: true, state: 'none', nextStart: null, nextEnd: null, windows: [] }, false),
               emergencyTwo: card({ emergency: true, queue: null, queues: ['GPV1.1', 'GPV2.1'] }, false), staleTwo: card({ state: 'stale', queue: null, queues: ['GPV1.1', 'GPV2.1'] }, false),
               staleOverdueOn: card({ ...S, ...later, overdue: true, overdueMin: 40, plannedReturn: '2026-11-27T11:20:00+02:00' }, true),
+              staleOverdueOff: card({ ...S, ...later, overdue: true, overdueMin: 40, plannedReturn: '2026-11-27T11:20:00+02:00' }, false), staleOverdueUnknown: card({ ...S, ...later, overdue: true, overdueMin: 40, plannedReturn: '2026-11-27T11:20:00+02:00' }, null),
+              staleBackEarly: card(S, true), emergencyGone: card({ ...E, nextStart: null, nextEnd: null, windows: [{ queue: 'GPV1.1', today: '', tomorrow: '', intervals: [] }] }, true),
+              maybeOff: card({ emergency: null }, false), maybeOn: card({ emergency: null, ...later }, true),
               staleOff: card(S, false), staleOffLater: card({ ...S, ...later }, false), staleOn: card({ ...S, ...later }, true), staleOver: card({ ...S, nextStart: null, nextEnd: null }, true) }));
             """);
         string Html(string k, string part) => r.GetProperty(k).GetProperty(part).GetString()!;
@@ -97,7 +100,7 @@ public sealed class PageDtekBannerTests
         Assert.Contains("dtekEmergency</b><span>dtekEmergencyOn</span>", Html("emergencyOn", "pill"), StringComparison.Ordinal);
         Assert.DoesNotContain("dtekBatteryTo", Html("emergencyOn", "pill"), StringComparison.Ordinal);
         Assert.Contains("dtekEmergency</b></div>", Html("emergencyUnknown", "pill"), StringComparison.Ordinal);
-        foreach (string k in new[] { "staleOff", "staleOffLater" })
+        foreach (string k in new[] { "staleOff", "staleOffLater", "staleOverdueOff", "staleOverdueUnknown" })
         {
             Assert.Contains("dtekNoPower</b><span>dtekReturnUnknown</span>", Html(k, "pill"), StringComparison.Ordinal);
             Assert.Contains("dtekBatteryTo", Html(k, "pill"), StringComparison.Ordinal);
@@ -107,6 +110,18 @@ public sealed class PageDtekBannerTests
         }
         Assert.Contains("dtekOldNext{\"a\":\"18:00\",\"b\":\"20:00\"}", Html("staleOn", "pill"), StringComparison.Ordinal);
         Assert.Contains("dtekOldNoCuts", Html("staleOver", "pill"), StringComparison.Ordinal);
+        Assert.Contains("dtekOldNext{\"a\":\"10:00\",\"b\":\"14:00\"}", Html("staleBackEarly", "pill"), StringComparison.Ordinal);
+        // an emergency takes the banner, so the list says that the schedule has no such queue
+        Assert.Contains("dtekQueueNotInSchedule", Html("emergencyGone", "grid"), StringComparison.Ordinal);
+        // the source cannot tell whether a fresh schedule holds: not called old, and nothing of it promised
+        Assert.Contains("dtekNoPower</b><span>dtekReturnUnknown</span>", Html("maybeOff", "pill"), StringComparison.Ordinal);
+        Assert.Contains("dtekPlanNext{\"a\":\"18:00\",\"b\":\"20:00\"}", Html("maybeOn", "pill"), StringComparison.Ordinal);
+        foreach (string k in new[] { "maybeOff", "maybeOn" })
+        {
+            Assert.Equal("dtekMayNotHold chip warn", Html(k, "chip"));
+            Assert.Contains("dtekMayNotHoldWhy", Html(k, "grid"), StringComparison.Ordinal);
+            Assert.DoesNotContain("dtekStaleWhy", Html(k, "grid"), StringComparison.Ordinal);
+        }
     }
 
     // The site itself gave an end of the running outage: that is told, and never "not known" beside it.

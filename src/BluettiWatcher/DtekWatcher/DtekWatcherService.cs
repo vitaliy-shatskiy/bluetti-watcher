@@ -148,7 +148,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         _snap.DatasetETag = null;
         _snap.DatasetTriedAt = null;
         _snap.DatasetCheckedAt = null;
-        (_snap.Emergency, _snap.EmergencyAt) = (false, null);
+        (_snap.Emergency, _snap.EmergencyAt) = (null, null);
         _snap.DatasetError = "";
         _snap.DatasetDetail = "";
         _historyUnsaved = true;
@@ -422,10 +422,20 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
     }
 
     /// <summary>The announcement of the newest answer stands, whatever became of its schedule; an older one (a lagging mirror) says nothing.</summary>
-    private void Announce(bool emergency, DateTimeOffset at)
+    private void Announce(bool? emergency, DateTimeOffset collected, DateTimeOffset now)
     {
+        var at = collected < now ? collected : now;   // a source's clock ahead of ours never hides the next answer
         if (at < _snap.EmergencyAt) return;
-        if (emergency != _snap.Emergency) log($"dtek watcher: emergency outages are {(emergency ? "announced: the schedules are not in force" : "no longer announced")}");
+        bool? held = _snap.EmergencyAt is null ? false : _snap.Emergency;
+        if (emergency != held)
+        {
+            log(emergency switch
+            {
+                true => "dtek watcher: emergency outages are announced: the schedules are not in force",
+                false => "dtek watcher: emergency outages are no longer announced",
+                null => "dtek watcher: the source cannot tell whether the schedules are in force",
+            });
+        }
         (_snap.Emergency, _snap.EmergencyAt) = (emergency, at);
     }
 
@@ -439,7 +449,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
         if (answer is { Status: DtekStatus.Ok, NotModified: false, Schedule: { } schedule })
         {
             if (string.Equals(schedule.Source, "endpoint", StringComparison.Ordinal)) schedule.CollectedAt = now;   // format B carries no collection time: the read is it
-            Announce(answer.Emergency, schedule.CollectedAt < now ? schedule.CollectedAt : now);
+            Announce(answer.Emergency, schedule.CollectedAt, now);
             if (Accept(schedule, now, out var refused, out string problem) is { } sound)
             {
                 TakeIn(sound, now);
@@ -448,6 +458,7 @@ internal sealed class DtekWatcherService(StationConfig config, Func<IDtekSource>
             }
             else (status, detail) = (refused, problem);
         }
+        else if (answer.AnnouncedAt is { } announced) Announce(answer.Emergency, announced, now);
         // Not modified: collected by the dataset no later than before, so the collection time stays the dataset's own; its
         // collector's check is what says the schedule still stands. A check ahead of the clock says nothing.
         if (holds && answer.CheckedAt is { } at && at <= now + ClockSlack) _snap.DatasetCheckedAt = at;

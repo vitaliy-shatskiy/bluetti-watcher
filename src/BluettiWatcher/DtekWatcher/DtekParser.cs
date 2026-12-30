@@ -186,30 +186,38 @@ internal static class DtekParser
                 try { return Endpoint(root, out string why) is { } days ? new(DtekStatus.Ok, days, etag, false, "") : new(DtekStatus.Format, null, null, false, why); }
                 catch (InvalidOperationException) { return new(DtekStatus.Format, null, null, false, "the answer carries text that is no valid string"); }
             }
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("fact", out var fact) || ScheduleOf(fact, "dataset") is not { } schedule)
-                return new(DtekStatus.Format, null, null, false, "the dataset has no fact of the expected shape");
-            if (!root.TryGetProperty("lastUpdated", out var at) || at.ValueKind != JsonValueKind.String || !at.TryGetDateTimeOffset(out var collected))
-                return new(DtekStatus.Format, null, null, false, "the dataset has no lastUpdated time");
-            schedule.CollectedAt = collected;
-            return new(DtekStatus.Ok, schedule, etag, false, "") { Emergency = Emergency(root) };
+            const string NoFact = "the dataset has no fact of the expected shape";
+            if (root.ValueKind != JsonValueKind.Object) return new(DtekStatus.Format, null, null, false, NoFact);
+            DateTimeOffset? collected = root.TryGetProperty("lastUpdated", out var at) && at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var read) ? read : null;
+            // The announcement stands without a schedule: in an emergency the site may show none.
+            bool? emergency = Emergency(root);
+            if (!root.TryGetProperty("fact", out var fact) || ScheduleOf(fact, "dataset") is not { } schedule)
+                return new(DtekStatus.Format, null, null, false, NoFact) { Emergency = emergency, AnnouncedAt = collected };
+            if (collected is null) return new(DtekStatus.Format, null, null, false, "the dataset has no lastUpdated time");
+            schedule.CollectedAt = collected.Value;
+            return new(DtekStatus.Ok, schedule, etag, false, "") { Emergency = emergency };
         }
     }
 
     /// <summary>
     /// Emergency outages, the schedules not in force: the collector's own reading, <c>meta.emergency</c>, where it gives one
-    /// (null = it cannot tell), else the site's announcement, <c>attention.text</c>, naming both and not their end. Any other
-    /// shape is no announcement and never fails the schedule.
+    /// (null = it cannot tell: a part of the region, an accident, notices that contradict), else the site's announcement,
+    /// <c>attention.text</c>, naming both and not their end. Any other shape is no announcement and never fails the schedule.
     /// </summary>
-    private static bool Emergency(JsonElement root)
+    private static bool? Emergency(JsonElement root)
     {
-        if (root.TryGetProperty("meta", out var meta) && meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("emergency", out var read)) return read.ValueKind == JsonValueKind.True;
+        if (root.TryGetProperty("meta", out var meta) && meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("emergency", out var read))
+        {
+            if (read.ValueKind == JsonValueKind.Null) return null;
+            if (read.ValueKind is JsonValueKind.True or JsonValueKind.False) return read.GetBoolean();
+        }
         if (!root.TryGetProperty("attention", out var attention) || attention.ValueKind != JsonValueKind.Object
             || !attention.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String) return false;
         try
         {
             if (text.GetString() is not { } said) return false;
             bool Says(string words) => said.Contains(words, StringComparison.OrdinalIgnoreCase);
-            return Says("екстрені відключення") && (Says("не діють") || Says("не діє")) && !Says("скасован");
+            return Says("екстрені відключення") && (Says("не діють") || Says("не діє")) && !Says("відключення скасован") && !Says("скасовано екстрені");
         }
         catch (InvalidOperationException) { return false; }   // text that is no valid string
     }

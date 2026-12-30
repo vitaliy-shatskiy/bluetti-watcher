@@ -708,6 +708,7 @@ en: {
   dtekStale: "stale schedule",
   dtekNone: "no schedule",
   dtekNotInForce: "schedule not in force",
+  dtekMayNotHold: "schedule may not hold",
   originManual: "manual",
   originSingle: "the only one",
   originDetected: "detected by two cuts",
@@ -771,6 +772,8 @@ en: {
   dtekReturnUnknown: "when it will be back is not known",
   dtekOldNext: "The old schedule has an outage {a}–{b}",
   dtekOldNoCuts: "The old schedule has no more outages",
+  dtekPlanNext: "The schedule has an outage {a}–{b}",
+  dtekMayNotHoldWhy: "An accident or emergency outages are reported, so the schedule may not be in force.",
   dtekLastPlan: "Last schedule",
   dtekStaleWhy: "The schedule may not be updated because of emergency outages: it is not in force then.",
   dtekSiteLink: "Check on the DTEK site",
@@ -785,6 +788,7 @@ en: {
   outageRefreshing: "Checking the schedule…",
   outageRefreshed: "Schedule checked",
   outageRefreshedOld: "No newer schedule yet",
+  outageRefreshedStale: "A newer schedule came, but it is old too",
   outageReadNetwork: "The schedule address could not be reached, try again",
   outageReadFormat: "The address answered, but not with a schedule the page can read",
   outageReadFailed: "The address refused to give the schedule",
@@ -1341,6 +1345,7 @@ uk: {
   dtekStale: "графік застарів",
   dtekNone: "графіка немає",
   dtekNotInForce: "графік не діє",
+  dtekMayNotHold: "графік може не діяти",
   originManual: "вручну",
   originSingle: "єдина",
   originDetected: "визначена за двома відключеннями",
@@ -1404,6 +1409,8 @@ uk: {
   dtekReturnUnknown: "коли ввімкнуть, невідомо",
   dtekOldNext: "За старим графіком відключення {a}–{b}",
   dtekOldNoCuts: "У старому графіку відключень більше немає",
+  dtekPlanNext: "За графіком відключення {a}–{b}",
+  dtekMayNotHoldWhy: "Є повідомлення про аварію або екстрені відключення, тому графік може не діяти.",
   dtekLastPlan: "Останній графік",
   dtekStaleWhy: "Графік може не оновлюватися через екстрені відключення: тоді він не діє.",
   dtekSiteLink: "Перевірити на сайті ДТЕК",
@@ -1418,6 +1425,7 @@ uk: {
   outageRefreshing: "Перевіряю графік…",
   outageRefreshed: "Графік перевірено",
   outageRefreshedOld: "Новішого графіка поки немає",
+  outageRefreshedStale: "Є новіший графік, але він теж застарів",
   outageReadNetwork: "Не вдалося зв'язатися з адресою графіка, спробуйте ще раз",
   outageReadFormat: "Адреса відповіла, але не графіком, який сторінка вміє прочитати",
   outageReadFailed: "Адреса відмовилася видати графік",
@@ -2065,15 +2073,16 @@ function renderDtek(w, th, mainsOn) {
   const row = (k, v) => `<div class="rowbar" style="grid-template-columns:150px 1fr"><span class="dim" title="${esc(k)}">${esc(k)}</span><span>${v}</span></div>`;
   const chip = $('dtekChip'), label = { ok: t('dtekOk'), stale: t('dtekStale'), none: t('dtekNone') }[w.state] || w.state;
   // a plan not in force (emergency outages) or not confirmed for long is shown as the last one known: nothing here counts on its times
-  const emergency = !!w.emergency, doubtful = emergency || w.state === 'stale';
-  chip.className = 'chip ' + (doubtful ? 'warn' : w.state === 'ok' ? 'ok' : 'bad'); chip.lastChild.textContent = emergency ? t('dtekNotInForce') : label;
+  // null = the source cannot tell whether the schedule holds (an accident, a part of the region)
+  const emergency = !!w.emergency, maybe = w.emergency === null && w.state !== 'none', doubtful = emergency || maybe || w.state === 'stale';
+  chip.className = 'chip ' + (doubtful ? 'warn' : w.state === 'ok' ? 'ok' : 'bad'); chip.lastChild.textContent = emergency ? t('dtekNotInForce') : maybe ? t('dtekMayNotHold') : label;
   const origin = { manual: t('originManual'), detected: w.queueSource === 'single' ? t('originSingle') : t('originDetected'), 'manual-refuted': t('originRefuted') }[w.queueOrigin] || '';
   const doubt = w.queueContradictions > 0 ? t('cutsAgainst', { n: Number(w.queueContradictions) }) : '';
   const offNow = w.nextStart && Date.parse(w.nextStart) <= nowMs;
   const shown = w.queue ? w.windows.filter((q) => q.queue === w.queue).concat(w.windows.length && !w.windows.some((q) => q.queue === w.queue) ? [w.windows[0]] : []) : w.windows;
   // a schedule in use covers today, so a queue with no text for today is one the schedule does not hold; where the banner
   // would say "no outages" it says that instead (the page does not know the queue's outages), and the list does not repeat it
-  const missing = w.state !== 'none' ? shown.filter((q) => !q.today) : [], queueInBanner = missing.length > 0 && !w.nextStart && mainsOn !== false;
+  const missing = w.state !== 'none' ? shown.filter((q) => !q.today) : [], queueInBanner = missing.length > 0 && !w.nextStart && mainsOn !== false && !emergency;
   // the house's one queue is named first of all; several, or one the schedule does not hold, are named where their days would be
   const mine = missing.length ? '' : w.queue || (shown.length === 1 ? shown[0].queue : '');
   // Details says only what the card does not say above it: a queue named there is not named again, only where it came from
@@ -2097,7 +2106,7 @@ function renderDtek(w, th, mainsOn) {
   if (w.overdue) {
     // the planned window has ended and mains is still off: the plan no longer says when, the battery alone does
     s += row(t('plannedReturn'), `<s>${dmy(w.plannedReturn)} ${hm(w.plannedReturn)}</s> <span class="bad">${t('overdueBy', { n: Number(w.overdueMin) })}${w.state === 'none' ? ' ' + t('againstLastPlan') : ''}</span>`);
-    s += row(t('battery'), w.batteryUntil ? `${t('batteryUntil', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}` : `<span class="dim">${t('unknown')}</span>`);
+    if (!doubtful) s += row(t('battery'), w.batteryUntil ? `${t('batteryUntil', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}` : `<span class="dim">${t('unknown')}</span>`);
     if (w.return) s += row(t('expectedReturn'), `${dmy(w.return)} ${hm(w.return)} <span class="dim">(${t('theSite')})</span>` + lastsText);
   } else if (w.batteryLasts && !(doubtful && !w.return) && !(offNow && mainsOn !== true && w.return && Date.parse(w.return) === Date.parse(w.nextEnd))) s += row(t('expectedReturn'), (w.return ? `${dmy(w.return)} ${hm(w.return)}` : `<span class="dim">${t('unknown')}</span>`) + lastsText);
   if (w.planChanges >= 1) s += row(t('plan'), `<span class="warn">${t('planChanged', { n: Number(w.planChanges) })}</span>`);
@@ -2129,10 +2138,11 @@ function renderDtek(w, th, mainsOn) {
   const known = w.state !== 'none' && w.windows.length > 0;
   const off = (title, sub) => `<div class="dban off"><b>${icoOff}${t(title)}</b>${sub ? `<span>${t(sub)}</span>` : ''}</div>`;
   const unknown = w.return ? '' : 'dtekReturnUnknown';   // the site itself may have given the end of the running outage
+  const inCut = mainsOn === false || (w.overdue && mainsOn !== true);   // overdue = the service counts a cut as running
   const unsure = emergency ? off('dtekEmergency', mainsOn === false ? unknown : mainsOn === true ? 'dtekEmergencyOn' : '')
-    : !doubtful || (w.overdue && mainsOn !== true) || queueInBanner || (mainsOn === true && offNow) ? ''
-    : mainsOn === false ? off('dtekNoPower', unknown) : offNow ? off('dtekBannerOff', unknown)
-    : `<div class="dban"><b>${w.nextStart ? t('dtekOldNext', { a: at(w.nextStart), b: endAt(w.nextStart, w.nextEnd) }) : t('dtekOldNoCuts')}</b></div>`;
+    : !doubtful || queueInBanner ? ''
+    : inCut ? off('dtekNoPower', unknown) : offNow && mainsOn !== true ? off('dtekBannerOff', unknown)
+    : `<div class="dban"><b>${w.nextStart ? t(w.state === 'stale' ? 'dtekOldNext' : 'dtekPlanNext', { a: at(w.nextStart), b: endAt(w.nextStart, w.nextEnd) }) : t(w.state === 'stale' ? 'dtekOldNoCuts' : 'dtekNoCuts')}</b></div>`;
   $('dtekPill').innerHTML = (mine ? `<p class="dq">${t('yourQueue', { q: esc(qd(mine)) })}</p>` : '') + (unsure ? unsure : mainsOn === true && offNow ? `<div class="dban ok"><b>${icoOn}${t('dtekBackEarly')}</b><span>${t('dtekPlannedUntil', { at: at(w.nextEnd) })}</span></div>`
     : mainsOn !== true && !offNow && w.overdue ? `<div class="dban off"><b>${icoOff}${t('dtekBannerOff')}</b><span class="bad">${t('overdueBy', { n: Number(w.overdueMin) })}</span>${lastsHtml}</div>`
     : mainsOn === false && !offNow ? `<div class="dban off"><b>${icoOff}${t(known ? 'dtekUnplanned' : 'gridOff')}</b>${lastsHtml}</div>`
@@ -2143,7 +2153,7 @@ function renderDtek(w, th, mainsOn) {
   if (fcAt) {
     $('dtekPill').innerHTML += `<div class="dfc ${w.batteryLasts === 'yes' ? 'ok' : 'bad'}">${w.batteryLasts === 'yes' ? t('forecastLasts', { at: at(fcAt), p: Number(w.socAtReturn) }) : t('forecastNotLasts', { at: at(fcAt) })}</div>`;
   }
-  else if (unsure && mainsOn === false && !w.return && w.batteryUntil) {
+  else if (unsure && inCut && !w.return && w.batteryUntil) {
     $('dtekPill').innerHTML += `<div class="dfc">${t('dtekBatteryTo', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}</div>`;
   }
   const ymd = (day) => day.split('.').reverse().join('');
@@ -2160,7 +2170,7 @@ function renderDtek(w, th, mainsOn) {
     : (shown.length > 1 ? `<div class="dq">${t('queue')} ${esc(qd(q.queue))}</div>` : '')
     + dayRow(q, w.today, q.today, t('dtekTodayDay', { d: esc(w.today.slice(0, 5)) })) + dayRow(q, w.tomorrow, q.tomorrow, t('dtekTomorrowDay', { d: esc(w.tomorrow.slice(0, 5)) })))).join('');
   const link = doubtful && w.siteUrl ? ` <a href="${esc(w.siteUrl)}" target="_blank" rel="noopener noreferrer">${t('dtekSiteLink')}</a>` : '';
-  const why = doubtful && !emergency ? t('dtekStaleWhy') : '';
+  const why = !doubtful || emergency ? '' : t(maybe ? 'dtekMayNotHoldWhy' : 'dtekStaleWhy');
   $('dtekGrid').innerHTML = (list ? `<div class="dlist${doubtful ? ' old' : ''}">${doubtful ? `<div>${t('dtekLastPlan')}</div>` : ''}${list}${kyivTag ? `<div>${kyivTag}</div>` : ''}</div>` : '') + (why || link ? `<div class="note">${why}${link}</div>` : '');
   $('dtekBody').innerHTML = s;
   $('dtekNote').textContent = notesText(w.notes, w.note);
@@ -3573,11 +3583,12 @@ async function osAwaitRead(before) {
 async function osRefreshNow() {
   if (osCheck && osCheck.st === 'working') return;
   osCheck = { st: 'working' }; osPaintCheck();
+  const heldPlan = () => { const w = lastNow && lastNow.dtekWatcher; return w ? `${w.collectedAt} ${w.update}` : ''; }, held = heldPlan();
   const before = ((await osLoad()) || {}).triedAt ?? null;
   const r = await osWrite('POST', `${OS_URL}/refresh`);
   osCheck = r.ok ? await osAwaitRead(before) : { st: 'failed', key: osRefusal(r, 'outageCheckTryAgain', 'outageNotChecked') };
-  // the address answered, yet with nothing newer than the stale schedule: no green "checked" beside a stale chip
-  if (osCheck.st === 'done' && lastNow && lastNow.dtekWatcher && lastNow.dtekWatcher.state === 'stale') osCheck = { st: 'old', key: 'outageRefreshedOld' };
+  // the address answered and the schedule is still stale: no green "checked" beside a stale chip, and whether a newer one came
+  if (osCheck.st === 'done' && lastNow && lastNow.dtekWatcher && lastNow.dtekWatcher.state === 'stale') osCheck = { st: 'old', key: heldPlan() === held ? 'outageRefreshedOld' : 'outageRefreshedStale' };
   osPaintCheck();
 }
 $('outageForm').onsubmit = (e) => { e.preventDefault(); osSave(); };

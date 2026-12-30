@@ -8,8 +8,6 @@ namespace BluettiWatcher.Tests.DtekWatcher;
 /// <summary>design.md §11 rule 34: a schedule that is not in force (emergency outages, or stale) promises no return.</summary>
 public sealed class DtekWatcherEmergencyTests : IDisposable
 {
-    private const string Announced = "За наказом НЕК Укренерго введені екстрені відключення електроенергії.\nГрафіки відключень при цьому не діють.";
-
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "bluetti-watcher-test-" + Guid.NewGuid().ToString("N"));
     private readonly StationStore _store;
     private readonly ManualClock _clock = new(At("2026-10-07 12:00"));
@@ -45,55 +43,8 @@ public sealed class DtekWatcherEmergencyTests : IDisposable
         return w.View(true, 10, 9, 60);
     }
 
-    private static DtekDatasetResult Answer(string collected, bool emergency, string update = "2026-10-07 11:43") =>
+    private static DtekDatasetResult Answer(string collected, bool? emergency, string update = "2026-10-07 11:43") =>
         FakeSource.Data(Updated(update, collected, "dataset", TwoDayCells())) with { Emergency = emergency };
-
-    [Theory]
-    [InlineData(Announced, true)]
-    [InlineData("УВАГА! ЕКСТРЕНІ ВІДКЛЮЧЕННЯ. Графіки НЕ ДІЮТЬ", true)]
-    [InlineData("Екстрені відключення. Плановий графік не діє.", true)]
-    [InlineData("Екстрені відключення скасовано, діють графіки погодинних відключень.", false)]
-    [InlineData("Екстрені відключення скасовано. Графіки відключень не діють, обмежень немає.", false)]
-    [InlineData("За наказом НЕК Укренерго 27.12 діють стабілізаційні відключення електроенергії.", false)]
-    [InlineData("Ми проводимо технічні роботи, деякі сервіси тимчасово недоступні та не діють", false)]
-    [InlineData(null, false)]
-    public void ParseDataset_AttentionText_TellsAnEmergencyOnlyWhenTheSchedulesAreNotInForce(string? text, bool emergency)
-    {
-        var root = JsonNode.Parse(Fixture("dataset.json"))!.AsObject();
-        root["attention"] = text is null ? null : new JsonObject { ["text"] = text };
-        var r = DtekParser.ParseDataset(root.ToJsonString(), null);
-        Assert.Equal((DtekStatus.Ok, emergency), (r.Status, r.Emergency));
-    }
-
-    // The collector's own reading of the notices, where it gives one: it wins over the text; null = it cannot tell.
-    [Theory]
-    [InlineData("true", "Планові роботи", true)]
-    [InlineData("false", Announced, false)]
-    [InlineData("null", "Повідомлено про аварію або масові відключення. Графік може не діяти.", false)]
-    [InlineData("null", Announced, false)]
-    [InlineData("\"yes\"", Announced, false)]
-    public void ParseDataset_MetaEmergency_WinsOverTheText(string flag, string text, bool emergency)
-    {
-        var root = JsonNode.Parse(Fixture("dataset.json"))!.AsObject();
-        root["attention"] = new JsonObject { ["text"] = text };
-        root["meta"] = new JsonObject { ["emergency"] = JsonNode.Parse(flag) };
-        var r = DtekParser.ParseDataset(root.ToJsonString(), null);
-        Assert.Equal((DtekStatus.Ok, emergency), (r.Status, r.Emergency));
-    }
-
-    [Theory]
-    [InlineData("[]")]
-    [InlineData("\"екстрені відключення не діють\"")]
-    [InlineData("{\"text\":5}")]
-    [InlineData("{\"text\":\"\\ud800 екстрені відключення не діють\"}")]
-    public void ParseDataset_AttentionOfAnotherShape_KeepsTheSchedule(string attention)
-    {
-        var root = JsonNode.Parse(Fixture("dataset.json"))!.AsObject();
-        root.Remove("attention");
-        var r = DtekParser.ParseDataset("{\"attention\":" + attention + "," + root.ToJsonString()[1..], null);
-        Assert.Equal((DtekStatus.Ok, false), (r.Status, r.Emergency));
-        Assert.NotNull(r.Schedule);
-    }
 
     [Fact]
     public async Task View_EmergencyInAPlannedWindow_PromisesNoReturnUntilItIsOver()
@@ -172,14 +123,49 @@ public sealed class DtekWatcherEmergencyTests : IDisposable
         Assert.Equal((At("2026-10-07 17:00"), At("2026-10-07 21:00")), (v.NextStart!.Value, v.PlannedReturn!.Value));   // the plan itself is still told
     }
 
-    [Theory]
-    [InlineData(DtekConfig.DefaultDatasetUrl, DtekConfig.DefaultHost, "https://www.dtek-krem.com.ua/ua/shutdowns")]
-    [InlineData("https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/odesa.json", "www.dtek-oem.com.ua", "https://www.dtek-oem.com.ua/ua/shutdowns")]
-    [InlineData("https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/volyn.json", DtekConfig.DefaultHost, "")]   // another region, its site not named
-    public void View_SiteUrl_IsTheDistributorsPageWhenItIsKnown(string dataset, string host, string page)
+    // The source reports an accident or partial emergency outages and cannot tell whether the schedules hold.
+    [Fact]
+    public async Task View_SourceCannotTellWhetherTheScheduleHolds_PromisesNoReturn()
     {
-        var c = Config(queues: House);
-        (c.DatasetUrl, c.Host) = (dataset, host);
-        Assert.Equal(page, DtekOutlook.Compute(c, new DtekSnapshot(), false, null, _clock, Kyiv).SiteUrl);
+        using var w = Watcher();
+        _source.Datasets.Enqueue(Answer("2026-10-07 11:45", emergency: true));
+        await CutAt(w, "2026-10-07 12:00");
+        _source.Datasets.Enqueue(Answer("2026-10-07 18:25", emergency: null));
+        var v = await CutAt(w, "2026-10-07 18:30");
+        using var restarted = Watcher();
+        foreach (var e in new[] { v, restarted.View(true, 10, 9, 60) })
+            Assert.Equal(("ok", null, null, "unknown", null), (e.State, e.Emergency, e.Return, e.BatteryLasts, e.SocAtReturn));
+    }
+
+    [Fact]
+    public async Task Apply_AnnouncementWithNoScheduleInTheAnswer_IsTakenIn()
+    {
+        using var w = Watcher();
+        _source.Datasets.Enqueue(Answer("2026-10-07 11:45", emergency: false));
+        await CutAt(w, "2026-10-07 12:00");
+        _source.Datasets.Enqueue(FakeSource.NoData(DtekStatus.Format) with { Emergency = true, AnnouncedAt = At("2026-10-07 12:25") });
+        var v = await CutAt(w, "2026-10-07 12:30");
+        Assert.Equal((true, "failed"), (v.Emergency, v.DatasetState));
+    }
+
+    [Fact]
+    public async Task Apply_AnswerCollectedAheadOfTheClock_DoesNotHideTheNextOne()
+    {
+        using var w = Watcher();
+        _source.Datasets.Enqueue(Answer("2026-10-07 15:00", emergency: true));
+        Assert.True((await CutAt(w, "2026-10-07 12:00")).Emergency);
+        _source.Datasets.Enqueue(Answer("2026-10-07 12:25", emergency: false));
+        Assert.False((await CutAt(w, "2026-10-07 12:30")).Emergency);
+    }
+
+    [Fact]
+    public async Task SetSource_AnotherAddress_ForgetsTheAnnouncement()
+    {
+        using var w = Watcher();
+        _source.Datasets.Enqueue(Answer("2026-10-07 11:45", emergency: true));
+        Assert.True((await CutAt(w, "2026-10-07 12:00")).Emergency);
+        Assert.Null(w.SetSource("https://be-svitlo.example/q?queue=4.1"));
+        _source.Dataset = () => FakeSource.NoData();
+        Assert.False((await CutAt(w, "2026-10-07 12:30")).Emergency);
     }
 }

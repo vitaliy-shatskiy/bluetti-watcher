@@ -9,7 +9,7 @@ The release notes on GitHub are this file's section for the tag.
 ### Added
 
 - The outage card says when the distributor has announced emergency outages and its schedules are not in force
-  (`dtekWatcher.emergency`), and links to the distributor's page (`dtekWatcher.siteUrl`).
+  (`dtekWatcher.emergency`) or may not be (`null`), and links to the distributor's page (`dtekWatcher.siteUrl`).
 
 ### Removed
 

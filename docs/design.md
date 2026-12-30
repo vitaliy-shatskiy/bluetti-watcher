@@ -504,12 +504,14 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     lasts, 0 when it does not, null when an input is unknown.
 33. **One queue:** with no configured queues and no site answer, a schedule in use holding exactly one queue names the
     house's queue (`queuesSource` `schedule`); with several none is inferred.
-34. **Not in force:** the dataset's `meta.emergency` sets `emergency` where it is given (true only; null = its collector
-    cannot tell); without it, the site's announcement (`attention.text`) does when it names emergency outages
-    (`екстрені відключення`), says the schedules are not in force (`не діють`, `не діє`) and not that they are over
-    (`скасован…`). It is taken from the newest answer by collection time, kept in the state and claimed for at most 24
-    hours after its last confirmation (its collection or `checkedAt`). In an emergency, and while the schedule is stale, the plan gives no `return`, so rules 11 and 32 answer
-    unknown and null; an emergency is never `overdue`. The plan itself (`windows`, `nextStart`, `plannedReturn`) is still
+34. **Not in force:** the dataset's `meta.emergency` sets `emergency` where it is `true`, `false` or `null` (its collector
+    cannot tell: a part of the region, an accident, notices that contradict); without it, the site's announcement
+    (`attention.text`) does when it names emergency outages (`екстрені відключення`), says the schedules are not in force
+    (`не діють`, `не діє`) and not that the outages are over (`відключення скасован…`). It is taken from the newest answer
+    by collection time, one with no schedule too, kept in the state and claimed for at most 24 hours after its last
+    confirmation (its collection or `checkedAt`). While `emergency` is `true` or `null`, or the schedule is stale, the plan
+    gives no `return`, so rules 11 and 32 answer unknown and null; an emergency is never `overdue`.
+    The plan itself (`windows`, `nextStart`, `plannedReturn`) is still
     told, and the page shows it dimmed as the last schedule, with a link to the distributor's page (`siteUrl`). The
     collector cannot read that page while it shows no schedule, so an emergency may reach the dataset late or not at all:
     the schedule is then stale. The `cutWithin` rule (§12) goes on reading the plan.

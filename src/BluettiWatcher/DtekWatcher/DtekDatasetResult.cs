@@ -7,6 +7,8 @@ internal sealed record DtekDatasetResult(DtekStatus Status, DtekSchedule? Schedu
     public DateTimeOffset? CheckedAt { get; init; }
     /// <summary>Why <see cref="CheckedAt"/> could not be read where one is expected; "" = nothing wrong.</summary>
     public string CheckProblem { get; init; } = "";
-    /// <summary>The distributor's announcement in it says emergency outages are on and the schedules are not in force (design.md §11 rule 34).</summary>
-    public bool Emergency { get; init; }
+    /// <summary>Emergency outages are announced and the schedules are not in force; null = the source cannot tell whether they are (design.md §11 rule 34).</summary>
+    public bool? Emergency { get; init; } = false;
+    /// <summary>For an answer with no schedule to take in: when <see cref="Emergency"/> was collected; null = nothing was read of it.</summary>
+    public DateTimeOffset? AnnouncedAt { get; init; }
 }

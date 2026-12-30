@@ -144,8 +144,13 @@ public sealed class PageOutageSettingsTests
               out.done = state(); out.posts = calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.station]); out.loads = loads;
               // the address answered, the schedule is still the stale one: no green "checked"
               answers.push({ status: 200, body: view({ triedAt: T1, enabled: true }) }, { status: 202, body: { accepted: true } }, { status: 200, body: view({ triedAt: T2, enabled: true }) });
-              const realLoad = load; load = () => { lastNow = { dtekWatcher: { state: 'stale' } }; return Promise.resolve(); };
-              await osRefreshNow(); out.old = state(); load = realLoad; lastNow = null;
+              const realLoad = load, stale = (at) => ({ dtekWatcher: { state: 'stale', collectedAt: at, update: '' } });
+              lastNow = stale(T1); load = () => { lastNow = stale(T1); return Promise.resolve(); };
+              await osRefreshNow(); out.old = state();
+              // a newer schedule came, old too: never "no newer one"
+              answers.push({ status: 200, body: view({ triedAt: T1, enabled: true }) }, { status: 202, body: { accepted: true } }, { status: 200, body: view({ triedAt: T2, enabled: true }) });
+              load = () => { lastNow = stale(T2); return Promise.resolve(); };
+              await osRefreshNow(); out.newer = state(); load = realLoad; lastNow = null;
               // failed: triedAt moved with an error
               answers.push({ status: 200, body: view({ triedAt: T2, enabled: true }) }, { status: 202, body: { accepted: true } }, { status: 200, body: view({ triedAt: T3, enabled: true, error: 'network' }) });
               await osRefreshNow(); out.failed = state();
@@ -166,6 +171,7 @@ public sealed class PageOutageSettingsTests
         var done = r.GetProperty("done");
         Assert.Equal(("outageRefreshed", "rfm ok", false, "false"), (done.GetProperty("text").GetString(), done.GetProperty("kind").GetString(), done.GetProperty("disabled").GetBoolean(), done.GetProperty("busy").GetString()));
         Assert.Equal(("outageRefreshedOld", "rfm"), (r.GetProperty("old").GetProperty("text").GetString(), r.GetProperty("old").GetProperty("kind").GetString()));
+        Assert.Equal(("outageRefreshedStale", "rfm"), (r.GetProperty("newer").GetProperty("text").GetString(), r.GetProperty("newer").GetProperty("kind").GetString()));
         var posts = r.GetProperty("posts").EnumerateArray().ToList();
         Assert.Single(posts);   // the click while working sent nothing
         Assert.Equal("/api/settings/outage-schedule/refresh", posts[0][0].GetString());
@@ -177,7 +183,7 @@ public sealed class PageOutageSettingsTests
         Assert.Equal(90, r.GetProperty("polls").GetInt32());
         Assert.False(r.GetProperty("noAnswer").GetProperty("disabled").GetBoolean());
         var (en, uk) = PageI18nTests.Dictionaries(page.Replace("\r\n", "\n", StringComparison.Ordinal));
-        foreach (string k in new[] { "outageRefresh", "outageRefreshing", "outageRefreshed", "outageRefreshedOld", "outageReadNetwork", "outageReadFormat", "outageReadFailed", "outageReadBlocked", "outageNotChecked", "outageCheckTryAgain", "outageRefreshNoAnswer" })
+        foreach (string k in new[] { "outageRefresh", "outageRefreshing", "outageRefreshed", "outageRefreshedOld", "outageRefreshedStale", "outageReadNetwork", "outageReadFormat", "outageReadFailed", "outageReadBlocked", "outageNotChecked", "outageCheckTryAgain", "outageRefreshNoAnswer" })
             Assert.True(en.Contains(k) && uk.Contains(k), k);
     }
 
