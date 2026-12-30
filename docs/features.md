@@ -29,6 +29,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | `Settings`: `Notifications`, `Set up`, `Test notification` | Settings card | `PageModesPanelTests.cs` (`The_notifications_switch_turns_all_off_with_one_put_and_the_groups_show_only_when_on_and_opened`), `TrayNotificationTests.cs` | No tray icon: `Not sent: ...` |
 | `Settings`: `Battery capacity` | Settings card, `More settings` | `CapacityTests.cs`, `CapacityApiTests.cs`, `PageCapacitySettingsTests.cs` | Empty clears `capacity.json` and falls back to `config.json` or the station model; unknown hides Wh and cycles |
 | `Settings`: `Outage schedule address` | Settings card, `More settings` | `PageOutageSettingsTests.cs`, `OutageScheduleApiTests.cs` | Shown with the module off; empty returns to `config.json` |
+| `Settings`: version, `Update`, `What's new`, `Automatic updates`, `Update the helper`; the header's `Version ... is out` | Settings card; the button while a newer release is out | `PageUpdateTests.cs`, `Update/UpdateServiceTests.cs`, `Update/BrokerRefreshTests.cs` | Automatic is off at first; a refusal or failure says why; no update without the mains |
 | `Reading source`: one switch per source, `Change station`, `Back to the default source` | Reading source card | `PageSourceSwitchTests.cs`, `SourceSwitchApiTests.cs`, `PageNoStationTests.cs` | Each row says what keeps it from reading |
 | `Sign in to BLUETTI cloud` / `Sign out` | Reading source card buttons | `ReadingSourceTests.cs`, `CloudLoginTests.cs`, `PageSignOutTests.cs` | No token text ever shown |
 | `Last readings` table | Expand the card | `PageNumberCardsTests.cs` (`LastReadings_None_SaysSo`); rows: no automated proof | |
@@ -54,6 +55,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | `GET`, `PUT /api/settings/capacity` | Settings card or REST | `CapacityApiTests.cs`, `CapacityTests.cs` | Refusals carry a code; `null` clears `capacity.json` |
 | `GET`, `PUT /api/settings/outage-schedule`, `POST .../refresh` | Settings card or REST | `OutageScheduleApiTests.cs`, `DtekWatcher/DtekWatcherSourceOverrideTests.cs` | Refusals carry a code |
 | `GET`, `PUT /api/settings/notifications`, `POST .../test` | Settings card or REST | `TrayNotificationTests.cs` (api read, switch, test route, bad bodies) | 503 on test without a tray icon |
+| `GET`, `PUT /api/update`, `POST .../install`, `POST .../broker` | Settings card or REST | `Update/UpdateApiTests.cs` | 202 at once; a refusal is 409 with a code |
 | `/api/modes` CRUD, `/rules`, `/select`, `/catalogue`, `/journal`, `PUT /api/settings/hibernate` | Power modes panel or REST | `Modes/ModesApiTests.cs`, `Modes/ModesTransitionTests.cs` (202 on a long transition) | Every route 409 under `legacy` |
 
 ## Installer (`install.ps1`)
@@ -66,6 +68,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | Shortcuts with the app id (toasts) | Step 3 of `-Apply` | `tools/test-install.ps1` (shortcut checks), `NoticeSenderTests.cs` | No shortcut: tray balloons instead of toasts |
 | Wake task | Step 7 of `-Apply`; remove with `-RemoveWake -Apply` | `tools/test-install.ps1` (wake name checks), `tools/test-wake-sddl.ps1` | Registered disabled |
 | Admin broker | `install.ps1 -Broker -Apply`, elevated | `tools/test-install.ps1` (broker checks), `Modes/BrokerAdminLocationTests.cs` | Not elevated: service only, the elevated step named |
+| Unattended update and its repair after a power loss | The page's `Update`, or the automatic switch | `tools/test-update-run.ps1`, `tools/test-install.ps1` (`unattended`) | Output in `update.log`; the temporary task `BluettiWatcherUpdate` removes itself |
 | Old Python venv removed | Step 6 of `-Apply` | `tools/test-install.ps1` (old venv removal) | A junction is unlinked, its target kept |
 
 ## Command line (`BluettiWatcher.exe`)
@@ -79,6 +82,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | `power-mode eco` and `off` through the service (v2) | The same commands while the service runs | `Modes/ManualEcoServiceTests.cs`, `Modes/ManualEcoEngineTests.cs`, `Modes/ServiceCommandsWiringTests.cs`, `Modes/ManualEcoTimerTests.cs`; the flag from `config.json`: `PowerMode/PmConfigJsonFlagTests.cs` | Emergency, clock and save failures: `Modes/ManualEcoEmergencyTests.cs`, `Modes/ManualEcoEdgeTests.cs`. Service down: direct; taken over at its start (`Modes/ManualEcoAdoptionTests.cs`, `Modes/ManualEcoCounterexampleTests.cs`) |
 | `hook` (Claude Code) | Claude Code hook entry | `HookPowerModeTests.cs`, `HookCompatTests.cs`; the flag from `config.json`: `HookConfigFlagTests.cs` | Normal flag: no output |
 | `--broker-allow service\|task\|profile\|inspector <name>` | Elevated shell | `Modes/ModesBrokerPolicyTests.cs` | Needs elevation |
+| `--broker-update` | The page's `Update the helper` | `Modes/BrokerUpdateTests.cs`, `CliTests.cs` | Elevated, from the broker's own exe only; exit 1 refused, nothing changed |
 | Single instance | Start a second copy | `InstanceLockTests.cs` | Exit 2 past `lockWaitSec` |
 
 ## Tray icon and notifications
@@ -87,7 +91,7 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 |---|---|---|---|
 | Icon (charge digits over a bar) and tooltip | Notification area | `TrayViewTests.cs` | Green on mains, amber on battery, grey with no fresh reading |
 | Menu: Auto, every mode, `Open panel`, `Exit tray` | Click the icon | `TrayMenuTests.cs`, `TrayModesV2Tests.cs` | Exit tray hides the icon until the service restarts |
-| Notifications per group (mains, mode changes, low battery, failures, faults, overheating) | Events in a cut; switches on the Settings card or `notifications.json` | `TrayNotificationTests.cs`, `NoticeSenderTests.cs` | A mode the user picks shows none; `"tray": false` or `--no-tray` means none |
+| Notifications per group (mains, mode changes, low battery, failures, faults, overheating, program updates) | Events in a cut; switches on the Settings card or `notifications.json` | `TrayNotificationTests.cs`, `NoticeSenderTests.cs` | A mode the user picks shows none; `"tray": false` or `--no-tray` means none |
 
 ## Background behaviours
 
@@ -109,4 +113,5 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | Wake during a cut | `wakeEveryMinutes` > 0 | `WakeTests.cs` | Never armed at or under the floor |
 | First run: no station named | No `mac`, no `station.json` | `FirstRunCloudTests.cs`, `StateActionsTests.cs` | Nothing polled without a cloud sign-in; page and API served |
 | Station alarms, over-temperature, grid voltage high | Station codes or readings cross a limit | `StationExtrasTests.cs`, `GridVoltageTests.cs` | One event per crossing, rearms below |
+| Daily look for a newer signed release | `updateCheck` (on by default) | `Update/UpdateFeedTests.cs`, `Update/UpdatePolicyTests.cs`, `Update/ReleaseSignatureTests.cs`, `Update/UpdatePackageTests.cs` | Told once per version; off or in a dry run: no request |
 | Working-set trim | `trimWorkingSet` (on by default) | `MemoryLeverTests.cs` | Task Manager memory small after each poll |

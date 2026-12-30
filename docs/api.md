@@ -24,6 +24,8 @@ The service listens on `http://127.0.0.1:<port>/` (`port`, default 18940) and on
 | GET, PUT | `/api/settings/capacity` | Host; PUT write | [Battery capacity](#get-apisettingscapacity-put-apisettingscapacity) |
 | GET, PUT | `/api/settings/outage-schedule` | Host; PUT write | [Outage schedule source](#get-apisettingsoutage-schedule-put-apisettingsoutage-schedule) |
 | POST | `/api/settings/outage-schedule/refresh` | write | [Outage schedule source](#get-apisettingsoutage-schedule-put-apisettingsoutage-schedule) |
+| GET, PUT | `/api/update` | Host; PUT write | [Update](#get-apiupdate-put-apiupdate) |
+| POST | `/api/update/install`, `/api/update/broker` | write | [Update](#post-apiupdateinstall-post-apiupdatebroker) |
 | GET, POST, PUT, DELETE | `/api/modes`, `/api/modes/...`, `/api/settings/hibernate` | Host; writes write | [Power modes](#power-modes-modesengine--v2) |
 
 ## Request rules
@@ -156,7 +158,8 @@ when a time cannot be read.
 Kinds the service writes: `mode`, `mode-applied`, `mode-refused`, `mode-dropped`, `mode-superseded`, `eco-on`,
 `emergency-on`, `mains-back`, `stop`, `hibernate-warning`, `hibernate`, `hibernate-refused`, `hibernate-skipped`,
 `hibernate-delayed`, `action`, `action-failed`, `config-warning`, `grid-voltage-high`, `station-warning`,
-`station-fault`, `station-alarm-cleared`, `station-hot`, `broker-stale`, `wake-*` and `dtek-watcher-*`. Under
+`station-fault`, `station-alarm-cleared`, `station-hot`, `broker-stale`, `update-available` (once per version),
+`updated`, `update-failed`, `wake-*` and `dtek-watcher-*`. Under
 `modes.engine` = `v2` also `mode-changed` (the service switched the mode on its own), `mode-chosen` (a switch the user
 made: a select, the tray, an edit; no notification), `mode-drift` and `modes-problem`.
 
@@ -180,7 +183,7 @@ made: a select, the tray, an edit; no notification), `mode-drift` and `modes-pro
 | `silent` | true while the station does not answer. |
 | `rawRows`, `aggregateRows` | Rows in the database. |
 | `stationBlocks` | Per optional register block: `supported`, `not supported: <why>`, `not asked yet`, or `not on this protocol (V1)`. |
-| `broker` | `v2` engine only: `{ "state": "missing" \| "stale" \| "current", "version", "problem" }`. `stale` = the admin broker's copy of the exe is older than the service: run `install.ps1 -Broker -Apply` elevated. Does not change `ok`. |
+| `broker` | `v2` engine only: `{ "state": "missing" \| "stale" \| "current", "version", "problem" }`. `stale` = the admin broker's copy of the exe is older than the service; `problem` names the step: the page's "Update the helper" for a copy of 2.2.0 or later, else `install.ps1 -Broker -Apply` elevated. Does not change `ok`. |
 
 ## POST /api/mode
 
@@ -257,8 +260,8 @@ device list did not hold, or no list asked yet), `setup-body` (not the JSON the 
 
 Which Windows notifications show ([configuration.md](configuration.md#notifications-notificationsjson)).
 
-- GET: `{ "enabled", "mains", "modeChanges", "lowBattery", "failures", "faults", "overTemperature" }`, each true or
-  false. `enabled` false silences every group and keeps each group's own value for when it is true again.
+- GET: `{ "enabled", "mains", "modeChanges", "lowBattery", "failures", "faults", "overTemperature", "updates" }`, each
+  true or false. `enabled` false silences every group and keeps each group's own value for when it is true again.
 - PUT: any subset of those keys with true or false, write guard; the rest keep their value. All or nothing: an unknown
   key or a non-boolean value is 400 and changes nothing. 200 answers the whole set as saved; the next notification
   follows it.
@@ -330,6 +333,92 @@ moves, then reads `error`.
 
 ```powershell
 Invoke-RestMethod -Method Put -Uri http://127.0.0.1:18940/api/settings/outage-schedule -Headers @{ 'X-Station' = '1' } -ContentType 'application/json' -Body '{"url":"https://example.org/schedule-by-queue?queue=4.1"}'
+```
+
+## GET /api/update, PUT /api/update
+
+The program's own update and the admin broker's ([design.md](design.md#18-self-update)). GET sends no request to GitHub: it
+answers what the service knows.
+
+```json
+{ "current": "2.2.1", "latest": "2.2.2", "state": "failed", "auto": false,
+  "checkedAt": "2026-01-31T16:05:00+00:00",
+  "notesUrl": "https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/tag/v2.2.2",
+  "canInstall": true,
+  "problem": { "code": "health", "text": "2.2.2 did not answer its health check: the previous version runs again", "args": ["2.2.2"] },
+  "broker": { "state": "offered", "version": "2.2.0", "problem": null } }
+```
+
+| Field | Meaning |
+|---|---|
+| `current` | The running version. |
+| `latest` | The release on offer: signed, higher than the running one and no lower than the highest ever verified here; or null. |
+| `state` | Below. |
+| `auto` | The automatic switch; false until it is turned on. |
+| `checkedAt` | When GitHub last answered, in UTC, or null. A check without an answer changes nothing here. |
+| `notesUrl` | The GitHub page of `latest`, or of the running version after `step-failed`; or null. |
+| `canInstall` | `POST /api/update/install` would be taken on now. |
+| `problem` | `{ "code", "text", "args" }`, or null. The page words the code; `text` is English. |
+| `broker` | `{ "state", "version", "problem" }` of the admin broker's copy of the exe; `version` is null when there is none. |
+
+| `state` | Meaning |
+|---|---|
+| `off` | `updateCheck` is false, or a dry run: nothing is asked or installed. |
+| `current` | No newer release is known. |
+| `available` | `latest` can be installed; with `needs-mains` in `problem`, once the mains is back. |
+| `downloading`, `installing` | An update is under way. The service stops during `installing`, and the next answer may come from the new version. |
+| `failed` | The last check, download or installation failed: `problem` says why. |
+| `blocked` | There is a newer release, and this installation cannot update itself: `problem` says why. |
+
+| `broker.state` | Meaning |
+|---|---|
+| `none` | No admin broker is installed. |
+| `current` | Its copy is not older than the service. |
+| `offered` | It is older and `POST /api/update/broker` refreshes it. |
+| `waiting` | The refresh is under way: the Windows prompt waits, or the copy is being replaced. |
+| `manual` | It is older than 2.2.0 and cannot refresh itself: `install.ps1 -Broker -Apply`, elevated. |
+
+Problem codes:
+
+| Code | When |
+|---|---|
+| `needs-mains` | The mains is off. |
+| `busy` | An update is under way already. |
+| `no-pwsh` | PowerShell 7 was not found (`blocked`). |
+| `policy-refuses` | The execution policy is `Restricted` or `AllSigned` (`blocked`). |
+| `task-rights` | The user may not change the task `BluettiWatcher` (`blocked`). |
+| `other-folder` | The process does not run from the installed `bin` with its data directory (`blocked`). |
+| `download-failed` | GitHub did not answer, or the download broke off. |
+| `bad-signature` | `update.json` is not signed by a key this version knows. |
+| `bad-file` | The signed text describes no release, or the zip has not the signed size or hash, or holds an entry that is refused. |
+| `withdrawn` | The version on offer is not the latest release any more. |
+| `disk` | The files of the update, or `update-state.json`, cannot be read or written. |
+| `health` | The new version did not answer its health check; the previous one runs again. |
+| `installer-failed` | The installer failed or did not start; the previous version runs. |
+| `interrupted` | The installation was cut half-way; the previous version runs. |
+| `hung` | The installer was ended after 4 minutes; the previous version runs. |
+| `step-failed` | The new version runs (`state` `current`), a later step of its installer failed: see `update.log`. |
+| `broker-declined` | The Windows prompt was declined; for 30 seconds the next press is refused with this code. |
+| `broker-refused` | The broker refused the update file and changed nothing. In a 409 also: there is no older broker to refresh. |
+| `broker-failed` | The refresh could not run or did not end in time. |
+| `broker-manual` | With `manual`. |
+
+`args` holds the version for `withdrawn` and for the codes from `health` to `step-failed`, and is empty for the others.
+
+PUT `{ "auto": true | false }`, behind the write guard, answers 200 with the GET's shape; 400 for another body. Turned off, it
+ends an automatic download that is under way; an installer that runs already goes on.
+
+## POST /api/update/install, POST /api/update/broker
+
+Behind the write guard, no body. 202 with the shape of `GET /api/update`: the work goes on in the service, and the page polls
+GET. `install` downloads, verifies and installs `latest`; `broker` raises the Windows elevation prompt and refreshes the
+admin broker's copy to the running version.
+
+A press that cannot be taken on is 409 `{ "code", "message" }` and is not remembered. Codes: those above, `off` (updates are
+off) and `no-offer` (nothing newer to install). A PUT that could not be saved is 409 `disk`.
+
+```powershell
+Invoke-RestMethod -Method Put -Uri http://127.0.0.1:18940/api/update -Headers @{ 'X-Station' = '1' } -ContentType 'application/json' -Body '{"auto":true}'
 ```
 
 ## Power modes (`modes.engine` = `v2`)

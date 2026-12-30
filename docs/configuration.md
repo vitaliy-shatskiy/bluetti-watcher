@@ -129,7 +129,7 @@ A fuller file. Every value shown is the default except `mac`, `capacityWh`, `act
 | `powerMode.taskPrefix` | string | `BluettiWatcherEco` | Prefix of the switch's scheduled tasks (`<prefix>End`, `<prefix>GpuCap`, `<prefix>GpuRestore`; `POWER_MODE_TASK_PREFIX`). |
 | `powerMode.extraReaders` | string[] | `[]` | Local accounts allowed to read the flag folder besides the user, SYSTEM and Administrators (`POWER_MODE_EXTRA_READERS`, comma-joined). Each name: ASCII letters, digits, `_ . -` and space, 1-64 characters. One invalid name = none passed, and `/api/health` `problem` names it. |
 | `flagPath` | string | not set | Alias of `powerMode.flagPath`; `powerMode.flagPath` wins when both are set. |
-| `pwshPath` | string | `pwsh.exe` | PowerShell 7, used for the wake-task commands and a configured `powerMode.script`. |
+| `pwshPath` | string | `pwsh.exe` | PowerShell 7, used for the wake-task commands, a configured `powerMode.script` and the update. |
 | `powerModeTimeoutSec` | int | 60 | Clamped to 1-600. Time limit of each power-mode command and wake-task command; a command over it is killed and counts as failed. |
 | `actionTimeoutSec` | int | 30 | Clamped to 1-600. Time limit of each `actions` entry. |
 | `actions` | object | none | Commands run on a state or alert, below. |
@@ -199,6 +199,7 @@ See [design.md](design.md#4-cloud-fallback).
 | `dataDir` | string | `%LOCALAPPDATA%\bluetti-watcher` | Database, log and state files. `--data-dir` sets it too, and also moves where `config.json` is looked up; this key does not. |
 | `rawRetentionDays` | int | 30 | Raw readings are kept this many days, then folded into 5-minute aggregates. |
 | `tray` | bool | true | The notification-area icon and the Windows notifications; shown only in an interactive session. `false` or `--no-tray` = neither. Which notifications show: [notifications.json](#notifications-notificationsjson). |
+| `updateCheck` | bool | true | Asks `github.com` once a day for the latest signed release, and once more right before an automatic installation ([design.md](design.md#18-self-update)). The requests go out directly, never through a proxy. `false`, or a dry run = no update request at all: no notice, no Update button, nothing installed. The automatic switch is not a key: it is set on the page. |
 | `trimWorkingSet` | bool | true | After each poll the process's pages leave its working set (Task Manager "Memory" drops; commit does not change). `false` keeps them. |
 
 ### Outage schedule (`dtekWatcher`)
@@ -239,9 +240,10 @@ names it and every group stays on until the next change rewrites the file.
 | `failures` | bool | true | A power-mode command or action that failed, a mode choice refused, an admin broker older than the service. |
 | `faults` | bool | true | Station faults and warnings, the grid voltage alert. |
 | `overTemperature` | bool | true | A station temperature above `stationTempHighC` (V2 stations). |
+| `updates` | bool | true | A newer release is out (once per version), an update installed, an update failed. |
 
 ```json
-{ "enabled": true, "mains": true, "modeChanges": false, "lowBattery": true, "failures": true, "faults": true, "overTemperature": true }
+{ "enabled": true, "mains": true, "modeChanges": false, "lowBattery": true, "failures": true, "faults": true, "overTemperature": true, "updates": true }
 ```
 
 ## Other files in the data directory
@@ -258,6 +260,10 @@ Not configuration files; listed so they are not edited by hand by mistake.
 | `outage-source.json` | `PUT /api/settings/outage-schedule` | The schedule URL saved on the page; wins over `dtekWatcher.datasetUrl` and turns the module on. Deleting it returns to config.json. |
 | `cloud-token.json` | the cloud sign-in | The BLUETTI cloud token (default `cloudTokenPath`). |
 | `no-hibernate` | you | An empty file: no hibernation. `legacy` engine: read on every poll; `v2`: carried into `autoHibernate` false at start and renamed `no-hibernate.migrated`. |
+| `update-state.json` | the service | The automatic update switch, the last check, the release on offer, an installation under way and the last one that failed. Missing = the switch is off. One that does not parse is kept as `update-state.json.bad` and counts as missing. |
+| `update\` | the service, `tools/update-run.ps1` | One folder per version: the downloaded zip, its `update.json` and, during an update, the unpacked release. Beside them the request to the installer and its result. Old folders are removed by the service. |
+| `update.log` | `tools/update-run.ps1` | The output of the installer in an update; begun anew past 1 MB. |
+| `install.lock` | `install.ps1 -Apply` | Held open during a run, so two never install at once. The file stays; without a run it means nothing. |
 | `station.db`, `service.log` | the service | Readings, events and state; the log. |
 
 `power-mode.service.json` beside the flag file is the running service's port, process id and start time for the power-mode command (`v2`); the
@@ -272,6 +278,7 @@ BluettiWatcher.exe --cloud-login [--data-dir <dir>]
 BluettiWatcher.exe power-mode <args>
 BluettiWatcher.exe hook
 BluettiWatcher.exe --broker
+BluettiWatcher.exe --broker-update
 BluettiWatcher.exe --broker-allow service|task|profile|inspector <name>
 BluettiWatcher.exe --help | -h | /? | --version
 ```
@@ -289,12 +296,13 @@ BluettiWatcher.exe --help | -h | /? | --version
 
 - `power-mode <args>` runs the power-mode switch ([power-mode/README.md](../power-mode/README.md)); `hook` is the
   Claude Code hook ([integrations/claude-code/README.md](../integrations/claude-code/README.md)); `--broker` is the
-  admin broker's run (started by the SYSTEM task `BluettiWatcherBroker`); `--broker-allow` adds a target to the broker
-  policy and needs an elevated shell.
+  admin broker's run (started by the SYSTEM task `BluettiWatcherBroker`); `--broker-update` replaces the broker's exe by
+  the downloaded signed release's, elevated and only from that exe itself (the page's button starts it);
+  `--broker-allow` adds a target to the broker policy and needs an elevated shell.
 - `--help` and `--version` print and exit 0, and win over every other word on the line.
 - A flag that takes a value refuses a missing value or one that starts with `--`; an unknown flag or word exits 2.
-- Exit codes: 0 stopped, printed or token saved; 1 the cloud login failed; 2 could not run (bad arguments, a config
-  that does not parse, another instance past `lockWaitSec`, the port taken); 3 Windows' SQLite missing or older than
+- Exit codes: 0 stopped, printed or token saved; 1 the cloud login failed, or the broker refused; 2 could not run (bad
+  arguments, a config that does not parse, another instance past `lockWaitSec`, the port taken); 3 Windows' SQLite missing or older than
   3.24.0.
 - The exe has no console of its own: it prints into the terminal it was started from. PowerShell does not wait for it,
   so pipe it to read the exit code: `& .\BluettiWatcher.exe --help | Out-Host`.

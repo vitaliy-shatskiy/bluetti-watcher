@@ -32,6 +32,8 @@ Get-ChildItem tools -Filter 'test-*.ps1' | ForEach-Object { pwsh -NoProfile -Fil
 | `tools/test-install.ps1` | `install.ps1`'s dry run against a temp data directory. |
 | `tools/test-release.ps1` | `tools/release.ps1` against throwaway repositories and a fake `gh`; offline. |
 | `tools/test-swap.ps1` | The binary swap rules of `tools/swap.ps1` on temp directories. |
+| `tools/test-update-run.ps1` | An unattended update as real processes on temp directories: `tools/update-run.ps1` and `install.ps1`, a power loss at every step, a hung installer; the Task Scheduler is a fake. |
+| `tools/test-update-sign.ps1` | `tools/update-sign.ps1` with throwaway keys: `update.json`, the key against `UpdateKeys.cs`, the zip's files against a commit; offline. |
 | `tools/test-wake-sddl.ps1` | The wake task's access-list read-back and name rules, against a fake Task Scheduler. |
 
 The pwsh tests exit 0 when every case passed, 1 when one failed, 2 when they could not run. No test touches the
@@ -90,15 +92,45 @@ names the station and the Windows version it was tried on.
 
 ## Releasing
 
-A release is the tag `vX.Y.Z` on main; `.github/workflows/release.yml` builds, packages and publishes it.
+A release is the tag `vX.Y.Z` on main; `.github/workflows/release.yml` builds, packages, attests and publishes it.
+`tools/release.ps1` then signs its `update.json` on the maintainer's PC. Until that is uploaded, no installed service is
+offered the release ([design.md](docs/design.md#18-self-update)).
 
 ```powershell
-pwsh -NoProfile -File tools/release.ps1          # dry run: every check, then what -Push would do; changes nothing
-pwsh -NoProfile -File tools/release.ps1 -Push    # tag, push the tag, watch release.yml, verify the release
+pwsh -NoProfile -File tools/release.ps1            # dry run: every check, then what -Push would do; changes nothing
+pwsh -NoProfile -File tools/release.ps1 -Push      # tag, push the tag, watch release.yml, verify and sign the release
+pwsh -NoProfile -File tools/release.ps1 -SignOnly  # verify and sign the release of a tag that exists already
 ```
 
 Checks: on main, a clean tree (untracked files count), HEAD equal to origin/main after a fetch, a `## [X.Y.Z] -
 YYYY-MM-DD` section in `CHANGELOG.md` for the `<Version>` of `src/BluettiWatcher/BluettiWatcher.csproj` (that section
 is the release notes), and no tag `vX.Y.Z` here or on origin. `-Push` then pushes an annotated tag, watches the run
-(`gh run watch`), downloads the zip and its `.sha256`, compares the hash and runs the zip's `install.ps1` as a dry run.
-It needs `gh`, signed in. Exit 0 passed, 1 a check failed, 2 could not run.
+(`gh run watch`) and, in this order:
+
+1. downloads the zip and its `.sha256` and compares the hash;
+2. verifies the zip's GitHub build attestation: this repository, `release.yml`, the tag and its commit;
+3. unpacks the zip and compares its scripts with the tagged commit's;
+4. runs its `install.ps1` as a dry run; nothing of the zip runs before this;
+5. signs `update.json` and uploads it to the release.
+
+`-SignOnly` does these five steps for the tag of the csproj's version, when the run or a later step failed. It wants a
+clean tree at that commit (`git switch --detach vX.Y.Z`) and is safe to repeat.
+
+Both need `gh`, signed in, and the private key in the environment variable `BLUETTI_UPDATE_KEY` (PKCS#8 as base64), set
+for that one run from a secret store; never write it to a file or type it into a command. Without a usable key `-Push`
+stops before it tags. Exit 0 passed, 1 a check failed, 2 could not run.
+
+### The signing keys
+
+The exe trusts two public keys, the constants `Current` and `Spare` of `src/BluettiWatcher/Update/UpdateKeys.cs`. They stay
+plain string literals, as `release.ps1` reads them from the source; an empty one verifies nothing.
+
+```powershell
+pwsh -NoProfile -File tools/update-sign.ps1 -NewKey   # prints the public key, puts the private one on the clipboard
+```
+
+- The private key is shown and saved nowhere else: store it at once, then copy something else. Run it twice for the two
+  pairs, and keep the spare's private key in another place than the first.
+- To check a stored key, run the dry run of `release.ps1` with it in `BLUETTI_UPDATE_KEY`: it names the constant.
+- To replace a key, sign the release that carries the new public key with a key the installed versions know. A version
+  that knows neither key refuses the release and has to be updated by hand.
