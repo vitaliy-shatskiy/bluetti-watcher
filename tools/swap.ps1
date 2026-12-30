@@ -33,6 +33,15 @@ function Write-WatcherLog {
     if ($Log) { try { $null = & $Log $Text } catch { Write-Warning "install log failed: $($_.Exception.Message)" } }
 }
 
+# The processes that run from the directory. One query: without elevation Get-Process throws and catches inside for the
+# path of every process of another account, seconds of downtime on each look.
+function Get-WatcherProcessIn {
+    param([Parameter(Mandatory)][string] $Dir)
+    $prefix = $Dir.TrimEnd('\') + '\'
+    Get-CimInstance -ClassName Win32_Process -Property ProcessId, Name, ExecutablePath |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+}
+
 # The task and process operations install.ps1 uses. The tests pass fakes with the same keys.
 function Get-WatcherTaskOps {
     @{
@@ -43,9 +52,7 @@ function Get-WatcherTaskOps {
         StopTask    = { param($name) Stop-ScheduledTask -TaskName $name }
         ProcessesIn = {
             param($dir)
-            $prefix = $dir.TrimEnd('\') + '\'
-            @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
-                ForEach-Object { "$($_.ProcessName) (pid $($_.Id))" })
+            @(Get-WatcherProcessIn $dir | ForEach-Object { "$([IO.Path]::GetFileNameWithoutExtension($_.Name)) (pid $($_.ProcessId))" })
         }
         Sleep       = { param($ms) Start-Sleep -Milliseconds $ms }
     }
@@ -70,8 +77,8 @@ function Get-WatcherSwapOps {
     # The installed exe only: a process started by hand outlives Stop-ScheduledTask.
     $ops.KillIn = {
         param($dir)
-        $prefix = $dir.TrimEnd('\') + '\'
-        Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force
+        # One that is gone by now is no error; one that cannot be ended is named by the wait that follows.
+        Get-WatcherProcessIn $dir | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     }
     $ops.MoveDir = { param($from, $to) [IO.Directory]::Move($from, $to) }
     $ops.GetSddl = (Get-WatcherWakeTaskOps).GetSddl

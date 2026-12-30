@@ -463,6 +463,17 @@ try {
     # the real operations and the installer's wiring
     $real = Get-WatcherSwapOps
     Check 'ops: every key the swap calls is there' (-not ('TaskExists', 'TaskEnabled', 'DisableTask', 'EnableTask', 'StopTask', 'StartTask', 'KillIn', 'MoveDir', 'ProcessesIn', 'Sleep', 'TaskRunning', 'GetSddl', 'SetSddl', 'RegisterTask', 'RemoveTask', 'PortOwner', 'Uptime' | Where-Object { $real[$_] -isnot [scriptblock] }))
+    # a real process: only Windows says what runs from a directory and lets its file go
+    $run = Join-Path $base 'run'
+    $other = Join-Path $base 'run2'
+    foreach ($d in $run, $other) { $null = New-Item -ItemType Directory -Path $d; Copy-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('System')) 'ping.exe') -Destination $d }
+    $procs = @($run, $other | ForEach-Object { Start-Process -FilePath (Join-Path $_ 'ping.exe') -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru })
+    try {
+        Check 'processes: the one that runs from the directory, by name and pid' ((@(& $real.ProcessesIn $run) -join ',') -eq "ping (pid $($procs[0].Id))") "$(& $real.ProcessesIn $run)"
+        & $real.KillIn $run
+        Check 'processes: ended, one in a directory whose name only starts the same left alone' ($procs[0].WaitForExit(5000) -and -not $procs[1].HasExited -and @(& $real.ProcessesIn $run).Count -eq 0)
+    }
+    finally { $procs | Where-Object { -not $_.HasExited } | ForEach-Object { $_.Kill(); $null = $_.WaitForExit(5000) } }
     $text = Get-Content -Raw -LiteralPath $installer
     Check 'installer: publishes into the staging directory, never into bin' ($text -match "'-Out', \`$staging\)" -and $text -notmatch "'-Out', \`$bin\)")
     Check 'installer: stops the task nowhere but in the swap' ($text -notmatch 'Stop-ScheduledTask|Stop-Process|Disable-ScheduledTask' -and $text -match 'Install-WatcherBinaries -Bin \$bin -Staging \$staging -Previous \$previous')
