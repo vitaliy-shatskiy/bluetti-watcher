@@ -417,6 +417,23 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Empty(_desk.Pwsh.Scripts);
         Assert.Equal(("available", null, true), Seen(service));
         Assert.Equal((null, null, null), (_desk.State.Attempt, _desk.State.AutoRun, _desk.State.Failed));
+        Assert.Contains(_desk.Log, l => l.Contains("the automatic update was turned off", StringComparison.Ordinal));   // at once, not after the whole download
+    }
+
+    [Fact]
+    public async Task Automatic_MainsLostDuringTheDownload_InstallsNothing()
+    {
+        var service = _desk.Start();
+        Assert.Null(service.SetAuto(true));
+        _desk.ZipAnswer = () =>
+        {
+            _desk.Reading = Fx.Bat(60);
+            return Bytes(UpdateDesk.Release);
+        };
+        _desk.Clock.Advance(TimeSpan.FromMinutes(10));
+        await Pass(service);
+        Assert.Empty(_desk.Pwsh.Scripts);
+        Assert.Equal((null, null, null), (_desk.State.Attempt, _desk.State.AutoRun, _desk.State.Failed));
     }
 
     // Only folders named like a version are this program's; the zip of the running one waits for the broker.
