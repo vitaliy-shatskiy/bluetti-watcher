@@ -14,6 +14,7 @@ internal static class Cli
           BluettiWatcher.exe power-mode <args>  the power-mode switch: on|off|status|eco|end|battery|prev-plan|gpu-task (power-mode\README.md)
           BluettiWatcher.exe hook               the Claude Code hook: a hook event on stdin, the power mode on stdout
           BluettiWatcher.exe --broker           the admin broker's run (the SYSTEM task BluettiWatcherBroker starts it)
+          BluettiWatcher.exe --broker-update    the admin broker's exe replaced by the downloaded signed release's (elevated, from that exe only)
           BluettiWatcher.exe --broker-allow service|task|profile|inspector <name>   allow a target in the broker policy (elevated)
           BluettiWatcher.exe --help | --version
 
@@ -29,7 +30,7 @@ internal static class Cli
           --version              print the version
           -h, --help, /?         print this text
 
-        Exit codes: 0 stopped, printed, token saved or hook run - 1 the login failed - 2 could not run (bad arguments, port taken) - 3 Windows' SQLite older than 3.24.0.
+        Exit codes: 0 stopped, printed, token saved or hook run - 1 the login failed, or the broker refused - 2 could not run (bad arguments, port taken) - 3 Windows' SQLite older than 3.24.0.
         """;
 
     private static readonly HashSet<string> HelpTokens = new(["--help", "-h", "/?"], StringComparer.OrdinalIgnoreCase);
@@ -46,8 +47,9 @@ internal static class Cli
     {
         // The switch takes its own arguments, PowerShell style (power-mode.ps1 forwards them unchanged).
         if (args.Length > 0 && string.Equals(args[0], "power-mode", StringComparison.Ordinal)) return new CliRequest(CliAction.PowerMode);
-        // The broker verbs take nothing else: a run of the SYSTEM task, or one policy edit.
+        // The broker verbs take nothing else: a run of the SYSTEM task, an update, or one policy edit.
         if (args.Length == 1 && string.Equals(args[0], "--broker", StringComparison.Ordinal)) return new CliRequest(CliAction.Broker);
+        if (args.Length == 1 && string.Equals(args[0], "--broker-update", StringComparison.Ordinal)) return new CliRequest(CliAction.BrokerUpdate);
         if (args.Length > 0 && string.Equals(args[0], "--broker-allow", StringComparison.Ordinal)) return new CliRequest(CliAction.BrokerAllow);
         if (args.Any(HelpTokens.Contains)) return new CliRequest(CliAction.Help);
         // The hook runs on every Claude Code event: whatever follows the word, it runs and exits 0 (an exit 2 blocks a prompt).
@@ -91,6 +93,8 @@ internal static class Cli
                 }
             case CliAction.Broker:
                 return new CliOutcome(OperatingSystem.IsWindows() ? await Modes.Broker.BrokerCommands.RunBrokerAsync(error) : 2, null);
+            case CliAction.BrokerUpdate:
+                return new CliOutcome(OperatingSystem.IsWindows() ? await Modes.Broker.BrokerCommands.UpdateAsync(output, error) : 2, null);
             case CliAction.BrokerAllow:
                 return new CliOutcome(OperatingSystem.IsWindows() ? await Modes.Broker.BrokerCommands.AllowAsync(args, output, error) : 2, null);
             case CliAction.Error:

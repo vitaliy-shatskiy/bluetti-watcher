@@ -1,16 +1,21 @@
 using System.Security.Principal;
 using BluettiWatcher.Io;
+using BluettiWatcher.Update;
+using Microsoft.Win32;
 
 namespace BluettiWatcher.Modes.Broker;
 
 /// <summary>
-/// The broker's command-line verbs: <c>--broker</c> (the SYSTEM task's run) and <c>--broker-allow &lt;kind&gt; &lt;name&gt;</c>
-/// (an elevated edit of the policy: <c>service</c> a service key name, <c>profile</c> a .nip already in the profiles
-/// folder, <c>inspector</c> NVIDIA Profile Inspector's exe under Program Files or the broker folder). Both refuse to run
-/// without elevation (exit 2).
+/// The broker's command-line verbs: <c>--broker</c> (the SYSTEM task's run), <c>--broker-update</c> (its exe replaced by a
+/// signed release's, started from that exe itself) and <c>--broker-allow &lt;kind&gt; &lt;name&gt;</c> (an elevated edit of
+/// the policy: <c>service</c> a service key name, <c>profile</c> a .nip already in the profiles folder, <c>inspector</c>
+/// NVIDIA Profile Inspector's exe under Program Files or the broker folder). All refuse to run without elevation (exit 2).
 /// </summary>
 internal static class BrokerCommands
 {
+    /// <summary>An update copies and unpacks at most some 400 MB on one disk.</summary>
+    private static readonly TimeSpan UpdateLimit = TimeSpan.FromMinutes(5);
+
     private static bool Elevated()
     {
         using var id = WindowsIdentity.GetCurrent();
@@ -25,9 +30,48 @@ internal static class BrokerCommands
         if (!Elevated()) { await error.WriteLineAsync("Bluetti Watcher: --broker runs only as the SYSTEM broker task"); return 2; }
         var paths = BrokerPaths.Default;
         using var log = new FileLog(paths.Log);
+        BrokerUpdate.RemoveOld(paths);
         var runner = new ProcessRunner();
         using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(1));
         return await new BrokerRunner(new WindowsBrokerInbox(paths, TimeProvider.System), NewCore(paths, runner), log.Write).RunAsync(stop.Token);
+    }
+
+    public static async Task<int> UpdateAsync(TextWriter output, TextWriter error)
+    {
+        if (!Elevated()) { await error.WriteLineAsync("Bluetti Watcher: --broker-update replaces the admin broker's exe: it runs elevated"); return 2; }
+        // The shell's answer (the machine's registry), never %ProgramFiles%: the environment is the caller's.
+        if (OwnPaths(Environment.ProcessPath, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) is not { } paths)
+        {
+            await error.WriteLineAsync("Bluetti Watcher: --broker-update runs only from the admin broker's own exe under Program Files");
+            return 2;
+        }
+        using var log = new FileLog(paths.Log);
+        using var stop = new CancellationTokenSource(UpdateLimit);
+        var update = new BrokerUpdate(paths, new WindowsBrokerInbox(paths, TimeProvider.System).ReadPolicy, ProfileOf,
+            () => BrokerVersion.Read(paths) ?? typeof(BrokerCommands).Assembly.GetName().Version ?? new Version(0, 0), UpdateKeys.Trusted);
+        int exit = 2;
+        string text = "the time was up, nothing changed";
+        try { (exit, text) = await update.RunAsync(stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { /* exit 2 with the text above: nothing is cancelled after the first rename */ }
+        log.Write($"broker update, exit {exit}: {text}");
+        await (exit == 0 ? output : error).WriteLineAsync($"Bluetti Watcher: {text}");
+        return exit;
+    }
+
+    /// <summary>The broker's folders when <paramref name="exe"/> is its own exe under <paramref name="programFiles"/>; null for any other place.</summary>
+    internal static BrokerPaths? OwnPaths(string? exe, string programFiles)
+    {
+        // The exchange folder has no part in an update.
+        var paths = new BrokerPaths(Path.Combine(programFiles, "BluettiWatcher", "broker"), "");
+        return Path.IsPathFullyQualified(paths.Root) && string.Equals(exe, BrokerUpdate.ExeOf(paths), StringComparison.OrdinalIgnoreCase) ? paths : null;
+    }
+
+    /// <summary>The profile folder of a user, from the machine's own list, which only administrators write; null when it is not there.</summary>
+    internal static string? ProfileOf(string sid)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + sid);
+        // Not expanded: a variable in it would be read from the caller's environment.
+        return key?.GetValue("ProfileImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string path && Path.IsPathFullyQualified(path) ? path : null;
     }
 
     public static async Task<int> AllowAsync(string[] args, TextWriter output, TextWriter error)

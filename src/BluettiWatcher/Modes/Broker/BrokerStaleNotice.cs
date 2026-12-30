@@ -16,7 +16,7 @@ internal sealed class BrokerStaleNotice(Func<BrokerStatus> state, string version
     public async Task RunAsync(CancellationToken ct)
     {
         if (state() is not { State: "stale" }) return;
-        log(string.Create(CultureInfo.InvariantCulture, $"broker: older than the service; told in {Grace.TotalMinutes:0} min unless install.ps1 -Broker -Apply (elevated) updates it first"));
+        log(string.Create(CultureInfo.InvariantCulture, $"broker: older than the service; told in {Grace.TotalMinutes:0} min unless it is updated first"));
         await wait(Grace, ct);
         if (state() is not { State: "stale", Problem: { } problem })
         {
