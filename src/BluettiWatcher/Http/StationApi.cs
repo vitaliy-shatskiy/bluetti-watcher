@@ -13,13 +13,14 @@ namespace BluettiWatcher.Http;
 /// The routes (all of them: docs/api.md). GET /, /api/now, /api/history?from&amp;to&amp;step, /api/events?from&amp;to, /api/health;
 /// POST /api/mode { "mode": "auto" | "eco" | "max" } behind <see cref="RequestGuard"/>; GET /api/return-plan and, behind the
 /// same guard, POST /api/return-plan { "returnPlan": "high" | "balanced" | "previous" }; GET and, behind the guard, PUT
-/// /api/settings/notifications and POST /api/settings/notifications/test (<see cref="Tray.NotificationSettingsApi"/>).
+/// /api/settings/notifications and POST /api/settings/notifications/test (<see cref="Tray.NotificationSettingsApi"/>);
+/// /api/update (<see cref="Update.UpdateApi"/>).
 /// from / to: ISO 8601 or Unix milliseconds; step: seconds (default 60).
 /// </summary>
 internal sealed partial class StationApi(StationConfig config, StationService service, StationStore store, TimeProvider time, DateTimeOffset startedAt, IDtekWatcher? dtek = null, Action<string>? log = null,
     Func<bool>? bluetoothEncrypted = null, Func<bool>? bluetoothStalled = null, Func<(string Guid, string Name)>? activePlan = null, CloudAccount? cloud = null,
     Func<IReadOnlyList<KeyValuePair<string, string>>>? stationBlocks = null, ModesApi? modes = null, Tray.NotificationSettingsStore? notificationSettings = null,
-    Func<Modes.Broker.BrokerStatus>? broker = null, SetupApi? setup = null)
+    Func<Modes.Broker.BrokerStatus>? broker = null, SetupApi? setup = null, Update.UpdateService? updates = null)
 {
     private const string ReturnPlanKey = "returnPlan";
     private const string ModePendingKey = "modePending";
@@ -66,6 +67,7 @@ internal sealed partial class StationApi(StationConfig config, StationService se
         if (CapacityRoute(r) is { } capacityAnswer) return capacityAnswer;
         if (string.Equals(r.Path, Tray.NotificationSettingsApi.Route, StringComparison.Ordinal) && notificationSettings is not null) return Tray.NotificationSettingsApi.Handle(r, notificationSettings, config.Port);
         if (string.Equals(r.Path, Tray.NotificationSettingsApi.TestRoute, StringComparison.Ordinal)) return Tray.NotificationSettingsApi.HandleTest(r, SendTestNotice, config.Port);
+        if (updates is not null && Update.UpdateApi.Handle(r, updates, config.Port) is { } updateAnswer) return updateAnswer;
         if (!string.Equals(r.Method, "GET", StringComparison.Ordinal)) return HttpResponse.MethodNotAllowed("GET");
         return await ReadRouteAsync(r, ct);
     }

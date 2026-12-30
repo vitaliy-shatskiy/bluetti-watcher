@@ -5,7 +5,7 @@ namespace BluettiWatcher.Tray;
 /// keeps each group's own choice for when it is on again.
 /// </summary>
 internal sealed record NotificationSettings(bool Mains = true, bool ModeChanges = true, bool LowBattery = true,
-    bool Failures = true, bool Faults = true, bool OverTemperature = true, bool Enabled = true)
+    bool Failures = true, bool Faults = true, bool OverTemperature = true, bool Enabled = true, bool Updates = true)
 {
     /// <summary>The JSON name of the switch over every group.</summary>
     public const string EnabledKey = "enabled";
@@ -22,6 +22,7 @@ internal sealed record NotificationSettings(bool Mains = true, bool ModeChanges 
         ("failures", NotificationKind.Failures),
         ("faults", NotificationKind.Faults),
         ("overTemperature", NotificationKind.OverTemperature),
+        ("updates", NotificationKind.Updates),
     ];
 
     public bool IsOn(NotificationKind kind) => kind switch
@@ -32,6 +33,7 @@ internal sealed record NotificationSettings(bool Mains = true, bool ModeChanges 
         NotificationKind.Failures => Failures,
         NotificationKind.Faults => Faults,
         NotificationKind.OverTemperature => OverTemperature,
+        NotificationKind.Updates => Updates,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -43,6 +45,7 @@ internal sealed record NotificationSettings(bool Mains = true, bool ModeChanges 
         NotificationKind.Failures => this with { Failures = on },
         NotificationKind.Faults => this with { Faults = on },
         NotificationKind.OverTemperature => this with { OverTemperature = on },
+        NotificationKind.Updates => this with { Updates = on },
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 }

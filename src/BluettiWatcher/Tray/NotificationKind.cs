@@ -15,4 +15,6 @@ internal enum NotificationKind
     Faults,
     /// <summary>The station reports over-temperature.</summary>
     OverTemperature,
+    /// <summary>A newer version of the program, and how its installation ended.</summary>
+    Updates,
 }
