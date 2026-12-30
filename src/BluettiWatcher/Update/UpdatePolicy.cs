@@ -92,7 +92,7 @@ internal static class UpdatePolicy
         ArgumentNullException.ThrowIfNull(wanted);
         return answer switch
         {
-            FeedAnswer.Found { Manifest.Version: var v } when v == wanted => null,
+            FeedAnswer.Found { Manifest.Version: var v } when v >= wanted => null,   // higher: it came out since, and is the one to install
             FeedAnswer.Found or FeedAnswer.NoRelease => new PageNote(UpdateCodes.Withdrawn, $"{wanted} is not the latest release any more", wanted.ToString()),
             FeedAnswer.Refused { Problem: var p } => p,
             FeedAnswer.NoAnswer => new PageNote(UpdateCodes.DownloadFailed, "GitHub did not answer"),
