@@ -35,7 +35,7 @@ internal static class UpdateApi
 
     private static HttpResponse Answer(PageNote? refused, UpdateService updates, int done) => refused is null
         ? HttpResponse.Json(done, ToJson(updates.Now()))
-        : HttpResponse.Json(409, Write(w =>
+        : HttpResponse.Json(409, StationApi.Write(w =>
         {
             w.WriteStartObject();
             w.WriteString("code", refused.Code);
@@ -58,7 +58,7 @@ internal static class UpdateApi
     internal static byte[] ToJson(UpdateService.View v)
     {
         ArgumentNullException.ThrowIfNull(v);
-        return Write(w =>
+        return StationApi.Write(w =>
         {
             w.WriteStartObject();
             w.WriteString("current", v.Current);
@@ -68,36 +68,13 @@ internal static class UpdateApi
             if (v.CheckedAt is { } at) w.WriteString("checkedAt", at); else w.WriteNull("checkedAt");
             w.WriteString("notesUrl", v.NotesUrl?.AbsoluteUri);
             w.WriteBoolean("canInstall", v.CanInstall);
-            Problem(w, v.Problem);
+            StationApi.Note(w, "problem", v.Problem);
             w.WriteStartObject("broker");
             w.WriteString("state", v.Broker.State);
             w.WriteString("version", v.Broker.Version);
-            Problem(w, v.Broker.Problem);
+            StationApi.Note(w, "problem", v.Broker.Problem);
             w.WriteEndObject();
             w.WriteEndObject();
         });
-    }
-
-    private static void Problem(Utf8JsonWriter w, PageNote? problem)
-    {
-        if (problem is null)
-        {
-            w.WriteNull("problem");
-            return;
-        }
-        w.WriteStartObject("problem");
-        w.WriteString("code", problem.Code);
-        w.WriteString("text", problem.Text);
-        w.WriteStartArray("args");
-        foreach (string a in problem.Args) w.WriteStringValue(a);
-        w.WriteEndArray();
-        w.WriteEndObject();
-    }
-
-    private static byte[] Write(Action<Utf8JsonWriter> body)
-    {
-        using var ms = new MemoryStream();
-        using (var w = new Utf8JsonWriter(ms)) body(w);
-        return ms.ToArray();
     }
 }

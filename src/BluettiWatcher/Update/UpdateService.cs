@@ -138,6 +138,8 @@ internal sealed class UpdateService : IDisposable
         if (_phase == Phase.Downloading) return ("downloading", null);
         if (_phase == Phase.Installing || s.Attempt is not null) return ("installing", null);
         if (offer is not null && _blocked is not null) return ("blocked", _blocked);
+        // What holds now comes before what went wrong earlier: "try again" helps nobody without the mains.
+        if (why?.Code is UpdateCodes.NeedsMains) return ("available", why);
         if (_problem is not null) return ("failed", _problem);
         if (offer is null) return ("current", _warning);
         if (s.Failed is { } f && f.Version == offer.Version) return ("failed", Failure(f.Reason, f.Version));
@@ -156,7 +158,7 @@ internal sealed class UpdateService : IDisposable
 
     private static PageNote Busy() => new(UpdateCodes.Busy, "an update is already under way");
 
-    private static PageNote Off() => new("off", "updates are off: updateCheck is false, or this is a dry run");
+    private static PageNote Off() => new(UpdateCodes.Off, "updates are off: updateCheck is false, or this is a dry run");
 
     /// <summary>The automatic switch; null = saved. Turned off, it ends an automatic download that is under way.</summary>
     public PageNote? SetAuto(bool on)
@@ -180,7 +182,7 @@ internal sealed class UpdateService : IDisposable
             if (Seen() is not { } s) return Disk();
             var w = World();
             var (acts, problem) = UpdatePolicy.Button(s, w);
-            if (!acts) return problem ?? new PageNote("no-offer", "there is no newer release to install");
+            if (!acts) return problem ?? new PageNote(UpdateCodes.NoOffer, "there is no newer release to install");
             (_phase, _wanted, _problem) = (Phase.Downloading, UpdatePolicy.Offer(s, w)!.Version, null);
         }
         _wake.Release();
@@ -252,6 +254,7 @@ internal sealed class UpdateService : IDisposable
     internal async Task PassAsync(CancellationToken ct)
     {
         if (!_enabled || await PressedAsync(ct)) return;
+        lock (_gate) if (_problem?.Code is UpdateCodes.Busy or UpdateCodes.NeedsMains) _problem = null;   // told of the moment of a press
         if (Change(s => UpdatePolicy.Sane(s, World())) is not { } state) return;
         if (state.Attempt is { } attempt)
         {
@@ -345,6 +348,9 @@ internal sealed class UpdateService : IDisposable
             if (wanted is null)
             {
                 await _broker.RunAsync(RunningZipAsync, ct);
+                // The zip it refused is fetched anew by the next press.
+                if (_broker.Now().Problem?.Code is BrokerRefresh.Refused && await _installer.TaskStateAsync(ct) == UpdateTaskState.None)
+                    _installer.Remove([UpdatePackage.FolderOf(_installer.Folder, _running)]);
                 return true;
             }
             PageNote? problem = Failure(UpdateInstaller.InstallerFailed, wanted);   // stays when the installation breaks on a defect
@@ -408,7 +414,7 @@ internal sealed class UpdateService : IDisposable
     private async Task<PageNote?> InstallAsync(FeedAnswer.Found release, bool automatic, CancellationToken download, CancellationToken stop)
     {
         var version = release.Manifest.Version;
-        if (await TaskInTheWayAsync(version, download) is { } busy) return busy;
+        if (await TaskInTheWayAsync(version, pressed: !automatic, download) is { } busy) return busy;
         _log($"UPDATE - downloading {version}{(automatic ? " (automatic)" : "")}");
         var problem = await UpdatePackage.DownloadAsync(_feed, release, _installer.Folder, download)
             ?? await UpdatePackage.UnpackAsync(UpdatePackage.ZipOf(_installer.Folder, release.Manifest), release.Manifest, _installer.PackageOf(version), download);
@@ -434,11 +440,13 @@ internal sealed class UpdateService : IDisposable
         return await HandOverAsync(version, automatic, stop);
     }
 
-    private async Task<PageNote?> TaskInTheWayAsync(Version version, CancellationToken ct) => await _installer.TaskExistsAsync(ct) switch
+    /// <summary>A press replaces a task that nobody waits for and that does not run: one that cannot run would be in the way for good.</summary>
+    private async Task<PageNote?> TaskInTheWayAsync(Version version, bool pressed, CancellationToken ct) => await _installer.TaskStateAsync(ct) switch
     {
-        false => null,
-        true => Busy(),
-        null => Failure(UpdateInstaller.InstallerFailed, version),
+        UpdateTaskState.None => null,
+        UpdateTaskState.Idle when pressed => null,
+        UpdateTaskState.Unknown => Failure(UpdateInstaller.InstallerFailed, version),
+        _ => Busy(),
     };
 
     private async Task<PageNote?> HandOverAsync(Version version, bool automatic, CancellationToken stop)
@@ -470,7 +478,8 @@ internal sealed class UpdateService : IDisposable
         if (result is null)
         {
             if (!UpdatePolicy.AttemptLost(state, World(), taskExists: false) || !Due(ref _taskAskedAt, TaskEvery)) return;
-            if (await _installer.TaskExistsAsync(ct) != false) return;
+            var task = await _installer.TaskStateAsync(ct);
+            if (task == UpdateTaskState.Unknown || !UpdatePolicy.AttemptLost(state, World(), taskExists: task != UpdateTaskState.None)) return;
             // The task leaves its result before it goes, so it is looked for once more.
             bool begun = !_installer.TakeBackRequest();
             result = _installer.ReadResult() ?? new UpdateInstaller.Result(attempt.To, _running == attempt.To ? null : UpdateInstaller.Interrupted, Begun: begun);
@@ -512,7 +521,7 @@ internal sealed class UpdateService : IDisposable
         var others = _installer.Leftovers(_running, brokerDone: false);
         bool there = _installer.HasZip(_running);
         if (there && others.Count == 0) return null;
-        if (await TaskInTheWayAsync(_running, ct) is { } busy) return busy;
+        if (await TaskInTheWayAsync(_running, pressed: false, ct) is { } busy) return busy;
         _installer.Remove(others);
         if (there) return null;
         return await AskAsync(UpdateStep.None, ct) switch
@@ -529,6 +538,6 @@ internal sealed class UpdateService : IDisposable
     {
         bool brokerDone = _broker.Now().State is BrokerRefresh.Current or BrokerRefresh.None;
         if (_installer.Leftovers(_running, brokerDone).Count == 0 || !Due(ref _cleanedAt, CleanEvery)) return;
-        if (await _installer.TaskExistsAsync(ct) == false) _installer.Remove(_installer.Leftovers(_running, brokerDone));
+        if (await _installer.TaskStateAsync(ct) == UpdateTaskState.None) _installer.Remove(_installer.Leftovers(_running, brokerDone));
     }
 }

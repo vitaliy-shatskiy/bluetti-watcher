@@ -449,6 +449,14 @@ try {
     Check 'update task: logon and every 5 minutes, on battery, one instance, 5 minutes at most, no restart' ($built.Triggers.Count -eq 2 -and $built.Triggers[1].Repetition.Interval -eq 'PT5M' -and -not $built.Settings.DisallowStartIfOnBatteries -and -not $built.Settings.StopIfGoingOnBatteries -and "$($built.Settings.MultipleInstances)" -eq 'IgnoreNew' -and $built.Settings.ExecutionTimeLimit -eq 'PT5M' -and $built.Settings.RestartCount -eq 0) ($built.Settings | Out-String)
     Check 'update task: unelevated, no window' ("$($built.Principal.RunLevel)" -eq 'Limited' -and $built.Actions[0].Execute -match '\\conhost\.exe$' -and $built.Actions[0].Arguments -match '^--headless ".+" -NoProfile -NonInteractive -File "C:\\x y\\update-run\.ps1"$') $built.Actions[0].Arguments
 
+    # the Store's PowerShell lies in a folder of its version, gone with its next update: the task needs the name that stays
+    $alias = Join-Path $base 'pwsh.exe'
+    [IO.File]::WriteAllText($alias, '')
+    Check 'update task: the Store''s PowerShell through its alias' ((Get-WatcherPwshPath -Path 'C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\pwsh.exe' -Alias $alias) -ceq $alias)
+    Check 'update task: with the alias turned off, the PowerShell that runs' ((Get-WatcherPwshPath -Path 'C:\Program Files\WindowsApps\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\pwsh.exe' -Alias (Join-Path $base 'none.exe')) -clike '*_7.7.1.0_*')
+    Check 'update task: any other PowerShell as it is' ((Get-WatcherPwshPath -Path 'C:\Program Files\PowerShell\7\pwsh.exe' -Alias $alias) -ceq 'C:\Program Files\PowerShell\7\pwsh.exe')
+    Check 'update task: no path of one version in the action' ($built.Actions[0].Arguments -notmatch '\\Microsoft\.PowerShell_\d') $built.Actions[0].Arguments
+
     # the wait itself
     $c = New-Case
     $ops = New-FakeOps -ExitAfter 3

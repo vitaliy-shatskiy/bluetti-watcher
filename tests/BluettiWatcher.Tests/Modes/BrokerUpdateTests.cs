@@ -229,6 +229,7 @@ public sealed class BrokerUpdateTests : IDisposable
 
     // Seam: Windows' lock on the image of a running process, which no open file handle has.
     [WindowsFact]
+    [Trait("Category", "Integration")]
     public async Task Swap_ExeThatRuns_IsReplacedAndDeletedAfterItsEnd()
     {
         File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), Exe, overwrite: true);

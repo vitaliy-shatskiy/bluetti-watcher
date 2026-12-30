@@ -6,6 +6,8 @@ internal static class UpdateCodes
     // the button does not act
     public const string NeedsMains = "needs-mains";
     public const string Busy = "busy";
+    public const string Off = "off";
+    public const string NoOffer = "no-offer";
     // the download
     public const string DownloadFailed = "download-failed";
     public const string BadSignature = "bad-signature";

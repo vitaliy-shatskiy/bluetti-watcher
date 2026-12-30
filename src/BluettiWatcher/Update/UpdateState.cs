@@ -18,6 +18,6 @@ internal sealed record UpdateState
     public Version? Told { get; init; }
     public UpdateAttempt? Attempt { get; init; }
     public UpdateFailure? Failed { get; init; }
-    /// <summary>The last version whose installer was started without a press, whatever came of it: it never starts so again, a way back by hand included.</summary>
+    /// <summary>The last version that was installed, or whose installer was started without a press, whatever came of it: it never starts unasked again, a way back by hand included.</summary>
     public Version? AutoRun { get; init; }
 }

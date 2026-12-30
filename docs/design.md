@@ -790,9 +790,12 @@ Each run of the task is a supervisor:
   task is enabled and `bin` holds an exe that passed the health check; until then it runs again.
 
 The service that runs afterwards reads the result, writes the event `updated` or `update-failed` and removes the file. A
-run that left no result for 15 minutes and has no task any more counts as interrupted. The unpacked release goes after the
-update; the zip stays until the broker's copy is current or missing. After an install by hand there is no zip: the
-broker's button downloads it first, which works only while the running version is the latest release.
+run that left no result for 15 minutes and has no task any more counts as interrupted, and so does one whose task is still
+there after an hour: it cannot run, and the next press replaces it. For the same reason the task starts the Store's
+PowerShell through its alias, never from the folder of its version. The unpacked release goes after the update; the zip
+stays until the broker's copy is current or missing. After an install by hand there is no zip, and one that the broker
+refused is removed: the broker's button downloads it first, which works only while the running version is the latest
+release. A version that was installed once never installs itself again, so a way back by hand lasts.
 
 **The admin broker's copy** (section 13) is refreshed by its own exe in Program Files, started with `--broker-update`
 behind the Windows elevation prompt. The command takes no argument; the broker's folder comes from the exe's own location,

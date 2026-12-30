@@ -188,6 +188,20 @@ public sealed class PageUpdateTests
     }
 
     [Fact]
+    public void StepFailed_ShowsTheLinkToTheInstallerItNames()
+    {
+        var r = Run("view({ current: '2.2.1', problem: problem('step-failed', '2.2.1'), notesUrl: NEW.notesUrl })", """
+            out.msg = line('updMsg'); out.offer = state('updNew'); out.link = state('updFix'); out.href = $('updFix').href;
+            answer = view({ ...NEW, current: '2.2.1', latest: '2.2.2' }); await after(60000); out.offered = $('updFix').hidden;
+            """);
+        Assert.Equal("""["Version 2.2.1 is installed, but one of the last steps failed. Run the installer of this release by hand once","msg warn"]""", r.GetProperty("msg").GetRawText());
+        Assert.False(Shown(r, "offer"));
+        Assert.Equal("""{"shown":true,"text":"Open the release page","enabled":true}""", r.GetProperty("link").GetRawText());
+        Assert.Equal("https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/tag/v2.2.1", r.GetProperty("href").GetString());
+        Assert.True(r.GetProperty("offered").GetBoolean());   // an offer has its own link
+    }
+
+    [Fact]
     public void CheckTurnedOff_IsOneLine()
     {
         var r = Run("view({ latest: '2.2.1', state: 'off', checkedAt: null, broker: { state: 'offered', version: '2.1.0', problem: null } })",

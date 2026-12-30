@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using static BluettiWatcher.Io.JsonFields;
 
 namespace BluettiWatcher.Io;
 
@@ -52,8 +53,6 @@ internal sealed partial class FlagFileReader(string path, Action<string> log, st
         o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { } t && RegexTimeout.Matches(SincePattern(), t)
         && DateTimeOffset.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : null;
 
-    private static string? Text(JsonElement o, string name) =>
-        o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     /// <summary>The flag text as Read-PowerModeFlag reads it; null = not a valid flag. An eco past its <c>until</c> reads normal.</summary>
     public static PowerModeFlag? Parse(string text, DateTimeOffset now)

@@ -197,6 +197,9 @@ public sealed class UpdatePolicyTests
         var world = World() with { JustAsked = true };
         var updated = UpdatePolicy.Ended(UpdatePolicy.Started(Offered(), world, V221, automatic: true), null);
         Assert.Equal((null, null, V221), (updated.Attempt, updated.Failed, updated.AutoRun));
+        // installed by a press, then the user went back by hand: it does not come again by itself
+        Assert.Equal(V221, UpdatePolicy.Ended(UpdatePolicy.Started(Offered(), world, V221, automatic: false), null).AutoRun);
+        Assert.Null(UpdatePolicy.Ended(UpdatePolicy.Started(Offered(), world, V221, automatic: false), "hung").AutoRun);
         Assert.Equal(UpdateStep.None, UpdatePolicy.Automatic(updated, world));
         Assert.True(UpdatePolicy.Button(updated, world).Acts);
     }
@@ -208,7 +211,8 @@ public sealed class UpdatePolicyTests
         Assert.Equal(new UpdateAttempt(V220, V221, Noon), state.Attempt);
         Assert.False(UpdatePolicy.AttemptLost(state, World(Noon + 15 * Minute - TimeSpan.FromSeconds(1)), taskExists: false));
         Assert.True(UpdatePolicy.AttemptLost(state, World(Noon + 15 * Minute), taskExists: false));
-        Assert.False(UpdatePolicy.AttemptLost(state, World(Noon.AddDays(1)), taskExists: true));
+        Assert.False(UpdatePolicy.AttemptLost(state, World(Noon + 59 * Minute), taskExists: true));
+        Assert.True(UpdatePolicy.AttemptLost(state, World(Noon + 60 * Minute), taskExists: true));   // a task that cannot run
         Assert.False(UpdatePolicy.AttemptLost(Offered(), World(Noon.AddDays(1)), taskExists: false));
     }
 

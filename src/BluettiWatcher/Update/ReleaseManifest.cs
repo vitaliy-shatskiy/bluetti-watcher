@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using static BluettiWatcher.Io.JsonFields;
 
 namespace BluettiWatcher.Update;
 
@@ -39,7 +40,6 @@ internal sealed record ReleaseManifest(Version Version, string File, long Size, 
     private static Version? ReadVersion(string? text) =>
         Version.TryParse(text, out var v) && v is { Build: >= 0, Revision: < 0 } && string.Equals(v.ToString(), text, StringComparison.Ordinal) ? v : null;
 
-    private static string? Text(JsonElement root, string name) => root.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
 
     /// <summary>The name goes into an address and a path: letters, digits, dot, hyphen and underscore, a letter or digit first.</summary>
     private static bool IsZipName(string name) =>

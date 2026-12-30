@@ -250,6 +250,42 @@ public sealed class UpdateServiceTests : IDisposable
         await Pass(service);
         Assert.Empty(_desk.Pwsh.Scripts);
         Assert.Null(_desk.State.Attempt);
+        Assert.Equal(("available", "needs-mains", false), Seen(service));
+        _desk.Reading = Fx.Grid(60);
+        await Pass(service);
+        Assert.Equal(("available", null, true), Seen(service));
+    }
+
+    [Fact]
+    public void Install_FailedBeforeAndMainsOffNow_NamesTheMains()
+    {
+        _desk.Save(Offered() with { Auto = false, Failed = new UpdateFailure(V221, "health") });
+        var service = _desk.Start();
+        Assert.Equal(("failed", "health", true), Seen(service));
+        _desk.Reading = Fx.Bat(60);
+        Assert.Equal(("available", "needs-mains", false), Seen(service));
+    }
+
+    // A zip the broker refuses is fetched anew by the next press
+    [Fact]
+    public async Task Broker_ZipRefused_IsFetchedAnew()
+    {
+        var service = _desk.Start("2.2.1");
+        _desk.Broker = V220;
+        var seen = new List<bool>();
+        _desk.Elevate = _ =>
+        {
+            seen.Add(File.Exists(_desk.InUpdate("2.2.1", "update.json")));
+            return Task.FromResult(1);
+        };
+        Assert.Null(service.PressBroker());
+        await Pass(service);
+        Assert.Equal("broker-refused", service.Now().Broker.Problem?.Code);
+        Assert.False(Directory.Exists(_desk.InUpdate("2.2.1")));
+        int asked = _desk.Requests;
+        Assert.Null(service.PressBroker());
+        await Pass(service);
+        Assert.Equal((2, asked + 2), (seen.Count(there => there), _desk.Requests));   // update.json and the zip once more
     }
 
     [Theory]
@@ -267,7 +303,7 @@ public sealed class UpdateServiceTests : IDisposable
             case "other signature": _desk.Latest = () => Bytes(UpdateJson(TextFor(UpdateDesk.Release), over: "{}")); break;
             case "other zip": _desk.ZipAnswer = () => Bytes([.. UpdateDesk.Release, 0]); break;
             case "no answer": _desk.Latest = () => throw new HttpRequestException("no such host"); break;
-            default: _desk.Pwsh.Task = "there"; break;
+            default: _desk.Pwsh.Task = "running"; break;
         }
         Assert.Null(service.PressInstall());
         await Pass(service);
@@ -275,6 +311,29 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Empty(_desk.Pwsh.Scripts);
         Assert.Equal((null, null), (_desk.State.Attempt, _desk.State.Failed));   // not an attempt, marks no version failed
         Assert.False(Directory.Exists(_desk.InUpdate("2.2.1")));
+        if (!string.Equals(problem, "busy", StringComparison.Ordinal)) return;
+        await Pass(service);   // it told of a moment, not of the release
+        Assert.Equal(("available", null, true), Seen(service));
+    }
+
+    [Fact]
+    public async Task Install_TaskThatCannotRun_IsOverAfterAnHourAndAPressReplacesIt()
+    {
+        var service = await _desk.Offering();
+        Assert.Null(service.PressInstall());
+        await Pass(service);
+        _desk.Pwsh.Task = "idle";
+        _desk.Clock.Advance(TimeSpan.FromMinutes(55));
+        await Pass(service);
+        Assert.Equal("installing", service.Now().State);
+        _desk.Clock.Advance(TimeSpan.FromMinutes(5));
+        await Pass(service);
+        Assert.Equal(("failed", "interrupted", true), Seen(service));
+        Assert.Equal("update-failed", _desk.Events[^1].Kind);
+
+        Assert.Null(service.PressInstall());
+        await Pass(service);
+        Assert.Equal(("installing", 2), (service.Now().State, _desk.Pwsh.Scripts.Count));
     }
 
     [Fact]
@@ -309,7 +368,7 @@ public sealed class UpdateServiceTests : IDisposable
         _desk.Clock.Advance(TimeSpan.FromMinutes(14));
         await Pass(next);
         Assert.Equal("installing", next.Now().State);
-        _desk.Pwsh.Task = "there";
+        _desk.Pwsh.Task = "idle";
         _desk.Clock.Advance(TimeSpan.FromMinutes(1));
         await Pass(next);
         Assert.Equal("installing", next.Now().State);
@@ -442,7 +501,7 @@ public sealed class UpdateServiceTests : IDisposable
     {
         foreach (string folder in new[] { @"2.2.0\pkg", "2.1.0", "keep", "2.1", "02.1.0", "2.1.0.0" }) Directory.CreateDirectory(_desk.InUpdate(folder));
         _desk.Broker = new Version(2, 1, 9);
-        _desk.Pwsh.Task = "there";
+        _desk.Pwsh.Task = "idle";
         var service = await _desk.Offering();
         Assert.Equal(6, Directory.GetDirectories(_desk.InUpdate()).Length);
         _desk.Pwsh.Task = "none";

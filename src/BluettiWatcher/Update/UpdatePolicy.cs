@@ -17,6 +17,8 @@ internal static class UpdatePolicy
     private static readonly TimeSpan TooOld = TimeSpan.FromDays(90);
     private static readonly TimeSpan OutageMargin = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan ResultLimit = TimeSpan.FromMinutes(15);
+    /// <summary>A temporary task still there this long after its start cannot run: it works in minutes and removes itself.</summary>
+    private static readonly TimeSpan StuckLimit = TimeSpan.FromHours(1);
 
     /// <summary>
     /// The state with every time in the future set to now (the clock stood wrong when it was saved), or the next check would
@@ -128,15 +130,19 @@ internal static class UpdatePolicy
     public static UpdateState Ended(UpdateState s, string? failure)
     {
         ArgumentNullException.ThrowIfNull(s);
-        return s.Attempt is not { } attempt ? s : s with { Attempt = null, Failed = failure is null ? null : new UpdateFailure(attempt.To, failure) };
+        if (s.Attempt is not { } attempt) return s;
+        // Installed by a press counts too: who goes back by hand does not get it again unasked.
+        return failure is null
+            ? s with { Attempt = null, Failed = null, AutoRun = attempt.To }
+            : s with { Attempt = null, Failed = new UpdateFailure(attempt.To, failure) };
     }
 
-    /// <summary>A run that left no result for 15 minutes and has no temporary task left will leave none: it failed.</summary>
+    /// <summary>A run that left no result for 15 minutes and has no temporary task left will leave none, nor one whose task is still there after an hour: it failed.</summary>
     public static bool AttemptLost(UpdateState s, UpdateWorld w, bool taskExists)
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentNullException.ThrowIfNull(w);
-        return !taskExists && s.Attempt is { } attempt && Passed(attempt.StartedAt, w.Now, ResultLimit);
+        return s.Attempt is { } attempt && Passed(attempt.StartedAt, w.Now, taskExists ? StuckLimit : ResultLimit);
     }
 
     private static bool Passed(DateTimeOffset? since, DateTimeOffset now, TimeSpan span) => since is not { } at || now - at >= span;

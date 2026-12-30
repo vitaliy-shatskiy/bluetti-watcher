@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using BluettiWatcher.Io;
+using static BluettiWatcher.Io.JsonFields;
 
 namespace BluettiWatcher.Update;
 
@@ -118,25 +119,26 @@ internal sealed class UpdateInstaller(StationConfig config, IProcessRunner runne
         "$ErrorActionPreference = 'Stop'",
         "$s = New-Object -ComObject Schedule.Service",
         "$s.Connect()",
-        $"try {{ $null = $s.GetFolder('\\').GetTask('{task}'); 'task there' }} catch [IO.FileNotFoundException] {{ 'task none' }}");
+        $"try {{ $t = $s.GetFolder('\\').GetTask('{task}'); \"task $(if ($t.State -in 2, 4) {{ 'running' }} else {{ 'idle' }})\" }} catch [IO.FileNotFoundException] {{ 'task none' }}");   // 2 queued, 4 running
 
-    /// <summary>Whether the temporary task is registered; null when the scheduler gave no answer.</summary>
-    public async Task<bool?> TaskExistsAsync(CancellationToken ct)
+    /// <summary>The temporary task now; <see cref="UpdateTaskState.Unknown"/> when the scheduler gave no answer.</summary>
+    public async Task<UpdateTaskState> TaskStateAsync(CancellationToken ct)
     {
         ProcessResult r;
         try { r = await AskAsync(TaskScript(TemporaryTask), ct); }
         catch (Win32Exception e)
         {
             log($"UPDATE - {config.PwshPath} did not start: {e.Message}");
-            return null;
+            return UpdateTaskState.Unknown;
         }
         switch (Finding(r, "task"))
         {
-            case "there": return true;
-            case "none": return false;
+            case "running": return UpdateTaskState.Running;
+            case "idle": return UpdateTaskState.Idle;
+            case "none": return UpdateTaskState.None;
             default:
                 log($"UPDATE - whether the task {TemporaryTask} exists is not known: {Last(r)}");
-                return null;
+                return UpdateTaskState.Unknown;
         }
     }
 
@@ -241,7 +243,6 @@ internal sealed class UpdateInstaller(StationConfig config, IProcessRunner runne
         catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }   // the second: a string that is no valid text
     }
 
-    private static string? Text(JsonElement root, string name) => root.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
 
     // ---- the folders
 

@@ -295,6 +295,13 @@ function New-WatcherTaskDefinition {
     }
 }
 
+# The PowerShell a task may keep: the Store's lies in a folder of its version, gone with its next update, and the scheduler
+# would then start nothing and call it a success; its alias in the user's folder stays.
+function Get-WatcherPwshPath {
+    param([string] $Path = [Environment]::ProcessPath, [string] $Alias = (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'))
+    if ($Path -match '\\WindowsApps\\Microsoft\.PowerShell_' -and (Test-Path -LiteralPath $Alias)) { $Alias } else { $Path }
+}
+
 # The temporary task's definition: the logon task's user, triggers and settings. conhost --headless: no window. The time
 # limit ends only conhost, never the script behind it (the script ends its own child after 4 minutes): it frees the task
 # for its next run should the script itself hang.
@@ -307,7 +314,7 @@ function New-WatcherUpdateTaskDefinition {
     $conhost = Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
     $def = New-WatcherTaskDefinition -Exe $conhost -Port 0 -WorkingDirectory $WorkingDirectory -User $User
     $def.Action = New-ScheduledTaskAction -Execute $conhost -WorkingDirectory $WorkingDirectory `
-        -Argument "--headless `"$([Environment]::ProcessPath)`" -NoProfile -NonInteractive -File `"$Script`""
+        -Argument "--headless `"$(Get-WatcherPwshPath)`" -NoProfile -NonInteractive -File `"$Script`""
     $def.Settings.ExecutionTimeLimit = 'PT5M'
     # No restart on failure: the 5-minute trigger is the next run.
     $def.Settings.RestartCount = 0

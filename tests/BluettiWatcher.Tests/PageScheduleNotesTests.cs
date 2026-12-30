@@ -1,3 +1,4 @@
+using BluettiWatcher.Update;
 using System.Text.Json;
 
 namespace BluettiWatcher.Tests;
@@ -25,6 +26,27 @@ public sealed partial class PageI18nTests
             Assert.NotEqual("", line);
         }
         Assert.Equal(JsonSerializer.Serialize(new[] { text }), JsonSerializer.Serialize(doc.RootElement[1]));
+    }
+
+    /// <summary>Every code the update can send, a new one of UpdateCodes among them.</summary>
+    public static TheoryData<string> UpdateProblems() =>
+    [
+        .. typeof(UpdateCodes).GetFields().Select(f => (string)f.GetRawConstantValue()!),
+        UpdateInstaller.NoPwsh, UpdateInstaller.PolicyRefuses, UpdateInstaller.TaskRights, UpdateInstaller.OtherFolder,
+        UpdateInstaller.Health, UpdateInstaller.InstallerFailed, UpdateInstaller.Interrupted, UpdateInstaller.Hung, UpdateInstaller.StepFailed,
+        BrokerRefresh.Declined, BrokerRefresh.Refused, BrokerRefresh.Failed, BrokerRefresh.ByHand,
+        "off", "no-offer",
+    ];
+
+    [Theory]
+    [MemberData(nameof(UpdateProblems))]
+    public void Dictionary_HasTheUpdateProblemInBothLanguages(string code)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        string page = Page().Replace("\r\n", "\n", StringComparison.Ordinal);
+        var (start, _, end) = Blocks(page);
+        string key = "up_" + code.Replace('-', '_');
+        Assert.Equal(2, DictEntry().Matches(page[start..end]).Count(m => string.Equals(m.Groups[1].Value, key, StringComparison.Ordinal)));
     }
 
     [Theory]

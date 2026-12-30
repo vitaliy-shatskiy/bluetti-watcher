@@ -172,7 +172,7 @@ internal sealed partial class StationApi
         w.WriteEndObject();
     }
 
-    private static void Note(Utf8JsonWriter w, string name, PageNote? n)
+    internal static void Note(Utf8JsonWriter w, string name, PageNote? n)
     {
         if (n is null) { w.WriteNull(name); return; }
         w.WriteStartObject(name);

@@ -215,7 +215,7 @@ internal static class UpdatePackage
     }
 
     /// <summary>What cannot be removed now is replaced by the next run and trusted by none.</summary>
-    private static void TryRemove(string folder)
+    internal static void TryRemove(string folder)
     {
         try { Remove(folder); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

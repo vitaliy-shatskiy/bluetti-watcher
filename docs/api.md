@@ -399,7 +399,7 @@ Problem codes:
 | `hung` | The installer was ended after 4 minutes; the previous version runs. |
 | `step-failed` | The new version runs (`state` `current`), a later step of its installer failed: see `update.log`. Said until the next start of the service. |
 | `broker-declined` | The Windows prompt was declined; for 30 seconds the next press is refused with this code. |
-| `broker-refused` | The broker refused the update file and changed nothing. In a 409 also: there is no older broker to refresh. |
+| `broker-refused` | The broker refused the update file and changed nothing; the next press downloads the file anew. In a 409 also: there is no older broker to refresh. |
 | `broker-failed` | The refresh could not run or did not end in time; or the running version was installed by hand and is not the latest release, so its zip cannot be downloaded. |
 | `broker-manual` | With `manual`. |
 

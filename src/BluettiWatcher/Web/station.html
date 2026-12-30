@@ -305,7 +305,7 @@ body.down #gridChip,body.down .top{filter:grayscale(1);opacity:.55}
   <div class="lr"><label for="langSel" data-i18n="language"></label><select id="langSel"><option value="en" data-i18n="langEn"></option><option value="uk" data-i18n="langUk"></option></select></div>
   <!-- the program's own updates (GET /api/update): painted by the updates script, hidden while the service has none to tell -->
   <div id="updBox" hidden>
-    <div class="lr"><span id="updCur"></span><span class="dim" id="updState"></span></div>
+    <div class="lr"><div class="nm"><span id="updCur"></span><a class="lk" id="updFix" target="_blank" rel="noopener noreferrer" hidden></a></div><span class="dim" id="updState"></span></div>
     <div class="lr" id="updNew" hidden><div class="nm"><span id="updOut"></span><a class="lk" id="updNotes" target="_blank" rel="noopener noreferrer" hidden></a></div><button type="button" class="b pri" id="updGo"></button></div>
     <div class="msg" id="updMsg" role="status" aria-live="polite"></div>
     <div id="updAutoRow"><div class="lr"><label for="updAuto" id="updAutoL" data-i18n="upAuto"></label><button type="button" class="sw" role="switch" id="updAuto" aria-checked="false" aria-labelledby="updAutoL" aria-describedby="updAutoHelp"><span class="tr"></span></button></div><div class="help" id="updAutoHelp" data-i18n="upAutoHelp"></div></div>
@@ -557,8 +557,10 @@ en: {
   up_hung: "The installation of version {0} took too long and was stopped. Try again or wait for the next version",
   up_step_failed: "Version {0} is installed, but one of the last steps failed. Run the installer of this release by hand once",
   up_busy: "An update is already under way. Wait for it to finish",
+  up_off: "Updates are turned off, nothing was installed",
+  up_no_offer: "This version is no longer offered, nothing was installed",
   up_broker_declined: "You declined the Windows request, the old helper works on. Press the button again to update it",
-  up_broker_refused: "The helper did not accept the update file and stayed as it was. Wait for the next version",
+  up_broker_refused: "The helper did not accept the update file and stayed as it was. Press the button again to download the file anew",
   up_broker_failed: "The helper was not updated, the old one works on. Try again",
   up_broker_manual: "This helper cannot update itself. Run as administrator in the unpacked release folder:",
   modesTestSent: "Test notification sent: it shows for a few seconds at the bottom right of the main screen",
@@ -1237,8 +1239,10 @@ uk: {
   up_hung: "Встановлення версії {0} тривало надто довго, його зупинено. Спробуйте ще раз або дочекайтеся наступної версії",
   up_step_failed: "Версію {0} встановлено, але один з останніх кроків не вдався. Один раз запустіть інсталятор цього релізу вручну",
   up_busy: "Оновлення вже триває. Дочекайтеся, поки воно завершиться",
+  up_off: "Оновлення вимкнено, нічого не встановлено",
+  up_no_offer: "Цю версію вже не пропонують, нічого не встановлено",
   up_broker_declined: "Ви відхилили запит Windows, далі працює старий помічник. Щоб оновити його, натисніть кнопку ще раз",
-  up_broker_refused: "Помічник не прийняв файл оновлення й лишився без змін. Дочекайтеся наступної версії",
+  up_broker_refused: "Помічник не прийняв файл оновлення й лишився без змін. Натисніть кнопку ще раз, і файл завантажиться заново",
   up_broker_failed: "Помічника не оновлено, далі працює старий. Спробуйте ще раз",
   up_broker_manual: "Цей помічник не вміє оновлюватися сам. Виконайте від імені адміністратора в розпакованій теці релізу:",
   modesTestSent: "Тестове сповіщення надіслано: воно видно кілька секунд унизу праворуч на головному екрані",
@@ -4073,10 +4077,14 @@ function updPaint() {
   link.textContent = newer ? t(runs ? 'upGoing' : 'upOut', { v: v.latest }) : '';
   $('updNew').hidden = !newer;
   $('updOut').textContent = newer ? t('upOut', { v: v.latest }) : '';
-  const notes = $('updNotes'), url = String(v.notesUrl || ''), go = $('updGo');
-  notes.hidden = !url.startsWith(UPD_NOTES_ORIGIN);
-  if (notes.hidden) notes.removeAttribute('href'); else notes.href = url;
-  notes.textContent = t(v.state === 'blocked' ? 'upRelease' : 'upNotes');
+  const url = String(v.notesUrl || ''), go = $('updGo');
+  // the newer release beside its offer; this version's own, for its installer, beside this version
+  for (const [link, shown] of [[$('updNotes'), newer], [$('updFix'), !newer && !off]]) {
+    link.hidden = !shown || !url.startsWith(UPD_NOTES_ORIGIN);
+    if (link.hidden) link.removeAttribute('href'); else link.href = url;
+  }
+  $('updNotes').textContent = t(v.state === 'blocked' ? 'upRelease' : 'upNotes');
+  $('updFix').textContent = t('upRelease');
   go.hidden = lost || !(v.canInstall || going);
   go.disabled = going || !!updBusy; go.setAttribute('aria-busy', String(going));
   go.textContent = t(going ? (v.state === 'installing' ? 'upInstalling' : 'upDownloading') : v.state === 'failed' ? 'upAgain' : 'upInstall');

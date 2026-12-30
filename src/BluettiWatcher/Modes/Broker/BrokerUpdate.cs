@@ -83,7 +83,7 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
             Place(exe);
             return (Done, $"the broker is {manifest.Version} now, it was {current}");
         }
-        finally { TryRemove(copies); }
+        finally { UpdatePackage.TryRemove(copies); }
     }
 
     private static (int Exit, string Text) Problem(PageNote? note) =>
@@ -155,11 +155,6 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _ = e; /* it still runs: the next run deletes it */ }
     }
 
-    private static void TryRemove(string folder)
-    {
-        try { Directory.Delete(folder, recursive: true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _ = e; /* the next run replaces it */ }
-    }
 
     internal static string ExeOf(BrokerPaths paths) => Path.Combine(paths.Root, "bin", "BluettiWatcher.exe");
     internal static string OldOf(BrokerPaths paths) => ExeOf(paths) + ".old";

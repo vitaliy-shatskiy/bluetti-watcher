@@ -43,6 +43,8 @@ public sealed class UpdateStateFileTests : IDisposable
     [InlineData("""{ "auto": true, "triedAt": "2026-12""")]
     [InlineData("""{ "auto": true, "highest": "new" }""")]
     [InlineData("""{ "auto": true, "latest": { "version": 5 } }""")]
+    [InlineData("""{ "auto": true, "attempt": {} }""")]
+    [InlineData("""{ "auto": true, "latest": { "version": null, "signedAt": "2026-12-30T10:00:00Z" } }""")]
     public void Load_FileThatDoesNotParse_IsKeptAsideAndTheSwitchIsOff(string text)
     {
         File.WriteAllText(File_, text);
