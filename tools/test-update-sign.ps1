@@ -53,7 +53,7 @@ try {
 
     # ---- the constants of the exe
     $keys = Join-Path $base 'UpdateKeys.cs'
-    $other = Get-UpdatePublicKey ([Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256))
+    $other = New-UpdateKeyPair -Copy { }
     [IO.File]::WriteAllText($keys, "internal static class UpdateKeys`n{`n    public const string Current = `"$(Get-UpdatePublicKey $key)`";`n    internal const string Spare =`n        `"$(Get-UpdatePublicKey $spare)`";`n}`n")
     Check 'the key of Current is named' ((Get-UpdateKeyName $key $keys) -ceq 'Current')
     Check 'the key of Spare is named, its value on the next line' ((Get-UpdateKeyName $spare $keys) -ceq 'Spare')
