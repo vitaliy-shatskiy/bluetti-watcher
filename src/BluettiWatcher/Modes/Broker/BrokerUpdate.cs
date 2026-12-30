@@ -17,7 +17,6 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
     /// </summary>
     internal const string AdminOnly = "O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;RC;;;OW)";
     private const int Done = 0, Refused = 1, CouldNotRun = 2;
-    private const int MaxUpdateJson = 64 * 1024;
     private const int BufferSize = 81920;
 
     private string Work => Path.Combine(paths.Root, "update");
@@ -106,9 +105,9 @@ internal sealed class BrokerUpdate(BrokerPaths paths, Func<SecuredFile?> readPol
         var from = OpenSource(source);
         await using (from)
         {
-            byte[] bytes = new byte[MaxUpdateJson + 1];
+            byte[] bytes = new byte[UpdateFeed.MaxUpdateJson + 1];
             int n = await from.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, ct);
-            if (n > MaxUpdateJson) return false;
+            if (n > UpdateFeed.MaxUpdateJson) return false;
             await File.WriteAllBytesAsync(copy, bytes[..n], ct);
             return true;
         }

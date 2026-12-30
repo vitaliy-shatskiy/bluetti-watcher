@@ -22,14 +22,10 @@ internal sealed class BrokerRefresh(Version running, Func<Version?> installed, F
     public const string Failed = "broker-failed";
     public const string ByHand = "broker-manual";
 
-    /// <summary>The first broker that knows <c>--broker-update</c>.</summary>
-    private static readonly Version Knows = new(2, 2, 0);
     /// <summary>After a declined prompt the button does not raise the next one at once.</summary>
     internal static readonly TimeSpan Rest = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RunLimit = TimeSpan.FromMinutes(2);
     private const int PromptDeclined = 1223;   // ERROR_CANCELLED
-
-    internal static string Exe => Path.Combine(BrokerPaths.Default.Root, "bin", "BluettiWatcher.exe");
 
     private readonly Lock _gate = new();
     private bool _waiting;
@@ -49,7 +45,7 @@ internal sealed class BrokerRefresh(Version running, Func<Version?> installed, F
                 { State: "missing" } => None,
                 { State: "current" } => Current,
                 _ when _waiting => Waiting,
-                _ => Version.Parse(status.Version!) < Knows ? Manual : Offered,   // an older copy always has its version
+                _ => BrokerVersion.UpdatesItself(Version.Parse(status.Version!)) ? Offered : Manual,   // an older copy always has its version
             };
             return new View(state, status.Version, state switch
             {
@@ -103,7 +99,7 @@ internal sealed class BrokerRefresh(Version running, Func<Version?> installed, F
     {
         try
         {
-            return await elevate(Exe, ct) switch
+            return await elevate(BrokerUpdate.ExeOf(BrokerPaths.Default), ct) switch
             {
                 0 => null,
                 1 => new PageNote(Refused, "the broker refused the update file and changed nothing"),

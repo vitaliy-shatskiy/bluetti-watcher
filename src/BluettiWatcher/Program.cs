@@ -11,7 +11,7 @@ using BluettiWatcher.Tray;
 
 // Command line: see Cli.Usage (--help). The service prints nothing (it logs to service.log); every other command prints
 // into the terminal it was started from.
-// Exit: 0 stopped (or token saved, help, version) · 1 the login failed · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0.
+// Exit: 0 stopped (or token saved, help, version) · 1 the login failed, or the broker refused · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0.
 using var console = ConsoleOut.Attach();
 var outcome = await Cli.ExecuteAsync(args, Console.Out, Console.Error, async cfg =>
 {
