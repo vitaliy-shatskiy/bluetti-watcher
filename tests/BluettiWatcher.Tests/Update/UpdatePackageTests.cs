@@ -157,8 +157,9 @@ public sealed class UpdatePackageTests : IDisposable
     [Fact]
     public async Task Unpack_ZipThatIsNotTheSignedOne_IsRefused()
     {
-        byte[] other = [.. Release];
-        other[^1] ^= 1;
+        // a good zip of the same size: only the hash tells them apart
+        byte[] other = Zip(("install.ps1", "exit 1"), ("bin/BluettiWatcher.exe", "MZ"), ("docs/", ""));
+        Assert.Equal(Release.Length, other.Length);
         Assert.Equal("bad-file", await Unpack(other, Manifest(Release)));
         Assert.Equal("bad-file", await Unpack([.. Release, 0], Manifest(Release)));
         Assert.Equal("bad-file", await Unpack("signed, and no zip"u8.ToArray()));
