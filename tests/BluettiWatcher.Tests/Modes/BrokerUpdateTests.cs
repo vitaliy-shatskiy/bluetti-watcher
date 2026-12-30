@@ -236,6 +236,11 @@ public sealed class BrokerUpdateTests : IDisposable
         using var run = Process.Start(new ProcessStartInfo(Exe, "-n 60 127.0.0.1") { CreateNoWindow = true, RedirectStandardOutput = true })!;
         try
         {
+            // a run cut between the second name and the move: the exe that runs has both, and the next run takes one away
+            File.CreateHardLink(Old, Exe);
+            BrokerUpdate.RemoveOld(_paths);
+            Assert.False(File.Exists(Old));
+
             BrokerUpdate.Swap(_paths);
             BrokerUpdate.RemoveOld(_paths);
             Assert.Equal("new", Text(Exe));
