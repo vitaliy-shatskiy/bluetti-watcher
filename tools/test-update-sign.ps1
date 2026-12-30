@@ -53,7 +53,7 @@ try {
 
     # ---- the constants of the exe
     $keys = Join-Path $base 'UpdateKeys.cs'
-    $other = New-UpdateKeyPair -Copy { }
+    $other = New-UpdateKeyPair -Copy { param($text) $null = $text }
     $current = 'public const string Current = "{0}";'
     [IO.File]::WriteAllLines($keys, @(($current -f $said[0]), '    internal const string Spare =', ('        "{0}";' -f (Get-UpdatePublicKey $spare))))
     Check 'the key of Current is named' ((Get-UpdateKeyName $key $keys) -ceq 'Current')
