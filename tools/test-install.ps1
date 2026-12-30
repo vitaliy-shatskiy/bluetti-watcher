@@ -165,6 +165,15 @@ try {
     Check 'release: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:') -and $r.Code -in 0, 1) "exit $($r.Code)"
     Check 'release: nothing written' $r.Unchanged
 
+    # the service's own update (tools/update-run.ps1 runs it; its -Apply is in test-update-run.ps1)
+    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Unattended')
+    Check 'unattended: no admin broker, not even named' ($r.Text -notmatch '(?i)elevated|broker') $r.Text
+    Check 'unattended: no missing browser among the blockers' ($r.Text -notmatch 'neither Chrome nor Edge') $r.Text
+    Check 'unattended: only shortcuts that exist' (-not ([regex]::Match($r.Text, 'create the shortcuts (.+?) -> ').Groups[1].Value -split ' and ' | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) })) $r.Text
+    Check 'unattended: the rest as by hand' ($r.Text -match "register the logon task 'BluettiWatcher'" -and $r.Text -match "full control of the task 'BluettiWatcher'" -and $r.Unchanged) $r.Text
+    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Repair')
+    Check 'repair: swaps nothing in, nothing written' ($r.Code -eq 0 -and $r.Text -match 'Nothing is swapped in' -and $r.Text -notmatch 'staging|shortcut|blocked:' -and $r.Unchanged) $r.Text
+
     # a checkout: published
     $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:05', '-CapacityWh', '2048')
     Check 'checkout: publishes into the staging directory' ($r.Text -match 'would\s+publish NativeAOT to the staging directory') $r.Text

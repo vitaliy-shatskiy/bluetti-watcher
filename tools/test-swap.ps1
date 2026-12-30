@@ -66,6 +66,8 @@ function New-FakeOps([string[]] $Tasks = @(), [int] $ExitAfter = 0, [switch] $Di
         KillIn         = { param($d) $script:calls.Add('kill') }
         ProcessesIn    = { param($d) $script:polls++; if ($script:exitAfter -lt 0 -or $script:polls -le $script:exitAfter) { 'BluettiWatcher (pid 1)' } }
         Sleep          = { param($ms) $script:calls.Add('sleep') }
+        GetSddl        = { param($n) $script:sddl }
+        SetSddl        = { param($n, $s) $script:calls.Add('rights'); $script:sddl = $s }
         TaskRunning    = { param($n) $script:running }
         MoveDir        = { param($from, $to) $script:moves++; if ($script:failMoves -contains $script:moves) { throw "move $script:moves refused" }; [IO.Directory]::Move($from, $to) }
     }
@@ -390,6 +392,63 @@ try {
     [IO.File]::WriteAllText((Join-Path $c.Previous '.unverified'), 'x')
     Check 'pending wording: the same for the dry run' ([bool](@(Get-WatcherPending -Bin $c.Bin -Previous $c.Previous -Marker $c.Marker -TaskName $T) -match 'never passed the health check either'))
 
+    # the logon task's rights: an elevated registration gives the user read only
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $ops = New-FakeOps -Tasks $T
+    $script:sddl = "D:(A;ID;0x1f019f;;;BA)(A;ID;0x1f019f;;;SY)(A;;FR;;;$me)"
+    $r = Grant-WatcherTaskRights -TaskName $T -Ops $ops
+    Check 'rights: the user holds full control after an elevated registration' ($r.ok -and $script:sddl -ceq "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;$me)" -and (Calls) -eq 'rights') "$($r.text) $($script:sddl)"
+    $r = Grant-WatcherTaskRights -TaskName $T -Ops $ops
+    Check 'rights: the user holds full control already, nothing is written' ($r.ok -and (Calls) -eq 'rights') (Calls)
+    $script:sddl = "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;$me)"
+    $ops.SetSddl = { param($n, $s) throw 'Access is denied.' }
+    $r = Grant-WatcherTaskRights -TaskName $T -Ops $ops
+    Check 'rights: a refusal is named with the way out, not thrown' (-not $r.ok -and $r.text -match 'Access is denied' -and $r.text -match 'elevated shell') $r.text
+    $ops.SetSddl = { param($n, $s) }
+    Check 'rights: a list that did not change is no success' (-not (Grant-WatcherTaskRights -TaskName $T -Ops $ops).ok)
+
+    # the staged files are on the disk, the mark of an unverified version with them, before the task is touched
+    $c = New-Case
+    $ops = New-FakeOps -Tasks $T
+    $sync = ${function:Sync-WatcherPath}
+    try {
+        function Sync-WatcherPath([string] $Path, $Log) { $script:calls.Add("flush $(Split-Path -Leaf $Path) $(Unverified $Path)") }
+        Swap $c $ops
+    }
+    finally { Set-Item function:Sync-WatcherPath $sync }
+    Check 'flush: the staging directory before the downtime, the marker before the disable' ((Calls) -eq 'flush bin.new True|flush installer-disabled-task False|disable|stop|kill|enable|register|start|health') (Calls)
+    $c = New-Case
+    $script:lines.Clear()
+    $held = [IO.File]::Open((Join-Path $c.Staging 'publish.log'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    try { Sync-WatcherPath $c.Staging $log } finally { $held.Dispose() }
+    Check 'flush: a held file is one log line, the others are flushed' ($script:lines.Count -eq 1 -and $script:lines[0] -match 'publish\.log was not flushed') ($script:lines -join ' / ')
+
+    # one install run at a time
+    $lockPath = Join-Path $c.Root 'install.lock'
+    $first = Open-WatcherInstallLock $lockPath
+    try { Check 'lock: the second run gets none' ($first -is [IO.FileStream] -and $null -eq (Open-WatcherInstallLock $lockPath)) } finally { $first.Dispose() }
+    $second = Open-WatcherInstallLock $lockPath
+    Check 'lock: free once the first run let it go, the file left there or not' ($second -is [IO.FileStream])
+    if ($second) { $second.Dispose() }
+    Check 'lock: a folder that is not there is an error, not "another run"' ((Throws { Open-WatcherInstallLock (Join-Path $c.Root 'nope\install.lock') }) -ne '')
+
+    # the installed version is this release: the same exe, and it passed
+    $c = New-Case -Unverified
+    $release = Join-Path $c.Root 'release'
+    $null = New-Item -ItemType Directory -Path $release
+    [IO.File]::WriteAllText((Join-Path $release 'BluettiWatcher.exe'), 'v1')
+    Check 'installed: not before it passed' (-not (Test-WatcherInstalled -Bin $c.Bin -ReleaseBin $release))
+    [IO.File]::Delete((Join-Path $c.Bin '.unverified'))
+    Check 'installed: the same exe, passed' (Test-WatcherInstalled -Bin $c.Bin -ReleaseBin $release)
+    [IO.File]::WriteAllText((Join-Path $release 'BluettiWatcher.exe'), 'v2')
+    Check 'installed: another exe is not it' (-not (Test-WatcherInstalled -Bin $c.Bin -ReleaseBin $release))
+
+    # the temporary task (built in memory, nothing registered)
+    $d = New-WatcherUpdateTaskDefinition -Script 'C:\x y\update-run.ps1' -WorkingDirectory 'C:\x y' -User "$env:USERDOMAIN\$env:USERNAME"
+    $built = New-ScheduledTask @d
+    Check 'update task: logon and every 5 minutes, on battery, one instance, 5 minutes at most, no restart' ($built.Triggers.Count -eq 2 -and $built.Triggers[1].Repetition.Interval -eq 'PT5M' -and -not $built.Settings.DisallowStartIfOnBatteries -and -not $built.Settings.StopIfGoingOnBatteries -and "$($built.Settings.MultipleInstances)" -eq 'IgnoreNew' -and $built.Settings.ExecutionTimeLimit -eq 'PT5M' -and $built.Settings.RestartCount -eq 0) ($built.Settings | Out-String)
+    Check 'update task: unelevated, no window' ("$($built.Principal.RunLevel)" -eq 'Limited' -and $built.Actions[0].Execute -match '\\conhost\.exe$' -and $built.Actions[0].Arguments -match '^--headless ".+" -NoProfile -NonInteractive -File "C:\\x y\\update-run\.ps1"$') $built.Actions[0].Arguments
+
     # the wait itself
     $c = New-Case
     $ops = New-FakeOps -ExitAfter 3
@@ -403,11 +462,12 @@ try {
 
     # the real operations and the installer's wiring
     $real = Get-WatcherSwapOps
-    Check 'ops: every key the swap calls is there' (-not ('TaskExists', 'TaskEnabled', 'DisableTask', 'EnableTask', 'StopTask', 'StartTask', 'KillIn', 'MoveDir', 'ProcessesIn', 'Sleep', 'TaskRunning' | Where-Object { $real[$_] -isnot [scriptblock] }))
+    Check 'ops: every key the swap calls is there' (-not ('TaskExists', 'TaskEnabled', 'DisableTask', 'EnableTask', 'StopTask', 'StartTask', 'KillIn', 'MoveDir', 'ProcessesIn', 'Sleep', 'TaskRunning', 'GetSddl', 'SetSddl', 'RegisterTask', 'RemoveTask', 'PortOwner', 'Uptime' | Where-Object { $real[$_] -isnot [scriptblock] }))
     $text = Get-Content -Raw -LiteralPath $installer
     Check 'installer: publishes into the staging directory, never into bin' ($text -match "'-Out', \`$staging\)" -and $text -notmatch "'-Out', \`$bin\)")
     Check 'installer: stops the task nowhere but in the swap' ($text -notmatch 'Stop-ScheduledTask|Stop-Process|Disable-ScheduledTask' -and $text -match 'Install-WatcherBinaries -Bin \$bin -Staging \$staging -Previous \$previous')
     $at = { param($s) $text.IndexOf($s) }
+    Check 'installer: reaches the Task Scheduler only through the operations table' ($text -notmatch '\w+-ScheduledTask\b|schtasks(?!\s*/query)|Schedule\.Service|Get-NetTCPConnection')
     Check 'installer: the repair of an interrupted run comes before the publish' ($text -match 'if \(\$Apply\) \{\s+try \{ \$null = Repair-WatcherInstall -Bin' -and (& $at 'Repair-WatcherInstall -Bin') -lt (& $at '# ---- preconditions') -and (& $at 'Repair-WatcherInstall -Bin') -lt (& $at "'-Out', `$staging)"))
     Check 'installer: no Python and no venv build; the 1.0.0 venv is only deleted, after the health check' ($text -notmatch '(?i)build-venv|requirements\.lock|python3?\.exe|pip install' -and $text -match "\`$oldVenv = Join-Path \`$root '\.venv'" -and (& $at 'Remove-WatcherOldVenv $oldVenv') -gt (& $at 'Install-WatcherBinaries -Bin'))
     Check 'installer: both modes print what is pending and the state of the task before the preconditions' ((& $at 'Get-WatcherPending -Bin') -gt 0 -and (& $at 'Get-WatcherPending -Bin') -lt (& $at "Write-Output `"task '`$task': `$(Get-WatcherTaskState") -and (& $at "Write-Output `"task '`$task': `$(Get-WatcherTaskState") -lt (& $at '# ---- preconditions'))

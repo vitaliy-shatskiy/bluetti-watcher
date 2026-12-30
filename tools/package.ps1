@@ -23,7 +23,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Set-StrictMode -Version 3.0
 
 # Repo-relative files that go into the zip, beside bin/.
-$tools = 'tools/swap.ps1', 'tools/wake-task.ps1', 'tools/broker-task.ps1', 'tools/shortcut.ps1'
+$tools = 'tools/swap.ps1', 'tools/wake-task.ps1', 'tools/broker-task.ps1', 'tools/shortcut.ps1', 'tools/update-run.ps1'
 $required = 'install.ps1', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'docs/configuration.md'
 $optional = 'README.uk.md', 'CHANGELOG.md', 'power-mode/README.md'
 
