@@ -75,6 +75,8 @@ public sealed class PageDtekBannerTests
             const E = { emergency: true }, S = { state: 'stale' }, later = { nextStart: '2026-11-27T18:00:00+02:00', nextEnd: '2026-11-27T20:00:00+02:00' };
             console.log(JSON.stringify({ emergencyOff: card(E, false), emergencyOn: card(E, true), emergencyUnknown: card(E, null),
               emergencyNoPlan: card({ emergency: true, state: 'none', nextStart: null, nextEnd: null, windows: [] }, false),
+              emergencyTwo: card({ emergency: true, queue: null, queues: ['GPV1.1', 'GPV2.1'] }, false), staleTwo: card({ state: 'stale', queue: null, queues: ['GPV1.1', 'GPV2.1'] }, false),
+              staleOverdueOn: card({ ...S, ...later, overdue: true, overdueMin: 40, plannedReturn: '2026-11-27T11:20:00+02:00' }, true),
               staleOff: card(S, false), staleOffLater: card({ ...S, ...later }, false), staleOn: card({ ...S, ...later }, true), staleOver: card({ ...S, nextStart: null, nextEnd: null }, true) }));
             """);
         string Html(string k, string part) => r.GetProperty(k).GetProperty(part).GetString()!;
@@ -105,6 +107,21 @@ public sealed class PageDtekBannerTests
         }
         Assert.Contains("dtekOldNext{\"a\":\"18:00\",\"b\":\"20:00\"}", Html("staleOn", "pill"), StringComparison.Ordinal);
         Assert.Contains("dtekOldNoCuts", Html("staleOver", "pill"), StringComparison.Ordinal);
+    }
+
+    // The site itself gave an end of the running outage: that is told, and never "not known" beside it.
+    [Fact]
+    public void RenderDtek_SiteGivesTheEndDuringAnEmergency_SaysItAndNotUnknown()
+    {
+        var r = RunDtek("""
+            const w = (o) => paint(Object.assign(W(), { return: '2026-11-27T15:30:00+02:00', batteryLasts: 'yes', socAtReturn: 17 }, o), false).dtekPill.html;
+            console.log(JSON.stringify([w({ emergency: true }), w({ state: 'stale' })]));
+            """);
+        foreach (var pill in r.EnumerateArray())
+        {
+            Assert.Contains("forecastLasts{\"at\":\"15:30\",\"p\":17}", pill.GetString()!, StringComparison.Ordinal);
+            Assert.DoesNotContain("dtekReturnUnknown", pill.GetString()!, StringComparison.Ordinal);
+        }
     }
 
     // A history row whose mains is null (a cloud point that cannot tell) is no data, not "power was off".

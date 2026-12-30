@@ -196,16 +196,20 @@ internal static class DtekParser
     }
 
     /// <summary>
-    /// The site's announcement, <c>attention.text</c>: emergency outages, and the schedules not in force. Both are asked for, so
-    /// a notice that they are over is none; any other shape is no announcement and never fails the schedule.
+    /// Emergency outages, the schedules not in force: the collector's own reading, <c>meta.emergency</c>, where it gives one
+    /// (null = it cannot tell), else the site's announcement, <c>attention.text</c>, naming both and not their end. Any other
+    /// shape is no announcement and never fails the schedule.
     /// </summary>
     private static bool Emergency(JsonElement root)
     {
+        if (root.TryGetProperty("meta", out var meta) && meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("emergency", out var read)) return read.ValueKind == JsonValueKind.True;
         if (!root.TryGetProperty("attention", out var attention) || attention.ValueKind != JsonValueKind.Object
             || !attention.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String) return false;
         try
         {
-            return text.GetString() is { } said && said.Contains("екстрені відключення", StringComparison.OrdinalIgnoreCase) && said.Contains("не діють", StringComparison.OrdinalIgnoreCase);
+            if (text.GetString() is not { } said) return false;
+            bool Says(string words) => said.Contains(words, StringComparison.OrdinalIgnoreCase);
+            return Says("екстрені відключення") && (Says("не діють") || Says("не діє")) && !Says("скасован");
         }
         catch (InvalidOperationException) { return false; }   // text that is no valid string
     }

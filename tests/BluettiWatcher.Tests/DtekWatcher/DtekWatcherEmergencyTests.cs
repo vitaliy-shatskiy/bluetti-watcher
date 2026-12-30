@@ -51,7 +51,9 @@ public sealed class DtekWatcherEmergencyTests : IDisposable
     [Theory]
     [InlineData(Announced, true)]
     [InlineData("УВАГА! ЕКСТРЕНІ ВІДКЛЮЧЕННЯ. Графіки НЕ ДІЮТЬ", true)]
+    [InlineData("Екстрені відключення. Плановий графік не діє.", true)]
     [InlineData("Екстрені відключення скасовано, діють графіки погодинних відключень.", false)]
+    [InlineData("Екстрені відключення скасовано. Графіки відключень не діють, обмежень немає.", false)]
     [InlineData("За наказом НЕК Укренерго 27.12 діють стабілізаційні відключення електроенергії.", false)]
     [InlineData("Ми проводимо технічні роботи, деякі сервіси тимчасово недоступні та не діють", false)]
     [InlineData(null, false)]
@@ -59,6 +61,22 @@ public sealed class DtekWatcherEmergencyTests : IDisposable
     {
         var root = JsonNode.Parse(Fixture("dataset.json"))!.AsObject();
         root["attention"] = text is null ? null : new JsonObject { ["text"] = text };
+        var r = DtekParser.ParseDataset(root.ToJsonString(), null);
+        Assert.Equal((DtekStatus.Ok, emergency), (r.Status, r.Emergency));
+    }
+
+    // The collector's own reading of the notices, where it gives one: it wins over the text; null = it cannot tell.
+    [Theory]
+    [InlineData("true", "Планові роботи", true)]
+    [InlineData("false", Announced, false)]
+    [InlineData("null", "Повідомлено про аварію або масові відключення. Графік може не діяти.", false)]
+    [InlineData("null", Announced, false)]
+    [InlineData("\"yes\"", Announced, false)]
+    public void ParseDataset_MetaEmergency_WinsOverTheText(string flag, string text, bool emergency)
+    {
+        var root = JsonNode.Parse(Fixture("dataset.json"))!.AsObject();
+        root["attention"] = new JsonObject { ["text"] = text };
+        root["meta"] = new JsonObject { ["emergency"] = JsonNode.Parse(flag) };
         var r = DtekParser.ParseDataset(root.ToJsonString(), null);
         Assert.Equal((DtekStatus.Ok, emergency), (r.Status, r.Emergency));
     }

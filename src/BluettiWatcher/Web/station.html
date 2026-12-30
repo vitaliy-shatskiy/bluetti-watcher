@@ -2135,7 +2135,7 @@ function renderDtek(w, th, mainsOn, hist) {
   const nextFrom = isSet ? esc(qd((w.nextQueues || []).join('+'))) : esc(qd(w.nextQueue));
   // the banner names the planned outage, unless it speaks of a cut under way that is not that one; it never says which queues of a set
   const nextInBanner = doubtful || offNow || !(mainsOn === false || (w.overdue && mainsOn !== true));
-  if (w.nextStart && (!nextInBanner || !w.queue || isSet)) s += row(t('nextOutage'), (offNow ? `<span class="warn">${t('cutNow')}</span> ${t('untilAt', { at: at(w.nextEnd) })}` : `${dmy(w.nextStart)} ${hm(w.nextStart)}–${endAt(w.nextStart, w.nextEnd)}`) + (w.queue && !isSet ? '' : ` <span class="dim">(${nextFrom})</span>`));
+  if (!doubtful && w.nextStart && (!nextInBanner || !w.queue || isSet)) s += row(t('nextOutage'), (offNow ? `<span class="warn">${t('cutNow')}</span> ${t('untilAt', { at: at(w.nextEnd) })}` : `${dmy(w.nextStart)} ${hm(w.nextStart)}–${endAt(w.nextStart, w.nextEnd)}`) + (w.queue && !isSet ? '' : ` <span class="dim">(${nextFrom})</span>`));
   else if (!w.nextStart && !nextInBanner && w.state !== 'none' && w.windows.length) s += row(t('nextOutage'), `<span class="dim">${t('noneInSchedule')}</span>`);
   // whether the battery lasts: its own state chip, never "battery lasts: yes"; with the charge at the return known, a line under the banner says it instead
   // the line only stands under an outage banner (planned or not); elsewhere the chip says it, so exactly one of them shows
@@ -2175,9 +2175,10 @@ function renderDtek(w, th, mainsOn, hist) {
   // the page cannot tell planned from unplanned, so it says only that the house is on battery
   const known = w.state !== 'none' && w.windows.length > 0;
   const off = (title, sub) => `<div class="dban off"><b>${icoOff}${t(title)}</b>${sub ? `<span>${t(sub)}</span>` : ''}</div>`;
-  const unsure = emergency ? off('dtekEmergency', mainsOn === false ? 'dtekReturnUnknown' : mainsOn === true ? 'dtekEmergencyOn' : '')
-    : !doubtful || w.overdue || queueInBanner || (mainsOn === true && offNow) ? ''
-    : mainsOn === false ? off('dtekNoPower', 'dtekReturnUnknown') : offNow ? off('dtekBannerOff', 'dtekReturnUnknown')
+  const unknown = w.return ? '' : 'dtekReturnUnknown';   // the site itself may have given the end of the running outage
+  const unsure = emergency ? off('dtekEmergency', mainsOn === false ? unknown : mainsOn === true ? 'dtekEmergencyOn' : '')
+    : !doubtful || (w.overdue && mainsOn !== true) || queueInBanner || (mainsOn === true && offNow) ? ''
+    : mainsOn === false ? off('dtekNoPower', unknown) : offNow ? off('dtekBannerOff', unknown)
     : `<div class="dban"><b>${w.nextStart ? t('dtekOldNext', { a: at(w.nextStart), b: endAt(w.nextStart, w.nextEnd) }) : t('dtekOldNoCuts')}</b></div>`;
   $('dtekPill').innerHTML = (mine ? `<p class="dq">${t('yourQueue', { q: esc(qd(mine)) })}</p>` : '') + (unsure ? unsure : mainsOn === true && offNow ? `<div class="dban ok"><b>${icoOn}${t('dtekBackEarly')}</b><span>${t('dtekPlannedUntil', { at: at(w.nextEnd) })}</span></div>`
     : mainsOn !== true && !offNow && w.overdue ? `<div class="dban off"><b>${icoOff}${t('dtekBannerOff')}</b><span class="bad">${t('overdueBy', { n: Number(w.overdueMin) })}</span>${lastsHtml}</div>`
