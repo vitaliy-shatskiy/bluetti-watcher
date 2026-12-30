@@ -14,7 +14,7 @@ namespace BluettiWatcher.Modes.Broker;
 internal static class BrokerCommands
 {
     /// <summary>An update copies and unpacks at most some 400 MB on one disk.</summary>
-    private static readonly TimeSpan UpdateLimit = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan UpdateLimit = TimeSpan.FromMinutes(5);
 
     private static bool Elevated()
     {

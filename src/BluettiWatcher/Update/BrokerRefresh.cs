@@ -24,7 +24,8 @@ internal sealed class BrokerRefresh(Version running, Func<Version?> installed, F
 
     /// <summary>After a declined prompt the button does not raise the next one at once.</summary>
     internal static readonly TimeSpan Rest = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan RunLimit = TimeSpan.FromMinutes(2);
+    /// <summary>Longer than the broker allows itself, or a refresh that succeeds late would be told as failed.</summary>
+    private static readonly TimeSpan RunLimit = BrokerCommands.UpdateLimit + TimeSpan.FromMinutes(1);
     private const int PromptDeclined = 1223;   // ERROR_CANCELLED
 
     private readonly Lock _gate = new();

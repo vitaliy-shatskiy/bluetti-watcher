@@ -39,8 +39,8 @@ public sealed partial class PageI18nTests
     {
         string page = Page().Replace("\r\n", "\n", StringComparison.Ordinal);
         var (start, _, end) = Blocks(page);
-        // up_no_pwsh alone may say PowerShell: the reader has to install it by that name
+        // These two may say PowerShell: the reader has to install it by that name, or to type a command into it
         Assert.Empty(DictEntry().Matches(page[start..end]).Where(m => m.Groups[2].Value.Contains(word, StringComparison.Ordinal)
-            && (word, m.Groups[1].Value) is not ("PowerShell", "up_no_pwsh")).Select(m => m.Groups[1].Value));
+            && (word, m.Groups[1].Value) is not ("PowerShell", "up_no_pwsh" or "up_policy_refuses")).Select(m => m.Groups[1].Value));
     }
 }
