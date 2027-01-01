@@ -4,11 +4,11 @@
     "net11.0-windows10.0.19041": {
       "Jint": {
         "type": "Direct",
-        "requested": "[4.18.2, )",
-        "resolved": "4.18.2",
-        "contentHash": "ApG1uckFhwSYlVzIH0zjew6tR6qtk2eYkqkQ4iVksKakDzhTzydnPs3ai/3/Fit3o7keZtW7BIGjNJGzkQYM3Q==",
+        "requested": "[4.20.1, )",
+        "resolved": "4.20.1",
+        "contentHash": "6+kGQA2J/L+MipfEHEG65kMHdEP+00I64Fkm3cfbErb0GreYTiKet0Qf4AxlJ0ijMWuONiPddonPjDNUF4g6xw==",
         "dependencies": {
-          "Acornima": "1.9.1"
+          "Acornima": "1.9.7"
         }
       },
       "xunit.v3": {
@@ -22,8 +22,8 @@
       },
       "Acornima": {
         "type": "Transitive",
-        "resolved": "1.9.1",
-        "contentHash": "8dzVWz1AMyCaHq1DRU+qjNGd6jZyc4BgUBhl0qqdG0y+C02f2JASQaobF+O6A9vrW2QZL5Kx2q6V/KP3Q2LU+A=="
+        "resolved": "1.9.7",
+        "contentHash": "CncfiSNoZk75J0L/YadF9/U8BEEPrwPQTTn6tW3NwP8Abt0i2F1fs4vuCVP9rVUdN8+aKWs0Mia6SugPG8jskw=="
       },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
