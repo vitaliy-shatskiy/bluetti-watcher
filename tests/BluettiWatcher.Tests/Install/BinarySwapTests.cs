@@ -173,7 +173,7 @@ public sealed class BinarySwapTests : IDisposable
         Given();
         ServiceNeverEnds();
         var failure = await SwapAsync();
-        Assert.Equal(new SwapFailure(SwapFault.BeforeSwap,
+        Assert.Equal(new SwapFailure(SwapFault.BeforeSwap, InstallProblem.FileHeld("BluettiWatcherService (pid 1)"),
             $"{Paths.Bin} is still in use after 30 s (running: BluettiWatcherService (pid 1)); nothing was swapped, the previous version stays; the task 'BluettiWatcher' is enabled and started"), failure);
         Assert.Equal(("v1", "v2 unverified", "bin,bin.new"), (InstallWorld.In(Paths.Bin), InstallWorld.In(Paths.Staging), _world.Folders));
         Assert.Equal("disable|stop|kill|enable|start", _world.ServiceSteps);
@@ -197,6 +197,7 @@ public sealed class BinarySwapTests : IDisposable
         Assert.Equal(SwapFault.BeforeSwap, failure?.Fault);
         Assert.Contains("could not be moved", failure?.Text, StringComparison.Ordinal);
         Assert.Contains("nothing was swapped", failure?.Text, StringComparison.Ordinal);
+        Assert.Equal(InstallProblem.FileHeld(InstallPaths.ServiceExeName), failure?.Problem);
         Assert.Equal(("v1", "bin,bin.new"), (InstallWorld.In(Paths.Bin), _world.Folders));
         Assert.Equal("disable|stop|kill|enable|start", _world.ServiceSteps);
     }
@@ -324,7 +325,7 @@ public sealed class BinarySwapTests : IDisposable
     {
         Given();
         _world.Healthy = () => false;
-        Assert.Equal(new SwapFailure(SwapFault.NoHealthAnswer, "the new version did not answer the health check; the previous version is back; the task 'BluettiWatcher' is enabled and started"), await SwapAsync());
+        Assert.Equal(new SwapFailure(SwapFault.NoHealthAnswer, InstallProblem.NoAnswer, "the new version did not answer the health check; the previous version is back; the task 'BluettiWatcher' is enabled and started"), await SwapAsync());
         Assert.Equal(("v1", "bin", ScheduledTaskState.Running), (InstallWorld.In(Paths.Bin), _world.Folders, _world.TaskState));
         Assert.Equal("disable|stop|kill|enable|register|start|health|disable|stop|kill|enable|start", _world.ServiceSteps);
     }
@@ -416,7 +417,7 @@ public sealed class BinarySwapTests : IDisposable
     {
         Given(previous: true, unverified: true);
         ServiceNeverEnds();
-        var e = await Assert.ThrowsAsync<InvalidOperationException>(NewSwap().RepairAsync);
+        var e = await Assert.ThrowsAsync<InstallProblemException>(NewSwap().RepairAsync);
         Assert.Contains("still in use", e.Message, StringComparison.Ordinal);
         Assert.Equal(("v1 unverified", "v0", ScheduledTaskState.Running), (InstallWorld.In(Paths.Bin), InstallWorld.In(Paths.Previous), _world.TaskState));
     }

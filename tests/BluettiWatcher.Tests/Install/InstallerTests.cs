@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using BluettiWatcher.Install;
 using BluettiWatcher.Install.Windows;
 
@@ -59,6 +60,16 @@ public sealed class InstallerTests
         Assert.Contains("shortcuts 18940 existing", world.Trace);
     }
 
+    // Setup.exe /VERYSILENT is then the only installer the user ever runs
+    [Fact]
+    public async Task Unattended_FirstInstall_BothShortcuts()
+    {
+        using var world = new InstallWorld();
+        world.PutRelease(2);
+        Assert.Equal(InstallExit.Done, await world.RunAsync(Unattended));
+        Assert.Contains("shortcuts 18940", world.Trace);
+    }
+
     [Fact]
     public async Task OldVenvAndShortcutFailure_NotFatal()
     {
@@ -112,7 +123,7 @@ public sealed class InstallerTests
         File.Delete(world.Paths.LockFile);
         Assert.Equal(before, world.Everything);
         Assert.Empty(world.Trace);
-        Assert.StartsWith("Bluetti Watcher: version 3.0.0 is installed and newer than this one (2.0.0)", world.LastError, StringComparison.Ordinal);
+        Assert.Equal("[downgrade] A newer version is installed already: 3.0.0", world.LastError);
     }
 
     [Fact]
@@ -127,7 +138,7 @@ public sealed class InstallerTests
         }
         Assert.Empty(world.Trace);
         Assert.Equal("v1", Version(world));
-        Assert.Contains("another installation is running", world.LastError, StringComparison.Ordinal);
+        Assert.StartsWith("[busy] ", world.LastError, StringComparison.Ordinal);
         // and a run that starts while the first is in its health check
         int second = -1;
         world.Before = step => { if (step.StartsWith("health", StringComparison.Ordinal)) second = InstallLock.Take(world.Paths.LockFile) is null ? InstallExit.CouldNotRun : 0; };
@@ -145,7 +156,7 @@ public sealed class InstallerTests
         InstallWorld.Put(bin, 1);
         string before = world.Everything;
         Assert.Equal(InstallExit.CouldNotRun, await world.RunAsync(exe: Path.Combine(bin, InstallPaths.ExeName)));
-        Assert.Contains("is the installed program itself", world.LastError, StringComparison.Ordinal);
+        Assert.StartsWith("[in-place] ", world.LastError, StringComparison.Ordinal);
         Assert.Equal(before, world.Everything);
     }
 
@@ -167,10 +178,10 @@ public sealed class InstallerTests
         using var world = InstallWorld.Upgrade();
         world.Ports.Owners[InstallWorld.Port] = new FolderProcess(42, @"C:\other\server.exe");
         Assert.Equal(InstallExit.CouldNotRun, await world.RunAsync());
-        Assert.Contains(@"port 18940 is taken by C:\other\server.exe (process 42)", world.LastError, StringComparison.Ordinal);
+        Assert.Equal(@"[port-taken] Port 18940 is used by another program: C:\other\server.exe", world.LastError);
         world.Ports.Owners[InstallWorld.Port] = new FolderProcess(42, "");
         await world.RunAsync();
-        Assert.Contains("is taken by another program (process 42)", world.LastError, StringComparison.Ordinal);
+        Assert.Equal("[port-taken] Port 18940 is used by another program: process 42", world.LastError);
         Assert.Empty(world.Trace);
     }
 
@@ -203,13 +214,14 @@ public sealed class InstallerTests
     public async Task FailureAfterTheSwap_PreviousRuns_ExitByMode(bool unattended, bool registrationFails, int exit)
     {
         using var world = InstallWorld.Upgrade();
-        if (registrationFails) world.Before = step => { if (step == "register") throw new IOException("denied"); };
+        if (registrationFails) world.Before = step => { if (step == "register") throw new Win32Exception(5); };
         else world.Healthy = () => false;
         Assert.Equal(exit, await world.RunAsync(unattended ? Unattended : null));
         Assert.Equal(("v1", "bin", ScheduledTaskState.Running), (Version(world), world.Folders, world.TaskState));
         Assert.False(File.Exists(world.Paths.DisabledTaskMarker));
         Assert.True(world.UserFilesAreAsTheyWere);
-        Assert.Contains("the previous version is back", world.LastError, StringComparison.Ordinal);
+        Assert.Contains("the previous version is back", world.Error.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith(registrationFails ? "[task-refused] " : "[no-answer] ", world.LastError, StringComparison.Ordinal);
         // the older exe keeps its own scripts, and the user still gets the rights on the task
         Assert.False(Directory.Exists(world.Paths.PowerMode));
         Assert.Contains("grant", world.Trace);
@@ -228,8 +240,33 @@ public sealed class InstallerTests
         };
         Assert.Equal(InstallExit.Failed, await world.RunAsync(Unattended));
         Assert.Equal(("", "v1", "bin"), (world.ServiceSteps, Version(world), world.Folders));
-        Assert.Contains("the installed version was not touched", world.LastError, StringComparison.Ordinal);
-        Assert.DoesNotContain("IO_DiskFull", world.LastError, StringComparison.Ordinal);
+        Assert.Contains("the installed version was not touched", world.Error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("IO_DiskFull", world.Error.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("[disk-full] ", world.LastError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ServiceWillNotEnd_LastLineNamesTheProcess()
+    {
+        using var world = InstallWorld.Upgrade();
+        world.Processes.Running.Add(new FolderProcess(7, world.Paths.ServiceExe));
+        world.Processes.Immortal.Add(7);
+        Assert.Equal(InstallExit.Failed, await world.RunAsync(Unattended));
+        Assert.Equal("[file-held] A file of Bluetti Watcher is in use: BluettiWatcherService (pid 7)", world.LastError);
+    }
+
+    // "the previous version is back" would be a lie
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NoHealthAnswerAndNoWayBack_NotCalledNoAnswer(bool first)
+    {
+        using var world = first ? new InstallWorld() : InstallWorld.Upgrade();
+        world.PutRelease(2);
+        world.Healthy = () => false;
+        world.Before = step => { if (step == "move bin bin.failed") throw new IOException("refused"); };
+        Assert.Equal(InstallExit.NoHealthAnswer, await world.RunAsync(Unattended));
+        Assert.StartsWith("[failed] the new version did not answer the health check; ", world.LastError, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -244,7 +281,7 @@ public sealed class InstallerTests
         else world.Before = s => { if (s == step) throw new IOException("held"); };
         Assert.Equal(InstallExit.Failed, await world.RunAsync(Unattended));
         Assert.Equal("v2", Version(world));
-        Assert.StartsWith("Bluetti Watcher: Bluetti Watcher is installed and runs, but ", world.LastError, StringComparison.Ordinal);
+        Assert.StartsWith("[failed] Bluetti Watcher is installed and runs, but ", world.LastError, StringComparison.Ordinal);
         Assert.Contains("wake BluettiWatcherWake", world.Trace);
         Assert.Contains("grant", world.Trace);
         Assert.Contains("apps 2.0.0", world.Trace);
@@ -326,7 +363,7 @@ public sealed class InstallerTests
         if (newerInstalled) InstallWorld.Put(world.Paths.Bin, 3);
         else world.Ports.Owners[InstallWorld.Port] = new FolderProcess(42, @"C:\other\server.exe");
         Assert.Equal(exit, await world.RunAsync(new InstallOptions(DryRun: true)));
-        Assert.Contains(newerInstalled ? "newer than this one" : "is taken by", world.LastError, StringComparison.Ordinal);
+        Assert.Contains(newerInstalled ? "[downgrade] " : "[port-taken] ", world.LastError, StringComparison.Ordinal);
     }
 
     [Fact]

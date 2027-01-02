@@ -7,7 +7,7 @@ namespace BluettiWatcher.Install;
 /// <summary>
 /// One run of <c>--install</c>: what an interrupted run left is repaired; then the release goes into bin.new while the
 /// service runs, <see cref="BinarySwap"/> puts it live, and only a version that answered gets the steps after it. Progress
-/// goes to <paramref name="output"/>; the last line of <paramref name="error"/> says why a run failed, in one line.
+/// goes to <paramref name="output"/>; the last line of <paramref name="error"/> is the <see cref="InstallProblem"/> of a run that failed.
 /// </summary>
 internal sealed class Installer(InstallTarget target, InstallSeams seams, InstallOptions options, TextWriter output, TextWriter error)
 {
@@ -18,22 +18,22 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
 
     public async Task<int> RunAsync()
     {
-        if (Misplaced() is { } why) return Refuse(options.DryRun ? InstallExit.Failed : InstallExit.CouldNotRun, why);
+        if (Misplaced() is { } misplaced) return Refuse(options.DryRun ? InstallExit.Failed : InstallExit.CouldNotRun, misplaced);
         if (options.DryRun)
         {
             try { return DryRun(); }
-            catch (Exception e) when (e is not OperationCanceledException) { return Refuse(InstallExit.Failed, FailureText.Of(e)); }
+            catch (Exception e) when (e is not OperationCanceledException) { return Refuse(InstallExit.Failed, InstallProblem.Of(e), FailureText.Of(e)); }
         }
-        using var held = Hold(out string refused);
+        using var held = Hold(out InstallProblem refused);
         if (held is null) return Refuse(InstallExit.CouldNotRun, refused);
         try { return await ApplyAsync(); }
-        catch (Exception e) when (e is not OperationCanceledException) { return Stop(InstallExit.Failed, FailureText.Of(e)); }
+        catch (Exception e) when (e is not OperationCanceledException) { return Stop(InstallExit.Failed, InstallProblem.Of(e), FailureText.Of(e)); }
     }
 
     /// <summary>The handle that makes this the only run; null when it cannot be had, and why.</summary>
-    private FileStream? Hold(out string refused)
+    private FileStream? Hold(out InstallProblem refused)
     {
-        refused = "another installation is running; nothing was changed";
+        refused = InstallProblem.Busy;
         try
         {
             Directory.CreateDirectory(_paths.Data);
@@ -41,7 +41,7 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            refused = $"{_paths.LockFile} cannot be opened: {FailureText.Of(e)}";
+            refused = InstallProblem.Failed($"{_paths.LockFile} cannot be opened: {FailureText.Of(e)}");
             return null;
         }
     }
@@ -50,23 +50,25 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
     {
         var swap = new BinarySwap(_paths, target.Task, seams, Say);
         try { await swap.RepairAsync(); }
-        catch (Exception e) when (e is not OperationCanceledException) { return Stop(InstallExit.Failed, $"what an interrupted installation left could not be repaired: {FailureText.Of(e)}"); }
+        catch (Exception e) when (e is not OperationCanceledException) { return Stop(InstallExit.Failed, InstallProblem.Of(e), $"what an interrupted installation left could not be repaired: {FailureText.Of(e)}"); }
         var (config, state) = Look();
         Say(state);
         if (options.Mode == InstallMode.Repair) return await RepairAsync(swap, config);
-        if (Downgrade() is { } older) return Refuse(InstallExit.DowngradeRefused, older);
+        if (Downgrade() is { } older) return Refuse(InstallExit.DowngradeRefused, older, "nothing was changed; --allow-downgrade installs this version all the same");
         var problems = Problems(config);
-        if (problems.Count > 0) return Refuse(InstallExit.CouldNotRun, [.. problems]);
+        if (problems.Count > 0) return Refuse(InstallExit.CouldNotRun, OneOf(problems));
 
         if (!File.Exists(_paths.Config))
         {
             seams.Files.WriteFile(_paths.Config, InstallConfig.Template.ToArray());
             Say($"wrote {_paths.Config}");
         }
-        if (Stage() is { } notStaged) return Stop(InstallExit.Failed, notStaged);
+        bool isFirst = !File.Exists(_paths.Exe);
+        if (Stage() is { } notStaged) return Stop(InstallExit.Failed, notStaged.Problem, notStaged.Message);
         // Before the swap: the new service's first notices are toasts only when the Start-menu shortcut names the app id already.
-        foreach (string line in seams.WriteShortcuts(_port, options.Mode != InstallMode.Attended)) Say(line);
-        if (await swap.InstallAsync(Register, HealthyAsync) is { } failure) return Stop(ExitOf(failure.Fault), failure.Text);
+        // An update leaves out the ones the user deleted; a first installation, a silent one too, makes both.
+        foreach (string line in seams.WriteShortcuts(_port, options.Mode != InstallMode.Attended && !isFirst)) Say(line);
+        if (await swap.InstallAsync(Register, HealthyAsync) is { } failure) return Stop(ExitOf(failure.Fault), failure.Problem, failure.Text);
         Say($"the new version answers on port {_port}");
         return Finish(swap, config);
     }
@@ -74,7 +76,7 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
     /// <summary>Nothing new is swapped in: the version that is there runs, and when it is this release the steps after the health check are done again.</summary>
     private async Task<int> RepairAsync(BinarySwap swap, InstallConfig config)
     {
-        if (!File.Exists(_paths.Exe)) return Stop(InstallExit.Failed, $"there is no {_paths.Exe} to start: run the installation again");
+        if (!File.Exists(_paths.Exe)) return Stop(InstallExit.Failed, InstallProblem.Failed($"there is no {_paths.Exe} to start: run the installation again"));
         var found = seams.Tasks.Read(target.Task);
         if (found is null) Register();
         else if (!found.Enabled) seams.Tasks.SetEnabled(target.Task, true);
@@ -83,15 +85,15 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         if (BinarySwap.IsUnverified(_paths.Bin))
         {
             // With nothing to go back to, only its answer tells whether the version cut in its health check works.
-            if (!await HealthyAsync()) return Stop(InstallExit.NoHealthAnswer, "the installed version did not answer the health check, and there is no previous one to put back");
+            if (!await HealthyAsync()) return Stop(InstallExit.NoHealthAnswer, InstallProblem.Failed("the installed version did not answer the health check, and there is no previous one to put back"));
             swap.Accept();
         }
         if (!IsThisRelease())
         {
             swap.DeleteLeftovers();
-            return Grant() is { } denied ? Refuse(InstallExit.Failed, denied) : InstallExit.Done;
+            return Grant() is { } denied ? Refuse(InstallExit.Failed, InstallProblem.Failed(denied)) : InstallExit.Done;
         }
-        if (config.Problems.Count > 0) return Stop(InstallExit.Failed, string.Join("; ", config.Problems));
+        if (config.Problems.Count > 0) return Stop(InstallExit.Failed, InstallProblem.Failed(string.Join("; ", config.Problems)));
         return Finish(swap, config);
     }
 
@@ -108,7 +110,7 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         if (seams.RegisterWake(config.WakeTask, target.UserSid) is { } noWake) failed.Add($"the wake task '{config.WakeTask}' was not registered ({noWake})");
         if (Grant() is { } denied) failed.Add(denied);
         if (seams.VersionOf(_paths.Exe) is { } version && seams.SetAppsVersion(version) is { } notSet) Say($"the version in Windows Settings > Apps was not updated ({notSet})");
-        if (failed.Count > 0) return Refuse(InstallExit.Failed, $"Bluetti Watcher is installed and runs, but {string.Join("; ", failed)}");
+        if (failed.Count > 0) return Refuse(InstallExit.Failed, InstallProblem.Failed($"Bluetti Watcher is installed and runs, but {string.Join("; ", failed)}"));
         Say($"done: http://127.0.0.1:{_port}/");
         return InstallExit.Done;
     }
@@ -131,33 +133,33 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
     }
 
     /// <summary>A folder that cannot be worked on, or an exe the swap would have to move or end: this very process.</summary>
-    private string? Misplaced()
+    private InstallProblem? Misplaced()
     {
-        if (!Path.IsPathFullyQualified(_paths.Data) || Path.GetDirectoryName(_paths.Data) is null) return $"'{_paths.Data}' is no folder to install into";
+        if (!Path.IsPathFullyQualified(_paths.Data) || Path.GetDirectoryName(_paths.Data) is null) return InstallProblem.Failed($"'{_paths.Data}' is no folder to install into");
         string exe = RealPath.Of(target.ExePath);
         string data = RealPath.Of(_paths.Data);
         string[] own = [_paths.Bin, _paths.Staging, _paths.Previous, _paths.Bin + ".failed"];
         return own.Any(f => WindowsFolderProcesses.IsUnder(exe, RealPath.Of(f)) || WindowsFolderProcesses.IsUnder(exe, Path.Combine(data, Path.GetFileName(f))))
-            ? $"{target.ExePath} is the installed program itself: start the one of the release you want to install"
+            ? InstallProblem.InPlace
             : null;
     }
 
-    private string? Downgrade()
+    private InstallProblem? Downgrade()
     {
         if (options.AllowDowngrade || seams.VersionOf(_paths.Exe) is not { } installed || seams.VersionOf(target.ExePath) is not { } mine || installed <= mine) return null;
-        return $"version {installed} is installed and newer than this one ({mine}); nothing was changed (--allow-downgrade installs it all the same)";
+        return InstallProblem.Downgrade(installed);
     }
 
-    private List<string> Problems(InstallConfig config)
+    private List<InstallProblem> Problems(InstallConfig config)
     {
-        List<string> problems = [.. config.Problems];
+        List<InstallProblem> problems = [.. config.Problems.Select(InstallProblem.Failed)];
         string exe = Path.Combine(target.ReleaseBin, InstallPaths.ExeName);
         string script = Path.Combine(target.ReleasePowerMode, "power-mode.ps1");
-        if (!File.Exists(exe)) problems.Add($"there is no {exe}");
-        if (!File.Exists(script)) problems.Add($"there is no {script}: unpack the whole release");
-        else if (!IsReleaseSize()) problems.Add($"{target.ReleaseBin} holds more than a release: start the exe from the folder the release was unpacked to");
+        if (!File.Exists(exe)) problems.Add(InstallProblem.Failed($"there is no {exe}"));
+        if (!File.Exists(script)) problems.Add(InstallProblem.Failed($"there is no {script}: unpack the whole release"));
+        else if (!IsReleaseSize()) problems.Add(InstallProblem.Failed($"{target.ReleaseBin} holds more than a release: start the exe from the folder the release was unpacked to"));
         if (seams.Ports.Find(_port) is { } owner && !IsInstalled(owner.ExePath))
-            problems.Add($"port {_port} is taken by {(owner.ExePath.Length > 0 ? owner.ExePath : "another program")} (process {owner.Id}): end it, or choose another port with --port");
+            problems.Add(InstallProblem.PortTaken(_port, owner.ExePath.Length > 0 ? owner.ExePath : $"process {owner.Id}"));
         return problems;
     }
 
@@ -195,7 +197,7 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
     // ---- the steps
 
     /// <summary>The release into the staging folder, the service running on; null when it is there, else why not.</summary>
-    private string? Stage()
+    private InstallProblemException? Stage()
     {
         try
         {
@@ -207,11 +209,13 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            string why = $"the new version could not be copied to {_paths.Staging} ({FailureText.Of(e)}); the installed version was not touched";
+            string text = $"the new version could not be copied to {_paths.Staging} ({FailureText.Of(e)}); the installed version was not touched";
+            // Asked before the folder goes: which file of it is held.
+            var problem = HeldFiles.ProblemOf(e, _paths.Staging) ?? InstallProblem.Of(e);
             // Half a copy on a full disk takes the room the service needs for its history.
             try { seams.Files.DeleteFolder(_paths.Staging); }
             catch (Exception stays) when (stays is IOException or UnauthorizedAccessException) { Say($"{_paths.Staging} was not removed ({FailureText.Of(stays)}); the next installation removes it"); }
-            return why;
+            return new InstallProblemException(problem, text, e);
         }
     }
 
@@ -271,9 +275,9 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         foreach (string step in options.Mode == InstallMode.Repair ? RepairSteps(config) : Steps(config)) Say($"would {step}");
         Say("dry run: nothing was changed");
         if (options.Mode == InstallMode.Repair) return InstallExit.Done;
-        if (Downgrade() is { } older) return Refuse(InstallExit.DowngradeRefused, older);
+        if (Downgrade() is { } older) return Refuse(InstallExit.DowngradeRefused, older, "nothing was changed; --allow-downgrade installs this version all the same");
         var problems = Problems(config);
-        return problems.Count > 0 ? Refuse(InstallExit.Failed, [.. problems]) : InstallExit.Done;
+        return problems.Count > 0 ? Refuse(InstallExit.Failed, OneOf(problems)) : InstallExit.Done;
     }
 
     private IEnumerable<string> RepairSteps(InstallConfig config)
@@ -298,20 +302,25 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
 
     private void Say(string line) => output.WriteLine($"install: {line}");
 
-    private int Refuse(int exit, params ReadOnlySpan<string> reasons)
+    private static InstallProblem OneOf(List<InstallProblem> problems) => problems.Count == 1 ? problems[0] : InstallProblem.Failed(string.Join("; ", problems.Select(p => p.Sentence)));
+
+    /// <summary>The problem on the last line; what happened in full, when a code says less than that, on the line before.</summary>
+    private int Refuse(int exit, InstallProblem problem, string? text = null)
     {
-        foreach (string reason in reasons) error.WriteLine($"{Cli.ErrorPrefix}{reason}");
+        if (problem.Code == InstallProblem.FailedCode) problem = InstallProblem.Failed(text ?? problem.Sentence);
+        else if (text is not null) error.WriteLine($"{Cli.ErrorPrefix}{text}");
+        error.WriteLine(problem);
         return exit;
     }
 
-    /// <summary>A failure past the checks: the user still gets the rights on the task, and the reason is the last line.</summary>
-    private int Stop(int exit, string why)
+    /// <summary>A failure past the checks: the user still gets the rights on the task.</summary>
+    private int Stop(int exit, InstallProblem problem, string? text = null)
     {
         try
         {
             if (seams.Tasks.Read(target.Task) is not null && Grant() is { } denied) Say(denied);
         }
         catch (System.ComponentModel.Win32Exception e) { Say(FailureText.Of(e)); }
-        return Refuse(exit, why);
+        return Refuse(exit, problem, text);
     }
 }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using BluettiWatcher.Install.Windows;
 
 namespace BluettiWatcher.Install;
@@ -25,6 +26,8 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
     /// <summary>The task was enabled when found, or this run registered it.</summary>
     private bool _mustEnable;
     private bool _swapped;
+    /// <summary>What an ended run leaves the user with: the previous version in its place, or something that needs a hand.</summary>
+    private bool _previousIsBack, _needsAHand;
 
     private IScheduledTasks Tasks => seams.Tasks;
 
@@ -99,7 +102,7 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
     {
         ArgumentNullException.ThrowIfNull(register);
         ArgumentNullException.ThrowIfNull(healthy);
-        if (!File.Exists(Path.Combine(paths.Staging, InstallPaths.ExeName))) return new(SwapFault.BeforeSwap, $"no {InstallPaths.ExeName} in {paths.Staging}; nothing was changed");
+        if (!File.Exists(Path.Combine(paths.Staging, InstallPaths.ExeName))) return Failure(SwapFault.BeforeSwap, null, $"no {InstallPaths.ExeName} in {paths.Staging}; nothing was changed");
         var found = Tasks.Read(task);
         bool hadBin = Directory.Exists(paths.Bin);
         _mustEnable = found is { Enabled: true };
@@ -107,6 +110,7 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
         {
             SwapFault fault;
             string why;
+            InstallProblem? problem = null;
             try
             {
                 await SwapInAsync(found is not null, hadBin);
@@ -123,9 +127,11 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                (fault, why) = (_swapped ? SwapFault.AfterSwap : SwapFault.BeforeSwap, FailureText.Of(e));
+                (fault, why, problem) = (_swapped ? SwapFault.AfterSwap : SwapFault.BeforeSwap, FailureText.Of(e), InstallProblem.Of(e));
             }
-            return new(fault, $"{why}; {await WayBackAsync(hadBin)}");
+            string text = $"{why}; {await WayBackAsync(hadBin)}";
+            if (fault == SwapFault.NoHealthAnswer && _previousIsBack) problem = InstallProblem.NoAnswer;
+            return Failure(fault, _needsAHand ? null : problem, text);
         }
         finally
         {
@@ -133,6 +139,9 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
             if (_holdsDisabled && _mustEnable) EnableAtLast();
         }
     }
+
+    /// <summary>A code tells the user that the PC is as it was before; where it is not, or none fits, the whole text is the problem.</summary>
+    private static SwapFailure Failure(SwapFault fault, InstallProblem? problem, string text) => new(fault, problem ?? InstallProblem.Failed(text), text);
 
     private async Task SwapInAsync(bool hasTask, bool hadBin)
     {
@@ -155,10 +164,10 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
             await MoveAsync(paths.Bin, aside);
         }
         try { await MoveAsync(paths.Staging, paths.Bin); }
-        catch (Exception e) when (hadBin && e is IOException or UnauthorizedAccessException)
+        catch (InstallProblemException e) when (hadBin)
         {
             try { await MoveAsync(aside, paths.Bin); }
-            catch (Exception back) when (back is IOException or UnauthorizedAccessException) { throw new InvalidOperationException($"{FailureText.Of(e)}, and {FailureText.Of(back)}", e); }
+            catch (InstallProblemException back) { throw new InstallProblemException($"{e.Message}, and {back.Message}", e); }
             throw;
         }
         _swapped = true;
@@ -192,10 +201,12 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
             try
             {
                 await PutPreviousBackAsync(hasTask);
+                _previousIsBack = true;
                 now = "the previous version is back";
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
+                _needsAHand = true;
                 trouble = $"the way back failed too ({FailureText.Of(e)}): ";
                 now = $"{trouble}the new version stays, the previous one is in {paths.Previous}";
             }
@@ -204,6 +215,7 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
         bool runnable = File.Exists(paths.Exe);
         if (!runnable && (hadBin || _swapped))
         {
+            _needsAHand = true;
             now = $"{trouble}NO program is in {paths.Bin}: run the installation again"
                 + (Directory.Exists(paths.Previous) ? $", it first puts back the last version that ran (by hand: rename {paths.Previous} to {Path.GetFileName(paths.Bin)})" : "");
         }
@@ -219,7 +231,11 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
             Tasks.Start(task);
             return $"; the task '{task}' is enabled and started";
         }
-        catch (Exception e) when (e is not OperationCanceledException) { return $"; the task '{task}' could not be started ({FailureText.Of(e)})"; }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _needsAHand = true;
+            return $"; the task '{task}' could not be started ({FailureText.Of(e)})";
+        }
     }
 
     private async Task PutPreviousBackAsync(bool hasTask)
@@ -230,7 +246,7 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
         await DeleteAsync(_failed);
         await MoveAsync(paths.Bin, _failed);
         try { await MoveAsync(paths.Previous, paths.Bin); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (InstallProblemException)
         {
             await MoveAsync(_failed, paths.Bin);
             throw;
@@ -244,7 +260,7 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
     {
         _holdsDisabled = _mustEnable = true;
         // The marker first, and on the disk: a disabled task without it would stay disabled for good.
-        if (!File.Exists(paths.DisabledTaskMarker)) seams.Files.WriteFile(paths.DisabledTaskMarker,"the installer disabled the logon task for a swap; the next installation enables and starts it"u8.ToArray());
+        if (!File.Exists(paths.DisabledTaskMarker)) seams.Files.WriteFile(paths.DisabledTaskMarker, "the installer disabled the logon task for a swap; the next installation enables and starts it"u8.ToArray());
         Tasks.SetEnabled(task, false);
     }
 
@@ -276,37 +292,31 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
     {
         string bin = RealPath.Of(paths.Bin);
         seams.Processes.Kill(bin);
-        string busy = "";
+        List<string> running = [];
+        IReadOnlyList<string> held = [];
         bool free = await BoundedWait.UntilAsync(seams.Time, BusyLimit, BusyPoll, () =>
         {
-            busy = Busy(bin);
-            return Task.FromResult(busy.Length == 0);
+            running = Running(bin);
+            held = HeldFiles.In(bin, SearchOption.TopDirectoryOnly);
+            return Task.FromResult(running.Count + held.Count == 0);
         });
-        if (!free) throw new InvalidOperationException($"{paths.Bin} is still in use after {BusyLimit.TotalSeconds:0} s ({busy})");
+        if (free) return;
+        string busy = string.Join("; ", new[] { Named("running", running), Named("held open", held) }.Where(s => s.Length > 0));
+        throw new InstallProblemException(InstallProblem.FileHeld(string.Join(", ", running.Concat(held))), $"{paths.Bin} is still in use after {BusyLimit.TotalSeconds:0} s ({busy})");
     }
 
-    private string Busy(string bin)
+    private static string Named(string what, IReadOnlyList<string> names) => names.Count > 0 ? $"{what}: {string.Join(", ", names)}" : "";
+
+    private List<string> Running(string bin)
     {
-        string running = string.Join(", ", seams.Processes.List(bin).Select(p => $"{Path.GetFileNameWithoutExtension(p.ExePath)} (pid {p.Id})"));
-        string held = string.Join(", ", Directory.EnumerateFiles(bin).Where(IsHeld).Select(Path.GetFileName));
-        return string.Join("; ", new[] { running.Length > 0 ? $"running: {running}" : "", held.Length > 0 ? $"held open: {held}" : "" }.Where(s => s.Length > 0));
+        try { return [.. seams.Processes.List(bin).Select(p => $"{Path.GetFileNameWithoutExtension(p.ExePath)} (pid {p.Id})")]; }
+        catch (Win32Exception e) { throw new InstallProblemException($"the running programs cannot be listed ({FailureText.Of(e)})", e); }
     }
+    private Task MoveAsync(string from, string to) => RetryAsync(() => seams.Files.MoveFolder(from, to), from, $"{from} could not be moved to {to}");
 
-    private static bool IsHeld(string file)
-    {
-        try
-        {
-            using var _ = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            return false;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
-    }
+    private Task DeleteAsync(string folder) => RetryAsync(() => seams.Files.DeleteFolder(folder), folder, $"{folder} could not be deleted");
 
-    private Task MoveAsync(string from, string to) => RetryAsync(() => seams.Files.MoveFolder(from, to), $"{from} could not be moved to {to}");
-
-    private Task DeleteAsync(string folder) => RetryAsync(() => seams.Files.DeleteFolder(folder), $"{folder} could not be deleted");
-
-    private async Task RetryAsync(Action change, string failure)
+    private async Task RetryAsync(Action change, string folder, string failure)
     {
         Exception? refused = null;
         bool done = await BoundedWait.UntilAsync(seams.Time, HeldLimit, HeldPoll, () =>
@@ -319,7 +329,9 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
             }
             return Task.FromResult(true);
         });
-        if (!done) throw new IOException($"{failure} ({FailureText.Of(refused!)})", refused);   // not done = it was refused
+        if (done) return;
+        string text = $"{failure} ({FailureText.Of(refused!)})";   // not done = it was refused
+        throw new InstallProblemException(HeldFiles.ProblemOf(refused!, folder) ?? InstallProblem.Failed(text), text, refused);
     }
 
     private void DeleteLeftover(string folder)
