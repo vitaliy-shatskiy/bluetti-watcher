@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.3.0] - 2027-01-02
+
 ### Added
 
 - Setup: download `bluetti-watcher-<version>-setup.exe`, open it, press Install. No terminal and no PowerShell, in English or
