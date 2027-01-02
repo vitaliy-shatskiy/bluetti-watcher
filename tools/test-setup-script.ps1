@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version 3.0
 
-# Appends "<its folder>|<arguments>" to calls.txt, and the arguments to console.txt when it has a console window; an install that succeeds copies itself to data\bin, as the real one does.
+# Appends "<its folder>|<arguments>" to calls.txt, and the arguments to console.txt when it has a console window; an install that succeeds, with exit 6 too, copies itself to data\bin, as the real one does.
 $stubSource = @'
 using System;
 using System.IO;
@@ -40,11 +40,12 @@ static class Stub
         string answers = Path.Combine(root, "answers.txt"), wait = Path.Combine(root, "wait-ms.txt");
         if (File.Exists(wait)) Thread.Sleep(int.Parse(File.ReadAllText(wait)));
         string[] answer = File.Exists(answers) ? File.ReadAllLines(answers).Select(l => l.Split('|')).FirstOrDefault(a => a[0] == line) : null;
+        int exit = answer == null ? 0 : int.Parse(answer[1]);
         if (answer != null)
         {
             Console.WriteLine("a step of the install");
             Console.Error.WriteLine("Bluetti Watcher: " + answer[2]);
-            return int.Parse(answer[1]);
+            if (exit != 6) return exit;
         }
         string data = Path.Combine(root, "data"), bin = Path.Combine(data, "bin");
         if (args[0] == "--install")
@@ -56,10 +57,10 @@ static class Stub
         }
         if (args[0] == "--uninstall")
         {
-            Directory.Delete(bin, true);
-            if (args.Contains("--delete-data")) Directory.Delete(data, true);
+            if (Directory.Exists(bin)) Directory.Delete(bin, true);
+            if (args.Contains("--delete-data") && Directory.Exists(data)) Directory.Delete(data, true);
         }
-        return 0;
+        return exit;
     }
 }
 '@
@@ -114,13 +115,17 @@ function Read-Calls([switch] $Where) {
 
 function Set-Answer([string] $Line) { [IO.File]::WriteAllText("$env:BW_STUB\answers.txt", $Line) }
 
-# What a failed install tells the user, for the exe's last error line, from the log of a silent run; one line per line.
+# What a log says after $Mark, its lines joined by " / ".
+function Read-LogText([string] $Log, [string] $Mark) {
+    $text = [regex]::Match([IO.File]::ReadAllText($Log), "(?s)${Mark}: (.*?)\r?\n\d{4}-\d\d-\d\d ").Groups[1].Value
+    @($text -split '\r?\n' | ForEach-Object Trim | Where-Object { $_ }) -join ' / '
+}
+
+# What a failed install tells the user, for the exe's last error line, from the log of a silent run.
 function Read-Reason([string] $Language, [string] $Line) {
     Set-Answer "--install --unattended|1|$Line"
-    $log = "$root\reason.log"
-    $null = Invoke-Silent $setup ($silent + "/LANG=$Language" + "/LOG=$log")
-    $text = [regex]::Match([IO.File]::ReadAllText($log), '(?s)PrepareToInstall failed: (.*?)\r?\n\d{4}-\d\d-\d\d ').Groups[1].Value
-    @($text -split '\r?\n' | ForEach-Object Trim | Where-Object { $_ }) -join ' / '
+    $null = Invoke-Silent $setup ($silent + "/LANG=$Language" + "/LOG=$root\reason.log")
+    Read-LogText "$root\reason.log" 'PrepareToInstall failed'
 }
 
 # The uninstaller ends a moment before its copy has removed the last file.
@@ -141,17 +146,21 @@ try {
     $setup = New-TestSetup $root
     $env:BW_STUB = "$root\stub"
     $uninstaller = "$appDir\unins000.exe"
+    # The exe Setup leaves beside its uninstaller, for the uninstall.
+    $kept = "$appDir\BluettiWatcher.exe"
+    $installedBin = "$root\stub\data\bin"
     $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     Expect 'the .sha256 file' ([IO.File]::ReadAllText("$setup.sha256")) "$hash  bluetti-watcher-$version-setup.exe"
 
-    # No Ukrainian line may need Windows to wrap it: the longest that fits its place at every scaling, in characters.
-    $limits = [ordered]@{ '^(WelcomeLabel1|FinishedHeadingLabel)$' = 22; '^(NewerInstalled|DeleteData)$' = 32; '.' = 45 }
-    $texts = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'installer/setup.iss') | Where-Object { $_ -match '^uk\.(\w+)=(.+)$' } | ForEach-Object { , @($Matches[1], $Matches[2]) }
-    Expect 'Ukrainian texts found' ($texts.Count -gt 30) $true
+    # No Ukrainian line, and no line of the English reasons broken by hand, may need Windows to wrap it: the longest that fits its place at every scaling, in characters.
+    # Reason_warning stands in the narrow column of the last page.
+    $limits = [ordered]@{ '^en\.Reason_warning$' = 44; '^en\.' = 58; '^uk\.Reason_warning$' = 40; '^uk\.(WelcomeLabel1|FinishedHeadingLabel)$' = 22; '^uk\.(NewerInstalled|DeleteData)$' = 32; '.' = 45 }
+    $texts = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'installer/setup.iss') | Where-Object { $_ -match '^(uk\.\w+|en\.(?:Reason_(?:needs_admin|other_user|timed_out|warning)|Remove_\w+|FilesMissing))=(.+)$' } | ForEach-Object { , @($Matches[1], $Matches[2]) }
+    Expect 'texts found' ($texts.Count -gt 30) $true
     foreach ($text in $texts) {
         $limit = @($limits.GetEnumerator() | Where-Object { $text[0] -match $_.Key })[0].Value
         $long = $text[1] -creplace '\[name\]|\{#AppName\}|%1', $appName -creplace '\{#Version\}', '10.20.30' -split '%n' | Where-Object Length -gt $limit
-        Expect "the lines of uk.$($text[0]), at most $limit" ($long -join ' / ') ''
+        Expect "the lines of $($text[0]), at most $limit" ($long -join ' / ') ''
     }
 
     # Failures on a clean PC: an exit code, and nothing of ours left behind.
@@ -180,6 +189,12 @@ try {
             , @('uk', '[task-refused] access denied', "$failedUk / Windows не дозволила заплановане завдання / $appName. Попросіть адміністратора / дозволити такі завдання для вашого / облікового запису й спробуйте ще раз.")
             , @('uk', '[in-place] started from bin', "$failedUk / Програму встановлення запущено з теки, / у якій установлено $appName. / Скопіюйте її файл в іншу теку, наприклад / «Завантаження», і запустіть звідти.")
             , @('uk', '[downgrade] newer', "$failedUk / Уже встановлено новішу версію / $appName. Нічого не змінено.")
+            , @('uk', '[needs-admin] made elevated', "$failedUk / Заплановане завдання $appName / може змінити лише адміністратор. / Закрийте програму встановлення, / клацніть її файл правою / кнопкою миші й виберіть / «Запуск від імені адміністратора». / Це потрібно лише один раз.")
+            , @('uk', '[other-user] another account', "$failedUk / Програму встановлення запущено не від імені / того облікового запису, з якого / ви ввійшли у Windows. / Запустіть її без прав адміністратора / або спершу ввійдіть у Windows / з потрібного облікового запису.")
+            , @('uk', '[timed-out] over 4 minutes', "$failedUk / Робота тривала надто довго, / тому її зупинено. / Спробуйте ще раз. Якщо не допоможе, / перезавантажте комп'ютер.")
+            , @('en', '[needs-admin] made elevated', "The installation did not finish. / Only an administrator can change / the scheduled task of $appName. / Close Setup, right-click its file and choose / Run as administrator. Once is enough.")
+            , @('en', '[other-user] another account', 'The installation did not finish. / Setup runs under another account / than the one signed in to Windows. / Start it without Run as administrator, / or sign in to that account first.')
+            , @('en', '[timed-out] over 4 minutes', 'The installation did not finish. / It took too long and was stopped. / Try again. If that does not help, / restart the computer.')
             , @('uk', '[new-code] the moon is full', "$failedUk / Завадила неочікувана помилка. / Перезавантажте комп'ютер / і спробуйте ще раз. / Подробиці: / [new-code] the moon is full")
             , @('en', 'COULD NOT RUN: no code at all', 'The installation did not finish. / An unexpected error stopped it. / Restart the computer, then try again. / Details: / no code at all')
             , @('en', '[port-taken] port 18940 is taken by: nginx.exe', "The installation did not finish. / Another program uses the port that $appName needs. / Close that program, then try again: / nginx.exe"))) {
@@ -193,8 +208,34 @@ try {
         Expect "install, ${case}: no page is opened" (Read-Calls) '--install --unattended'
         $apps = Get-ItemProperty -LiteralPath $entry
         Expect "install, ${case}: the entry" "$($apps.DisplayName)|$($apps.DisplayVersion)|$($apps.Publisher)" "$appName|$version|Bluetti Watcher"
-        Expect "install, ${case}: files of Setup" ((Get-ChildItem -LiteralPath $appDir -Name) -join ' ') 'app.ico unins000.dat unins000.exe'
+        Expect "install, ${case}: files of Setup" ((Get-ChildItem -LiteralPath $appDir -Name) -join ' ') 'app.ico BluettiWatcher.exe unins000.dat unins000.exe'
+        Expect "install, ${case}: the exe for the uninstall is the release's" $(if (Test-Path -LiteralPath $kept) { (Get-FileHash -LiteralPath $kept).Hash }) (Get-FileHash -LiteralPath "$root\pkg\bin\BluettiWatcher.exe").Hash
     }
+
+    # Exit 6: installed and running, a later step failed. That is an installation, and what failed is said.
+    $null = Invoke-Silent $uninstaller
+    $null = Wait-Gone $appDir
+    $null = Read-Calls
+    foreach ($case in @(
+            , @('en', "$appName is installed and running, / but one step failed. / To repeat that step, run Setup again. / Details: / the wake task was not registered / (access denied)")
+            , @('uk', "$appName уже працює, / але один крок встановлення не вдався. / Щоб повторити його, запустіть / програму встановлення ще раз. / Подробиці: / the wake task was not registered / (access denied)"))) {
+        Set-Answer "--install --unattended|6|[warning] $appName is installed and runs, but a later step failed: the wake task was not registered (access denied)"
+        Expect "a warning, $($case[0]): exit code" (Invoke-Silent $setup ($silent + "/LANG=$($case[0])" + "/LOG=$root\warning.log")) 0
+        Expect "a warning, $($case[0]): the text" (Read-LogText "$root\warning.log" 'Installed with a warning') $case[1]
+        Expect "a warning, $($case[0]): the entry" (Test-Path -LiteralPath $entry) $true
+    }
+    $null = Read-Calls
+
+    # The uninstall's own sentences; the last Setup was Ukrainian, so its uninstaller is.
+    foreach ($case in @(
+            , @(2, '[needs-admin] made elevated', "$appName не видалено. / Заплановане завдання $appName / може видалити лише адміністратор. / Клацніть файл програми встановлення / правою кнопкою миші, виберіть / «Запуск від імені адміністратора» / і встановіть $appName ще раз. / Потім повторіть видалення.")
+            , @(2, '[other-user] another account', "$appName не видалено. / Видалення запущено не від імені того / облікового запису, з якого / ви ввійшли у Windows. / Увійдіть у запис, для якого встановлено / $appName, і видаліть програму там.")
+            , @(1, '[timed-out] over 5 minutes', "$appName видалено не повністю. / Робота тривала надто довго, / тому її зупинено. / Спробуйте ще раз. Якщо не допоможе, / перезавантажте комп'ютер."))) {
+        Set-Answer "--uninstall|$($case[0])|$($case[1])"
+        $null = Invoke-Silent $uninstaller ($silent + "/LOG=$root\un.log")
+        Expect "the uninstall's reason, $($case[1])" (Read-LogText "$root\un.log" 'Uninstall failed') $case[2]
+    }
+    $null = Read-Calls
 
     Set-Answer '--uninstall|1|the service did not stop'
     Expect 'a failed uninstall: not 0' ((Invoke-Silent $uninstaller) -ne 0) $true
@@ -210,13 +251,38 @@ try {
     Expect 'uninstall: the entry is gone' (Wait-Gone $entry) $true
     Expect 'uninstall: the folder is gone' (Wait-Gone $appDir) $true
 
-    # An installation deleted by hand: the entry can still be removed.
-    $null = Invoke-Silent $setup
-    Remove-Item -LiteralPath "$root\stub\data" -Recurse -Force
+    # Whatever is left of an installation, the exe beside the uninstaller removes it.
+    foreach ($case in @(
+            @{ Name = 'the data folder deleted by hand'; Do = { Remove-Item -LiteralPath "$root\stub\data" -Recurse -Force }; Calls = '--uninstall' }
+            @{ Name = 'only the exe in bin gone'; Do = { [IO.File]::Move("$installedBin\BluettiWatcher.exe", "$installedBin\BluettiWatcherService.exe") }; Calls = '--uninstall' }
+            @{ Name = 'an exe in bin that cannot uninstall'; Do = { [IO.File]::WriteAllText("$installedBin\BluettiWatcher.exe", '2.2.0') }; Calls = '--uninstall' }
+            @{ Name = 'the exe beside the uninstaller gone'; Do = { [IO.File]::Delete($kept) }; Calls = '--uninstall' }
+            @{ Name = 'no exe and no bin'; Do = { [IO.File]::Delete($kept); Remove-Item -LiteralPath $installedBin -Recurse -Force }; Calls = '' })) {
+        $null = Invoke-Silent $setup
+        $null = Read-Calls
+        & $case.Do
+        Expect "uninstall, $($case.Name): exit code" (Invoke-Silent $uninstaller) 0
+        Expect "uninstall, $($case.Name): calls" (Read-Calls) $case.Calls
+        Expect "uninstall, $($case.Name): bin" (Test-Path -LiteralPath $installedBin) $false
+        Expect "uninstall, $($case.Name): the entry is gone" (Wait-Gone $entry) $true
+        $null = Wait-Gone $appDir
+    }
+    $null = Invoke-Silent $setup ($silent + '/LANG=en')
+    [IO.File]::Delete($kept)
+    [IO.File]::Move("$installedBin\BluettiWatcher.exe", "$installedBin\BluettiWatcherService.exe")
+    Expect 'uninstall, both exes gone and the service left: not 0' ((Invoke-Silent $uninstaller ($silent + "/LOG=$root\un.log")) -ne 0) $true
+    Expect 'uninstall, both exes gone and the service left: the reason' (Read-LogText "$root\un.log" 'Uninstall failed') "$appName was not removed. / Some of its files are missing, so nothing was removed. / Install $appName again, then uninstall it."
+    Expect 'uninstall, both exes gone and the service left: the entry stays' (Test-Path -LiteralPath $entry) $true
+
+    # Setup sets no limit of its own: an exe that is ended, by its own limit or in the Task Manager, ends the wait.
+    [IO.File]::WriteAllText("$env:BW_STUB\wait-ms.txt", '60000')
     $null = Read-Calls
-    Expect 'uninstall without the exe: exit code' (Invoke-Silent $uninstaller) 0
-    Expect 'uninstall without the exe: calls' (Read-Calls) ''
-    Expect 'uninstall without the exe: the entry is gone' (Wait-Gone $entry) $true
+    $waiting = Start-Process -FilePath $setup -ArgumentList $silent -WindowStyle Hidden -PassThru
+    for ($i = 0; $i -lt 300 -and -not (Test-Path -LiteralPath "$env:BW_STUB\calls.txt"); $i++) { Start-Sleep -Milliseconds 100 }
+    $exeFolder = Read-Calls -Where
+    Get-Process -Name BluettiWatcher -ErrorAction Ignore | Where-Object { $exeFolder -and $_.Path -eq "$exeFolder\BluettiWatcher.exe" } | Stop-Process -Force
+    Expect 'the exe is ended while Setup waits: exit code' $(if ($waiting.WaitForExit(20000)) { $waiting.ExitCode } else { $waiting.Kill($true); 'still waiting' }) 7
+    [IO.File]::Delete("$env:BW_STUB\wait-ms.txt")
 
     # The stand-in notes every run that has a console window; started directly it has one (hidden here), from Setup never.
     $seen = "$root\stub\console.txt"
