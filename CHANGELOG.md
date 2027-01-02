@@ -6,6 +6,12 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- `PUT /api/update` no longer writes `update-state.json` when updates are off (`updateCheck: false` or `--dry-run`) and answers `409 off`, matching the install and broker endpoints.
+- Self-update task-rights check now accepts `0x1F019F` (matching `install.ps1`), skips inherit-only entries, and honours `AccessDenied` entries in DACL order, avoiding a permanent `task-rights` block.
+- A stale or pre-boot update request whose repair run has to retry (for example while another installer holds `install.lock`) now keeps `unchanged` / `interrupted` instead of marking the unstarted release as failed.
+
 ## [2.2.0] - 2027-01-02
 
 ### Added

@@ -415,7 +415,7 @@ GET. `install` downloads, verifies and installs `latest`, or a higher release th
 admin broker's copy to the running version.
 
 A press that cannot be taken on is 409 `{ "code", "message" }` and is not remembered. Codes: those above, `off` (updates are
-off) and `no-offer` (nothing newer to install). A PUT that could not be saved is 409 `disk`.
+off) and `no-offer` (nothing newer to install). A PUT while updates are off is 409 `off`, and one that could not be saved is 409 `disk`.
 
 ```powershell
 Invoke-RestMethod -Method Put -Uri http://127.0.0.1:18940/api/update -Headers @{ 'X-Station' = '1' } -ContentType 'application/json' -Body '{"auto":true}'

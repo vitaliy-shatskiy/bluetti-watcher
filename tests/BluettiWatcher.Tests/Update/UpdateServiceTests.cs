@@ -409,7 +409,9 @@ public sealed class UpdateServiceTests : IDisposable
         await service.RunAsync(CancellationToken.None).WaitAsync(Bound, TestContext.Current.CancellationToken);   // ends at once
         Assert.Equal(("off", null, false), Seen(service));
         Assert.Null(service.Now().Latest);
-        Assert.Equal(("off", "off"), (service.PressInstall()?.Code, service.PressBroker()?.Code));
+        Assert.Equal(("off", "off", "off"), (service.PressInstall()?.Code, service.PressBroker()?.Code, service.SetAuto(false)?.Code));
+        Assert.True(_desk.State.Auto);
+        Assert.True(service.Now().Auto);
         Assert.Equal((0, 0), (_desk.Requests, _desk.Pwsh.Scripts.Count));
     }
 

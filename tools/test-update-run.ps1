@@ -81,7 +81,7 @@ function Get-WatcherSwapOps {
     $o
 }
 function Sync-WatcherPath { Step-Fake 'flush'; & $script:real['Sync-WatcherPath'] @args }
-function Open-WatcherInstallLock { Step-Fake 'lock'; & $script:real['Open-WatcherInstallLock'] @args }
+function Open-WatcherInstallLock { Step-Fake 'lock'; if ($env:BW_HANG_LOCK) { Start-Sleep -Seconds 600 }; if ($env:BW_LOCK) { return $null }; & $script:real['Open-WatcherInstallLock'] @args }
 function Test-WatcherInstalled { Step-Fake 'installed?'; & $script:real['Test-WatcherInstalled'] @args }
 function Copy-Item { Step-Fake 'copy'; Microsoft.PowerShell.Management\Copy-Item @args }
 function Move-Item { Step-Fake 'move'; Microsoft.PowerShell.Management\Move-Item @args }
@@ -266,6 +266,10 @@ try {
         @{ Name = 'stale'; Runs = @(@{}); Request = @{ requestedAt = (& $ago 11) } }
         @{ Name = 'from the future'; Runs = @(@{}); Request = @{ requestedAt = (& $ago -5) } }
         @{ Name = 'older than the start of Windows'; Runs = @(@{ BW_UPTIME = 30 }); Request = @{ requestedAt = (& $ago 2) } }
+        @{ Name = 'stale, lock held then free'; Runs = @(@{ BW_LOCK = 1 }, @{}); Request = @{ requestedAt = (& $ago 11) } }
+        @{ Name = 'stale, hung during repair'; Runs = @(@{ BW_HANG_LOCK = 1 }, @{}); Args = @('-LimitSec', '3'); Request = @{ requestedAt = (& $ago 11) } }
+        @{ Name = 'stale, cut during repair'; Runs = @(@{ BW_CUT = 4 }, @{}); Request = @{ requestedAt = (& $ago 11) } }
+        @{ Name = 'stale, already installed while locked'; Runs = @(@{ BW_LOCK = 1 }, @{}); Request = @{ requestedAt = (& $ago 11) }; Before = 'param($root, $fake) Copy-Item -LiteralPath "$root\update\2.2.1\pkg\bin\BluettiWatcher.exe" -Destination "$root\bin\BluettiWatcher.exe" -Force' }
         @{ Name = 'bad port'; Runs = @(@{}); Request = @{ port = 0 } }
         @{ Name = 'another version'; Runs = @(@{}); Request = @{ version = '2.2.2' } }
         @{ Name = 'lock held'; Runs = @(@{}); Before = 'param($root, $fake) [IO.File]::Open((Join-Path $root "install.lock"), "OpenOrCreate", "ReadWrite", "None")' }
@@ -316,6 +320,22 @@ try {
         $s = $r[$n][0]
         Check "request ${n}: removed, nothing installed" ((Test-Over $s 1) -and (Test-Verdict $s 'unchanged' 'interrupted') -and $s.Trace -cnotcontains 'move-dir') (Show $s)
     }
+    $s = $r['stale, lock held then free'][0]
+    Check 'stale request, lock held: temporary task stays for the next run' ($s.Code -eq 1 -and $s.Update -and -not $s.Result -and $s.Pending) (Show $s)
+    $s = $r['stale, lock held then free'][1]
+    Check 'stale request, lock freed: still unchanged/interrupted, never repaired' ((Test-Over $s 1) -and (Test-Verdict $s 'unchanged' 'interrupted') -and $s.Trace -cnotcontains 'move-dir') (Show $s)
+    $s = $r['stale, hung during repair'][0]
+    Check 'stale request, hung repair: ended at the limit, temporary task stays' ($s.Code -eq 1 -and $s.Update -and -not $s.Result -and $s.Pending) (Show $s)
+    $s = $r['stale, hung during repair'][1]
+    Check 'stale request, hung repair: next run keeps unchanged/interrupted, never hung' ((Test-Over $s 1) -and (Test-Verdict $s 'unchanged' 'interrupted')) (Show $s)
+    $s = $r['stale, cut during repair'][0]
+    Check 'stale request, cut during repair: the PC was cut after request was moved' ($s.Cut -and -not $s.Request -and $s.Pending) (Show $s)
+    $s = $r['stale, cut during repair'][1]
+    Check 'stale request, cut during repair: next run still reports unchanged/interrupted' ((Test-Over $s 1) -and (Test-Verdict $s 'unchanged' 'interrupted')) (Show $s)
+    $s = $r['stale, already installed while locked'][0]
+    Check 'stale request, already installed while locked: waits while lock is held' ($s.Code -eq 1 -and $s.Update -and -not $s.Result) (Show $s)
+    $s = $r['stale, already installed while locked'][1]
+    Check 'stale request, already installed while locked: next run reports updated' ((Test-Over $s 2) -and (Test-Verdict $s 'updated' $null)) (Show $s)
     $s = $r['bad port'][0]
     Check 'request with a bad port: removed, nothing installed' ((Test-Over $s 1) -and -not $s.Result -and $s.Trace -cnotcontains 'move-dir') (Show $s)
     $s = $r['another version'][0]

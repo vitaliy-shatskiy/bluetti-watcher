@@ -141,7 +141,7 @@ try {
         # One minute ahead: the clock was set back a little since. Further ahead says nothing about its age.
         if ($age.TotalMinutes -gt 10 -or $age.TotalMinutes -lt -1 -or $age -gt (& $ops.Uptime)) {
             Write-UpdateLog "the request of $($request.requestedAt.ToString('u')) to install $version is stale or older than the start of Windows: not installed"
-            $request.outcome = 'unchanged'
+            $request.unstarted = $true
             $request.reason = 'interrupted'
             Save-UpdateFile $runningFile $request
             Remove-Item -LiteralPath $requestFile -Force
@@ -163,7 +163,7 @@ try {
     $code = Invoke-UpdateInstaller $arguments
     if ($null -eq $code) {
         Write-UpdateLog "the installer did not end within $LimitSec s and was ended; the next run repairs"
-        if ($run -and -not $run.outcome) { $run.reason = 'hung'; Save-UpdateFile $runningFile $run }
+        if ($run -and -not $run.outcome -and -not $run.unstarted) { $run.reason = 'hung'; Save-UpdateFile $runningFile $run }
         exit 1
     }
     Write-UpdateLog "the installer ended with exit code $code"
@@ -172,7 +172,7 @@ try {
     $updated = Test-WatcherInstalled -Bin $bin -ReleaseBin (Join-Path $pkg 'bin')
     if ($run -and -not $run.outcome) {
         if ($updated) { $run.outcome = 'updated'; $run.reason = $null; $run.warning = if ($code -ne 0) { 'step-failed' } }
-        elseif (-not $installing) { $run.outcome = 'repaired'; $run.reason ??= 'interrupted' }
+        elseif (-not $installing) { $run.outcome = if ($run.unstarted) { 'unchanged' } else { 'repaired' }; $run.reason ??= 'interrupted' }
         else {
             # 3 and 4: install.ps1 -Unattended, the new version was swapped in and did not stay
             $run.outcome = if ($code -in 3, 4) { 'rolled-back' } else { 'unchanged' }

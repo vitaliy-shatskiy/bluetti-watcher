@@ -65,6 +65,17 @@ internal sealed class UpdateInstaller(StationConfig config, IProcessRunner runne
         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Evaluates a task DACL (<c>$sddl</c>) against the caller's SIDs (<c>$mine</c>) in ACE order: skips inherit-only entries,
+    /// expands generic rights as <c>tools/wake-task.ps1</c> does, respects <c>AccessDenied</c>, and requires <c>0x1F019F</c>
+    /// (Windows Task Scheduler writes both <c>0x1F01FF</c> and <c>0x1F019F</c> for full control).
+    /// </summary>
+    internal static string RightsExpression => string.Join("; ",
+        "$allow = 0L",
+        "$deny = 0L",
+        "foreach ($a in [Security.AccessControl.RawSecurityDescriptor]::new($sddl).DiscretionaryAcl) { if (($a.AceFlags -band 8) -ne 0 -or $mine -cnotcontains $a.SecurityIdentifier.Value) { continue }; $m = ([long][int]$a.AccessMask) -band 0xFFFFFFFFL; if ($m -band 0x10000000L) { $m = $m -bor 0x1F01FFL }; if ($m -band 0x80000000L) { $m = $m -bor 0x120089L }; if ($m -band 0x40000000L) { $m = $m -bor 0x120116L }; if ($m -band 0x20000000L) { $m = $m -bor 0x1200A0L }; if (\"$($a.AceType)\" -eq 'AccessDenied') { $deny = $deny -bor ($m -band (-bnot $allow)) } elseif (\"$($a.AceType)\" -eq 'AccessAllowed') { $allow = $allow -bor ($m -band (-bnot $deny)) } }",
+        "\"rights $(if (($allow -band 0x1F019FL) -eq 0x1F019FL) { 'full' } else { 'no' })\"");
+
+    /// <summary>
     /// One line per finding. The rights are read, never tried: the user needs full control in the task's access list, as
     /// install.ps1 gives it. Only the enabled groups of this process count, so an administrator's unelevated service is judged as a user.
     /// </summary>
@@ -77,9 +88,8 @@ internal sealed class UpdateInstaller(StationConfig config, IProcessRunner runne
         $"$t = $null; try {{ $t = $s.GetFolder('\\').GetTask('{task}') }} catch [IO.FileNotFoundException] {{ 'rights none'; exit 0 }} catch [UnauthorizedAccessException] {{ 'rights no'; exit 0 }}",
         "$id = [Security.Principal.WindowsIdentity]::GetCurrent()",
         "$mine = @($id.User.Value) + @($id.Groups | ForEach-Object Value)",
-        "$mask = 0",
-        "foreach ($a in [Security.AccessControl.RawSecurityDescriptor]::new($t.GetSecurityDescriptor(4)).DiscretionaryAcl) { if (\"$($a.AceType)\" -eq 'AccessAllowed' -and $mine -ccontains $a.SecurityIdentifier.Value) { $mask = $mask -bor $a.AccessMask } }",
-        "\"rights $(if (($mask -band 0x1F01FF) -eq 0x1F01FF -or ($mask -band 0x10000000)) { 'full' } else { 'no' })\"");
+        "$sddl = $t.GetSecurityDescriptor(4)",
+        RightsExpression);
 
     /// <summary>Why this installation cannot update itself, null = it can; <c>Known</c> false = the check itself gave no answer.</summary>
     public async Task<(bool Known, PageNote? Problem)> CheckAsync(CancellationToken ct)

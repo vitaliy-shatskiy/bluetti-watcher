@@ -70,6 +70,18 @@ public sealed class UpdateApiTests : IDisposable
         Assert.Equal((409, """{"code":"busy","message":"an update is already under way"}"""), Ask(updates, "POST", "/api/update/install"));
     }
 
+    [Fact]
+    public void Put_WhenUpdatesOff_Is409Off()
+    {
+        _desk.Config.UpdateCheck = false;
+        _desk.Save(Offered());
+        var updates = _desk.Start();
+        var (status, body) = Ask(updates, "PUT", "/api/update", """{ "auto": false }""");
+        Assert.Equal(409, status);
+        Assert.Contains("""{"code":"off",""", body, StringComparison.Ordinal);
+        Assert.True(_desk.State.Auto);
+    }
+
     [Theory]
     [InlineData("PUT", "/api/update", """{ "auto": 1 }""", 400)]
     [InlineData("PUT", "/api/update", "[true]", 400)]

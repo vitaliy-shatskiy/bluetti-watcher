@@ -165,6 +165,7 @@ internal sealed class UpdateService : IDisposable
     {
         lock (_gate)
         {
+            if (!_enabled) return Off();
             if (Change(s => s with { Auto = on }) is null) return Disk();
             if (!on) _automatic?.Cancel();
         }
