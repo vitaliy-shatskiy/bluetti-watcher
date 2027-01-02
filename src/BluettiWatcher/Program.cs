@@ -62,7 +62,7 @@ using (var endTaskSwitch = new BluettiWatcher.PowerMode.PowerModeSwitch([.. Blue
     if (!config.DryRun && endTaskSwitch.RepointEndTask() is { } repointed) Log(repointed);
 }
 // The wake of a PC hibernated in a cut: armed only with wakeEveryMinutes > 0; turned off at the first reading on mains whatever it says.
-var wake = new WakeKeeper(config, new ScheduledWakeTask(config, runner, Log), store, Log);
+var wake = new WakeKeeper(config, new ScheduledWakeTask(config, new BluettiWatcher.Install.Windows.WindowsScheduledTasks(), Log), store, Log);
 // Under the auto source: Bluetooth first; when it misses, the BLUETTI cloud (design.md §4 Cloud fallback), on whenever its token file exists (read at each poll, so a token made while running counts) unless cloudEnabled is false.
 // The source is read at each poll: bluetooth never calls the cloud, cloud never opens Bluetooth.
 using var cloudHttp = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };

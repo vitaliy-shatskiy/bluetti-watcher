@@ -6,6 +6,7 @@ using BluettiWatcher.Modes;
 using BluettiWatcher.Modes.Broker;
 using BluettiWatcher.Storage;
 using BluettiWatcher.Runtime;
+using BluettiWatcher.Tests.Install;
 using BluettiWatcher.Tests.Modes;
 using static BluettiWatcher.Tests.Fx;
 
@@ -21,6 +22,7 @@ public sealed class StationDryRunTests : IDisposable
     private readonly ManualClock _clock = new(T0);
     private readonly List<string> _real = [];
     private readonly FakeRunner _runner = new();
+    private readonly FakeScheduledTasks _tasks = new();
     private readonly FakeActions _actions = new();
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
@@ -42,7 +44,7 @@ public sealed class StationDryRunTests : IDisposable
             _clock = w._clock;
             var config = w.Config(dry);
             Store = StationStore.For(config);
-            Keeper = new WakeKeeper(config, dry ? new ScheduledWakeTask(config, w._runner, _ => { }) : new FakeWakeTask(w._real), Store, _ => { });
+            Keeper = new WakeKeeper(config, dry ? new ScheduledWakeTask(config, w._tasks, _ => { }) : new FakeWakeTask(w._real), Store, _ => { });
             if (modes)
             {
                 _modes = new ModesEngine(config, new ModuleRegistry([]), ModesStore.For(config), ModeJournal.For(config), new FakeFlagWriter(), _clock, _ => { });
