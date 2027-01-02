@@ -1,56 +1,103 @@
-using System.Globalization;
+using BluettiWatcher.Install.Windows;
 
 namespace BluettiWatcher.Io;
 
 /// <summary>
-/// The task through pwsh's ScheduledTasks module, windowless: <c>Set-ScheduledTask</c> (its trigger time, enabled) and
-/// <c>Disable-ScheduledTask</c>. The task's security, which install.ps1 sets, lets the user change it without elevation.
-/// A task that does not wake the computer is refused, never armed. Dry run: logged, nothing runs.
+/// The task in the Task Scheduler: its trigger time and its enabled flag. The task's security, which the installer sets, lets
+/// the user change it without elevation. A task that does not wake the computer is refused, never armed. Dry run: logged,
+/// nothing is called.
 /// </summary>
-internal sealed class ScheduledWakeTask(StationConfig config, IProcessRunner runner, Action<string> log) : IWakeTask
+/// <remarks>
+/// A scheduler call is synchronous and cannot be cancelled, so each command runs on a thread of its own and the answer is
+/// waited for only so long. A command given up makes no further change once its call returns, and the next one starts only
+/// after it: an arm that hung never turns the wake on behind a later disarm.
+/// </remarks>
+internal sealed class ScheduledWakeTask(StationConfig config, IScheduledTasks tasks, Action<string> log, TimeProvider? time = null) : IWakeTask
 {
-    private static string Quote(string s) => "'" + s.Replace("'", "''", StringComparison.Ordinal) + "'";
-
-    /// <summary>The arm script: the time is an ISO 8601 instant with its offset, the task name quoted; nothing else goes in.</summary>
-    public string ArmScript(DateTimeOffset at) => string.Join("; ",
-        "$ErrorActionPreference = 'Stop'",
-        $"$t = Get-ScheduledTask -TaskPath '\\' -TaskName {Quote(config.WakeTaskName)}",
-        "if (-not $t.Settings.WakeToRun) { throw 'the task does not wake the computer: run install.ps1' }",
-        $"$t.Triggers[0].StartBoundary = {Quote(at.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture))}",
-        "$t.Triggers[0].Enabled = $true",
-        "$t.Settings.Enabled = $true",
-        "$null = Set-ScheduledTask -InputObject $t",
-        $"$b = Get-ScheduledTask -TaskPath '\\' -TaskName {Quote(config.WakeTaskName)}",
-        "\"armed $($b.State) $($b.Triggers[0].StartBoundary)\"");
-
-    public string DisarmScript() => string.Join("; ",
-        "$ErrorActionPreference = 'Stop'",
-        $"$t = Get-ScheduledTask -TaskPath '\\' | Where-Object TaskName -eq {Quote(config.WakeTaskName)}",
-        "if (-not $t) { 'not registered: nothing to turn off'; exit 0 }",
-        "if (\"$($t.State)\" -ne 'Disabled') { $null = Disable-ScheduledTask -InputObject $t }",
-        $"\"disarmed $((Get-ScheduledTask -TaskPath '\\' -TaskName {Quote(config.WakeTaskName)}).State)\"");
-
-    /// <summary>The arm runs right before a hibernation and holds it for at most this long (pwsh and its module start in a few seconds).</summary>
+    /// <summary>The arm runs right before a hibernation and holds it for at most this long.</summary>
     public static readonly TimeSpan ArmTimeout = TimeSpan.FromSeconds(15);
 
+    private const int TimedOutExit = -1;
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Lock _gate = new();
+    private Task _last = Task.CompletedTask;
+
+    private TimeSpan CommandTimeout => TimeSpan.FromSeconds(config.PowerModeTimeoutSec);
+    private TimeSpan BeforeHibernateTimeout => ArmTimeout < CommandTimeout ? ArmTimeout : CommandTimeout;
+
     public Task<WakeTaskResult> ArmAsync(DateTimeOffset at, CancellationToken ct) =>
-        RunAsync($"arm {at:O}", ArmScript(at), ArmTimeout < TimeSpan.FromSeconds(config.PowerModeTimeoutSec) ? ArmTimeout : TimeSpan.FromSeconds(config.PowerModeTimeoutSec), ct);
+        RunAsync($"arm {at:O}", givenUp => Arm(at, givenUp), BeforeHibernateTimeout, ct);
 
     public Task<WakeTaskResult> DisarmAsync(CancellationToken ct, bool beforeHibernate = false) =>
-        RunAsync("disarm", DisarmScript(), beforeHibernate && ArmTimeout < TimeSpan.FromSeconds(config.PowerModeTimeoutSec) ? ArmTimeout : TimeSpan.FromSeconds(config.PowerModeTimeoutSec), ct);
+        RunAsync("disarm", Disarm, beforeHibernate ? BeforeHibernateTimeout : CommandTimeout, ct);
 
-    private async Task<WakeTaskResult> RunAsync(string what, string script, TimeSpan timeout, CancellationToken ct)
+    private WakeTaskResult Arm(DateTimeOffset at, CancellationToken givenUp)
+    {
+        string name = config.WakeTaskName;
+        if (tasks.Read(name) is not { } task) return new WakeTaskResult(false, $"there is no task '{name}': install Bluetti Watcher again");
+        if (!WakeTask.WakesTheComputer(task.Xml)) return new WakeTaskResult(false, "the task does not wake the computer: install Bluetti Watcher again");
+        givenUp.ThrowIfCancellationRequested();
+        tasks.SetTriggerTime(name, at);
+        givenUp.ThrowIfCancellationRequested();
+        tasks.SetEnabled(name, true);
+        var armed = tasks.Read(name);
+        var set = armed is null ? null : WakeTask.TimeOf(armed.Xml);
+        string state = $"{armed?.State} {set:yyyy-MM-dd'T'HH:mm:sszzz}";
+        // The instant, not its text: the scheduler writes it in an offset of its own. It keeps whole seconds.
+        bool right = armed is { Enabled: true } && set is { } s && (s - at).Duration() < TimeSpan.FromSeconds(1);
+        return right ? new WakeTaskResult(true, $"armed {state}") : new WakeTaskResult(false, $"the task did not take the wake time (read back: {state})");
+    }
+
+    private WakeTaskResult Disarm(CancellationToken givenUp)
+    {
+        string name = config.WakeTaskName;
+        if (tasks.Read(name) is not { } task) return new WakeTaskResult(true, "not registered: nothing to turn off");
+        givenUp.ThrowIfCancellationRequested();
+        if (task.Enabled) tasks.SetEnabled(name, false);
+        var left = tasks.Read(name);
+        return left is { Enabled: true } ? new WakeTaskResult(false, "the task is still on") : new WakeTaskResult(true, $"disarmed {left?.State ?? ScheduledTaskState.Disabled}");
+    }
+
+    private async Task<WakeTaskResult> RunAsync(string what, Func<CancellationToken, WakeTaskResult> command, TimeSpan timeout, CancellationToken ct)
     {
         if (config.DryRun)
         {
             log($"dry run, would {what} the wake task {config.WakeTaskName}");
             return new WakeTaskResult(true, "dry run");
         }
-        var r = await runner.RunAsync(config.PwshPath, ["-NoProfile", "-NonInteractive", "-Command", script], timeout, ct);
-        string last;
-        if (r.Lines.Count > 0) last = r.Lines[^1];
-        else last = r.TimedOut ? "timed out" : $"exit {r.ExitCode}";
-        log($"wake task {what} -> exit {r.ExitCode}: {last}");
-        return new WakeTaskResult(r.ExitCode == 0 && !r.TimedOut, last);
+        using var givenUp = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        WakeTaskResult result;
+        int exit;
+        try
+        {
+            result = await Start(command, givenUp.Token).WaitAsync(timeout, _time, ct);
+            exit = result.Ok ? 0 : 1;
+        }
+        catch (TimeoutException) { (result, exit) = (new WakeTaskResult(false, "timed out"), TimedOutExit); }
+        finally { await givenUp.CancelAsync(); }
+        log($"wake task {what} -> exit {exit}: {result.Detail}");
+        return result;
+    }
+
+    private Task<WakeTaskResult> Start(Func<CancellationToken, WakeTaskResult> command, CancellationToken givenUp)
+    {
+        lock (_gate)
+        {
+            var started = AfterAsync(_last, command, givenUp);
+            _last = started;
+            return started;
+        }
+    }
+
+    private async Task<WakeTaskResult> AfterAsync(Task previous, Func<CancellationToken, WakeTaskResult> command, CancellationToken givenUp)
+    {
+        await previous.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return await Task.Factory.StartNew(() =>
+        {
+            givenUp.ThrowIfCancellationRequested();
+            try { return command(givenUp); }
+            catch (Exception e) when (e is not OperationCanceledException) { return new WakeTaskResult(false, TaskAccess.Why(e, config.WakeTaskName)); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 }
