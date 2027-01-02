@@ -1,6 +1,6 @@
 # README media
 
-Every image the READMEs show is made by a script here, on invented demo data, in the dashboard's palette
+Every image the READMEs and the Setup program show is made by a script here, on invented demo data, in the dashboard's palette
 (`src/BluettiWatcher/Web/station.html`). The hero and flow SVGs carry no words, so `README.md` and `README.uk.md` share
 them; the how SVGs and the explainer have words and are made once per language. Redraw an asset only when what it shows changed.
 
@@ -15,6 +15,7 @@ installed Google Chrome; the video scripts need `ffmpeg` on PATH. Every script w
 | `demo.webp`, `demo.mp4` | The real dashboard through a simulated cut | `node record-demo.mjs` (or `npm run demo`) |
 | `screen-uk.png`, `screen-mobile.png`, `setup.png`, `setup-uk.png` | The real dashboard, framed: Ukrainian desktop, English phone; the first-run setup card with one found station, per README language | `node capture-screens.mjs` |
 | `../social-preview.png` | The link card of the repository, uploaded by hand in its Settings | `node social.mjs` |
+| `../../installer/app.ico`, `side-*.png`, `small-*.png` | The icon and the pictures of the Setup program, one per display scaling | `node setup-images.mjs` |
 | `explainer/explainer.webp`, `.mp4`, `explainer/explainer-uk.webp`, `.mp4` | A power cut in six steps (`explainer/explainer.html`) | `node explainer/render.mjs` |
 | `../demos/cli.webp`, `../demos/cli.mp4` | `--help`, `power-mode status` on a demo flag, `--version` | From the repo root: `vhs docs/demos/cli.tape; node docs/media/gif.mjs docs/demos/cli-source.gif --out docs/demos/cli --fps 25` (vhs, ttyd and ffmpeg on PATH, the exe installed) |
 
