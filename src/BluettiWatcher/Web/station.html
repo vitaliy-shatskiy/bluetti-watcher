@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bluetti Watcher</title><link rel="icon" id="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2212%22 fill=%22%23191a1c%22/%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2224%22 fill=%22none%22 stroke=%22%235fad65%22 stroke-width=%227%22/%3E%3C/svg%3E">
 <style>
-:root{--frame:#111214;--bg:#1a1b1e;--raised:#26282c;--line:#2c2e33;--edge:rgba(255,255,255,.06);--text:#e4e6ea;--dim:#8b8e95;--ok:#5fad65;--warn:#e0a53a;--bad:#db5c5c;--accent:#548af7;--load:#548af7;--cut:rgba(224,165,58,.10)}
+:root{--frame:#111214;--bg:#1a1b1e;--raised:#26282c;--line:#2c2e33;--edge:rgba(255,255,255,.06);--text:#e4e6ea;--dim:#8b8e95;--ok:#5fad65;--warn:#e0a53a;--bad:#db5c5c;--accent:#548af7;--load:#548af7;--cut:rgba(224,165,58,.10);--onc:rgba(95,173,101,.08);--offc:rgba(224,165,58,.42)}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--frame);color:var(--text);font:13px/18px "Segoe UI",system-ui,sans-serif;padding:20px}
@@ -89,12 +89,28 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
 .dban svg{width:18px;height:18px}
 .dban.off{background:rgba(224,165,58,.10);border:1px solid rgba(224,165,58,.35);color:#f3c879}
 .dban.ok{background:rgba(95,173,101,.09);border:1px solid rgba(95,173,101,.3);color:#9bd59f}
-.dban span{color:var(--text)}
+.dban span{color:var(--text)}.dban .dside{margin-left:auto}.dside.ok{color:#9bd59f}.dside.bad{color:#ef9191}
 .dq{color:var(--dim);font-size:12px}p.dq{margin:0;font-size:13px;color:var(--text)}
-#dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}
-.dlist{display:grid;gap:6px;font-size:13px}.dlist .dq:not(:first-child){margin-top:6px}.dday{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.dday>.dim{min-width:120px}.dlist.old .dday span{color:var(--dim)}.note a{color:var(--accent)}
-.dfc{margin:-6px 0 14px;font-size:13px}.dfc.ok{color:#9bd59f}.dfc.bad{color:#ef9191}
-.rfm{font-size:12px;color:var(--dim);margin-right:10px}.rfm.ok{color:var(--ok)}.rfm.bad{color:var(--bad)}
+/* the day as 24 hour cells: the fill is the plan (a half-hour outage fills its half), the stripes over it are what happened */
+#dtekQueue{margin:0 0 0 12px;color:var(--text)}#dtekTabs{margin-right:12px}#dtekTabs button:disabled{cursor:default;opacity:.5}#dtekTabs button:disabled:hover{color:var(--dim)}
+.dgrid{display:grid;grid-template-columns:repeat(12,1fr);gap:6px}
+.dgrid .c{height:58px;border-radius:9px;border:1px solid var(--edge);background:var(--onc);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:12px;font-variant-numeric:tabular-nums;color:#b9c6ba;transition:transform .15s,border-color .15s;position:relative;overflow:hidden}
+.dgrid .c>span,.dgrid .c>svg{position:relative;z-index:1}
+.dgrid .c .fact{position:absolute;inset:0;pointer-events:none}
+.fact.on{background:repeating-linear-gradient(135deg,rgba(95,173,101,.6) 0 2px,transparent 2px 7px)}
+.fact.off{background:repeating-linear-gradient(135deg,rgba(219,92,92,.65) 0 2px,transparent 2px 7px)}
+.fact.nd{background:repeating-linear-gradient(135deg,rgba(139,142,149,.45) 0 2px,transparent 2px 7px)}
+.dgrid .c svg{width:14px;height:14px;color:#6fbf75}
+.dgrid .c:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.18)}
+.dgrid .c.off{background:var(--offc);border-color:rgba(224,165,58,.55);color:#ffe2a8}
+.dgrid .c.off svg{color:#ffd27a}
+.dgrid .c.nd{background:repeating-linear-gradient(135deg,rgba(139,142,149,.12) 0 2px,transparent 2px 7px);color:var(--dim)}
+.dgrid .c.now{outline:2px solid var(--text);outline-offset:2px}
+.dgrid .c.now.off{animation:glow 2s ease-in-out infinite}
+.dlegend{display:flex;gap:6px 18px;flex-wrap:wrap;margin-top:12px;color:var(--dim);font-size:12px}.dlegend b{display:inline-block;width:16px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:6px}.dsite{float:right;margin-top:14px;font-size:12px;color:var(--accent)}
+#dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}#dtekBody .rowbar{align-items:baseline}#dtekNote:empty{display:none}.ts{display:flex;flex-wrap:wrap;gap:2px 16px;font-variant-numeric:tabular-nums}
+
+.rfm{font-size:12px;color:var(--dim);margin-right:10px}.rfm.ok{color:var(--ok)}.rfm.bad{color:var(--bad)}.rfm:empty{margin:0}
 .ib{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;margin-left:6px;border-radius:6px;color:var(--dim)}.ib:hover{background:var(--raised);color:var(--text)}.ib:focus-visible{outline:2px solid var(--accent)}.ib:disabled{cursor:default}.ib svg{width:16px;height:16px}.ib[aria-busy="true"] svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .ofm{margin-top:12px;max-width:520px;font-size:13px}.ofm form+form{margin-top:12px}.ofm label{display:block;margin-bottom:6px}.ofr{display:flex;gap:8px;align-items:center}.ofr input{flex:1;min-width:0;min-height:24px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--text);font:inherit;font-size:12px}.ofr input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -112,6 +128,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 @keyframes breathe{0%,100%{box-shadow:0 0 0 0 currentColor}50%{box-shadow:0 0 0 4px transparent}}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 rgba(224,165,58,.0)}50%{box-shadow:0 0 12px 2px rgba(224,165,58,.55)}}
 main>*{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
 main>*{animation-delay:calc((min(sibling-index(),6) - 1) * .06s)}
 .top>.card,.tiles>.card{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
@@ -248,12 +265,14 @@ body.down #gridChip,body.down .top{filter:grayscale(1);opacity:.55}
 /* wide monitors (2K): a wider page, the same layout */
 @media(min-width:1800px){main{max-width:1560px}body{padding:28px}.top{grid-template-columns:360px 1fr}.ring svg{width:280px;height:280px}.ring .pct{font-size:64px;line-height:68px}.v{font-size:34px;line-height:42px}}
 @media(min-width:2200px){html{zoom:1.15}}
-@media(max-width:900px){.head{grid-template-columns:minmax(0,1fr);grid-template-areas:"brand" "chips" "mode"}.top{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}.modebox{grid-template-columns:auto 1fr;justify-content:start}#modeSeg,.modebox .mline{justify-self:start}.modebox .cl{text-align:left}.modebox .hint{text-align:left}.modebox .mline{justify-content:flex-start}}
+@media(max-width:900px){.head{grid-template-columns:minmax(0,1fr);grid-template-areas:"brand" "chips" "mode"}.top{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}.modebox{grid-template-columns:auto 1fr;justify-content:start}#modeSeg,.modebox .mline{justify-self:start}.modebox .cl{text-align:left}.modebox .hint{text-align:left}.modebox .mline{justify-content:flex-start}.dgrid{grid-template-columns:repeat(6,1fr)}}
+/* the outage card in a narrow window: the title, the state and the check in one row, the days and the queue in the next */
+@media(max-width:760px){#dtekCard .bar{display:grid;grid-template-columns:1fr auto auto;align-items:center}#dtekCard .bar>span[style]{display:none}#dtekTabs{grid-area:2/1;justify-self:start;margin:10px 0 0}#dtekQueue{grid-area:2/2/3/4;justify-self:end;margin:10px 6px 0 0}#dtekRefreshMsg{grid-area:3/1/4/4;margin:8px 0 0}#dtekRefreshMsg:empty{margin:0}#dtekChip{grid-area:1/2}#dtekRefresh{grid-area:1/3}}
 /* phones */
 @media(max-width:600px){body{padding:10px}main{gap:8px}.brand h1 .model{display:block}#title .model{margin-left:0}.card{padding:14px;border-radius:12px}.tiles{gap:8px}.v{font-size:24px;line-height:30px}.v small{font-size:12px;margin:0 4px 0 2px}
   .ring svg{width:200px;height:200px}.ring .pct{font-size:46px;line-height:50px}
   #modeSeg button,#planSeg button{padding:0 6px}#modeMore{padding:0 6px;max-width:90px}
-  .dban b{font-size:14px}
+  .dgrid{gap:4px}.dgrid .c{height:48px;font-size:11px;gap:3px}.dban .dside{margin-left:0}.dban b{font-size:14px}
   #dtekBody .rowbar{grid-template-columns:1fr!important;gap:0;margin-bottom:6px}
   .ring svg{width:220px;height:220px}.ring .wh{font-size:11px;line-height:15px}.ring{padding:12px}
   td,th{padding:6px 4px;font-size:11px;white-space:normal}.bar{flex-wrap:wrap}}
@@ -282,8 +301,8 @@ body.down #gridChip,body.down .top{filter:grayscale(1);opacity:.55}
   </div>
 </div>
 
-<div class="card" id="dtekCard" hidden><div class="bar"><h2 style="margin:0" data-i18n="dtekTitle"></h2><span style="flex:1"></span><span class="rfm" id="dtekRefreshMsg" role="status" aria-live="polite"></span><span class="chip" id="dtekChip"><i></i><span></span></span><button type="button" class="ib" id="dtekRefresh" hidden data-i18n-aria="outageRefresh" data-i18n-title="outageRefresh"></button></div>
-  <div id="dtekPill" style="margin-top:10px"></div><div id="dtekGrid"></div><details id="dtekMore"><summary data-i18n="dtekDetails"></summary><div id="dtekBody"></div></details><div class="note" id="dtekNote"></div></div>
+<div class="card" id="dtekCard" hidden><div class="bar"><h2 style="margin:0" data-i18n="dtekTitle"></h2><span class="dq" id="dtekQueue"></span><span style="flex:1"></span><span id="dtekTabs"></span><span class="rfm" id="dtekRefreshMsg" role="status" aria-live="polite"></span><span class="chip" id="dtekChip"><i></i><span></span></span><button type="button" class="ib" id="dtekRefresh" hidden data-i18n-aria="outageRefresh" data-i18n-title="outageRefresh"></button></div>
+  <div id="dtekPill"></div><div id="dtekGrid"></div><details id="dtekMore"><summary data-i18n="dtekDetails"></summary><div id="dtekBody"></div></details><div class="note" id="dtekNote"></div></div>
 
 <div class="card">
   <div class="bar"><h2 style="margin:0" data-i18n="batteryAndLoad"></h2><span style="flex:1"></span>
@@ -763,16 +782,17 @@ en: {
   dtekNone: "no schedule",
   dtekNotInForce: "schedule not in force",
   dtekMayNotHold: "schedule may not hold",
-  originManual: "manual",
+  originManual: "set by hand",
   originSingle: "the only one",
   originDetected: "detected by two cuts",
   originRefuted: "manual refuted by two cuts",
   cutsAgainst: "cuts against it: {n}",
   queue: "Queue",
-  yourQueue: "Your queue {q}",
+  yourQueue: "Queue {q}",
   notFixed: "not fixed yet",
   schedule: "Schedule",
-  scheduleLine: "DTEK update {u}, checked {c}, source {s}",
+  scheduleLine: "DTEK update {u}, checked {c}",
+  scheduleChecked: "checked {c}",
   none: "none",
   sources: "Sources",
   sourcesLine: "schedule file {d}, site {s}",
@@ -793,9 +813,9 @@ en: {
   plan: "Plan",
   planChanged: "plan changes during this cut: {n}",
   pastCuts: "Past cuts",
-  backOnTime: "usually back at the planned time (last {k} cuts)",
-  backAfter: "usually back {n} min after the plan (last {k} cuts)",
-  backBefore: "usually back {n} min before the plan (last {k} cuts)",
+  backOnTime: "power usually comes back at the planned time",
+  backAfter: "power usually comes back {n} min after the plan",
+  backBefore: "power usually comes back {n} min before the plan",
   siteSays: "The site says",
   outage: "outage",
   fromX: "from {x}",
@@ -815,6 +835,13 @@ en: {
   dtekBannerOff: "Scheduled outage now",
   dtekFromTo: "{a}–{b}",
   dtekCutUntil: "outage until {b}",
+  dtekPowerOn: "power on by the schedule",
+  dtekMaybe: "possible outage",
+  dtekWasOn: "power was on",
+  dtekWasOff: "power was off",
+  dtekCutsToday: "Outages today",
+  dtekCutsTomorrow: "Outages tomorrow",
+  dtekFact: "{a}–{b} {w}",
   dtekDetails: "Details",
   dtekOnUntil: "Power on until {at}",
   dtekBackEarly: "Power is back before the schedule",
@@ -828,12 +855,11 @@ en: {
   dtekOldNoCuts: "The old schedule has no more outages",
   dtekPlanNext: "The schedule has an outage {a}–{b}",
   dtekMayNotHoldWhy: "An accident or emergency outages are reported, so the schedule may not be in force.",
-  dtekLastPlan: "Last schedule",
   dtekStaleWhy: "The schedule may not be updated because of emergency outages: it is not in force then.",
-  dtekSiteLink: "Check on the DTEK site",
+  dtekSiteLink: "DTEK site",
   dtekBatteryTo: "The battery lasts until about {at}",
-  dtekTodayDay: "Today {d}",
-  dtekTomorrowDay: "Tomorrow {d}",
+  dtekTodayDay: "Today",
+  dtekTomorrowDay: "Tomorrow",
   legendPlanned: "planned outage",
   forecastLasts: "The battery lasts until {at}, about {p}% left",
   forecastNotLasts: "The battery will not last until {at}",
@@ -1445,16 +1471,17 @@ uk: {
   dtekNone: "графіка немає",
   dtekNotInForce: "графік не діє",
   dtekMayNotHold: "графік може не діяти",
-  originManual: "вручну",
+  originManual: "задана вручну",
   originSingle: "єдина",
   originDetected: "визначена за двома відключеннями",
   originRefuted: "задана вручну, спростована двома відключеннями",
   cutsAgainst: "відключень проти: {n}",
   queue: "Черга",
-  yourQueue: "Ваша черга {q}",
+  yourQueue: "Черга {q}",
   notFixed: "ще не визначена",
   schedule: "Графік",
-  scheduleLine: "оновлення ДТЕК {u}, перевірено {c}, джерело {s}",
+  scheduleLine: "оновлення ДТЕК {u}, перевірено {c}",
+  scheduleChecked: "перевірено {c}",
   none: "немає",
   sources: "Джерела",
   sourcesLine: "файл графіка {d}, сайт {s}",
@@ -1475,9 +1502,9 @@ uk: {
   plan: "Графік",
   planChanged: "змін графіка за це відключення: {n}",
   pastCuts: "Минулі відключення",
-  backOnTime: "світло зазвичай повертається за графіком (останніх відключень: {k})",
-  backAfter: "світло зазвичай повертається на {n} хв пізніше графіка (останніх відключень: {k})",
-  backBefore: "світло зазвичай повертається на {n} хв раніше графіка (останніх відключень: {k})",
+  backOnTime: "світло зазвичай повертається за графіком",
+  backAfter: "світло зазвичай повертається на {n} хв пізніше графіка",
+  backBefore: "світло зазвичай повертається на {n} хв раніше графіка",
   siteSays: "Сайт повідомляє",
   outage: "відключення",
   fromX: "з {x}",
@@ -1497,6 +1524,13 @@ uk: {
   dtekBannerOff: "Світла немає за графіком",
   dtekFromTo: "{a}–{b}",
   dtekCutUntil: "відключення до {b}",
+  dtekPowerOn: "світло за графіком є",
+  dtekMaybe: "можливе відключення",
+  dtekWasOn: "світло було",
+  dtekWasOff: "світла не було",
+  dtekCutsToday: "Відключення сьогодні",
+  dtekCutsTomorrow: "Відключення завтра",
+  dtekFact: "{a}–{b} {w}",
   dtekDetails: "Подробиці",
   dtekOnUntil: "Світло є до {at}",
   dtekBackEarly: "Світло є раніше графіка",
@@ -1510,12 +1544,11 @@ uk: {
   dtekOldNoCuts: "У старому графіку відключень більше немає",
   dtekPlanNext: "За графіком відключення {a}–{b}",
   dtekMayNotHoldWhy: "Є повідомлення про аварію або екстрені відключення, тому графік може не діяти.",
-  dtekLastPlan: "Останній графік",
   dtekStaleWhy: "Графік може не оновлюватися через екстрені відключення: тоді він не діє.",
-  dtekSiteLink: "Перевірити на сайті ДТЕК",
+  dtekSiteLink: "Сайт ДТЕК",
   dtekBatteryTo: "Батареї вистачить приблизно до {at}",
-  dtekTodayDay: "Сьогодні {d}",
-  dtekTomorrowDay: "Завтра {d}",
+  dtekTodayDay: "Сьогодні",
+  dtekTomorrowDay: "Завтра",
   legendPlanned: "відключення за графіком",
   forecastLasts: "Батареї вистачить до {at}, залишиться близько {p}%",
   forecastNotLasts: "Батареї не вистачить до {at}",
@@ -2146,8 +2179,22 @@ function kyivOffsetDiffers(ms) {
   } catch (e) { return false; }
 }
 
+// What the station saw in each minute of today up to now: 'on' (mains), 'off' (battery) or 'nd' (no accepted reading within 10 minutes,
+// or one that cannot tell mains).
+// `day0` = the start of today's first minute in ms. A reading holds until the next one, or for one minute before a longer silence.
+function factMinutes(rows, day0, upto) {
+  const m = new Array(Math.max(0, upto)).fill('nd'), gap = 10 * 60000, end = day0 + upto * 60000, ok = rows.filter((r) => r.soc !== null);
+  for (let i = 0; i < ok.length; i++) {
+    const at = Date.parse(ok[i].at), next = i + 1 < ok.length ? Date.parse(ok[i + 1].at) : Date.now();
+    if (next <= day0 || at >= end) continue;
+    const to = next - at <= gap ? next : at + 60000, st = ok[i].mains == null ? 'nd' : ok[i].mains ? 'on' : 'off';
+    for (let k = Math.max(0, Math.floor((at - day0) / 60000)); k < Math.min(upto, Math.ceil((to - day0) / 60000)); k++) m[k] = st;
+  }
+  return m;
+}
 // DTEK Watcher: the planned outages of the house's queue, as the service read them. Every text of the site is escaped.
-function renderDtek(w, th, mainsOn) {
+// `hist` = the history rows, for what really happened in the hours already past.
+function renderDtek(w, th, mainsOn, hist) {
   const card = $('dtekCard');
   card.hidden = !w || w.state === 'off';
   if (card.hidden) return;
@@ -2185,11 +2232,13 @@ function renderDtek(w, th, mainsOn) {
   const mine = missing.length ? '' : w.queue || (shown.length === 1 ? shown[0].queue : '');
   // Details says only what the card does not say above it: a queue named there is not named again, only where it came from
   const originText = [origin, doubt].filter(Boolean).join(', ');
-  let s = w.queue && mine ? (originText ? row(t('queue'), esc(originText)) : '') : row(t('queue'), w.queue ? `${esc(qd(w.queue))} <span class="dim">(${esc(originText)})</span>`
+  let s = w.queue && mine ? (doubt || !['manual', undefined].includes(w.queueOrigin) && w.queueSource !== 'single' ? row(t('queue'), esc(originText)) : '') : row(t('queue'), w.queue ? `${esc(qd(w.queue))} <span class="dim">(${esc(originText)})</span>`
     : w.queues.length ? `${esc(w.queues.map(qd).join(', '))} <span class="dim">(${esc([t('notFixed'), origin].filter(Boolean).join(', '))})</span>` : `<span class="dim">${t('unknown')}</span>`);
   const checked = w.checkedAt || w.collectedAt;
-  if (w.update || checked) s += row(t('schedule'), t('scheduleLine', { u: w.update ? esc(siteAt(w.update)) : t('unknown'), c: checked ? dmy(checked) + ' ' + hm(checked) : t('unknown'), s: esc(w.source ? val(w.source) : t('none')) }));
-  s += row(t('sources'), t('sourcesLine', { d: esc(val(w.datasetState)), s: esc(val(w.siteState)) }));
+  const checkedAt = checked ? at(checked) : t('unknown');
+  if (w.update || checked) s += row(t('schedule'), w.update ? t('scheduleLine', { u: esc(siteAt(w.update)), c: checkedAt }) : t('scheduleChecked', { c: checkedAt }));
+  const fine = (x) => !x || x === 'ok' || x === 'off';
+  if (!fine(w.datasetState) || !fine(w.siteState)) s += row(t('sources'), t('sourcesLine', { d: esc(val(w.datasetState)), s: esc(val(w.siteState)) }));
   // a set of queues: its planned outage is the union, and each interval says which of its queues it came from
   const isSet = (w.queueSet || []).length > 1;
   const nextFrom = isSet ? esc(qd((w.nextQueues || []).join('+'))) : esc(qd(w.nextQueue));
@@ -2209,22 +2258,10 @@ function renderDtek(w, th, mainsOn) {
   } else if (w.batteryLasts && !(doubtful && !w.return) && !(offNow && mainsOn !== true && w.return && Date.parse(w.return) === Date.parse(w.nextEnd))) s += row(t('expectedReturn'), (w.return ? `${dmy(w.return)} ${hm(w.return)}` : `<span class="dim">${t('unknown')}</span>`) + lastsText);
   if (w.planChanges >= 1) s += row(t('plan'), `<span class="warn">${t('planChanged', { n: Number(w.planChanges) })}</span>`);
   if (w.lateBackMin !== null && w.lateBackMin !== undefined && w.lateCuts >= 3) {
-    const n = Number(w.lateBackMin), k = Number(w.lateCuts);
-    s += row(t('pastCuts'), n === 0 ? t('backOnTime', { k }) : t(n > 0 ? 'backAfter' : 'backBefore', { n: Math.abs(n), k }));
+    const n = Number(w.lateBackMin);
+    s += row(t('pastCuts'), n === 0 ? t('backOnTime') : t(n > 0 ? 'backAfter' : 'backBefore', { n: Math.abs(n) }));
   }
   if (w.outageKind || w.outageEnd) s += row(t('siteSays'), `${esc(w.outageKind || t('outage'))}${w.outageStart ? ' ' + t('fromX', { x: esc(siteAt(w.outageStart)) }) : ''}${w.outageEnd ? ' ' + t('untilAt', { at: esc(siteAt(w.outageEnd)) }) : ''}`);
-  // the days of a shown queue stand above; here only what the list does not say: which queue of a set each interval came from,
-  // the hours the schedule calls possible or unknown (the list draws outages alone), the day of a queue the list
-  // calls not held, and the queues not shown
-  for (const q of w.windows) {
-    // a set's rows: the day alone as the label (the queue row names the set), the union with where each interval came from
-    const set = String(q.queue).includes('+');
-    const label = (day) => (set ? day : `${qd(q.queue)}, ${day}`);
-    const from = (day) => { const parts = (q.intervals || []).filter((i) => kyivDmy(i.start) === day).map((i) => `${kyivHm(i.start)}-${kyivHm(i.end)}: ${qd(i.queues.join('+'))}`); return set && parts.length ? ` <span class="dim">(${esc(parts.join(', '))})</span>` : ''; };
-    for (const [day, text] of [[w.today, q.today], [w.tomorrow, q.tomorrow]]) {
-      if (!shown.includes(q) || from(day) || /possible|unknown/.test(text) || (text && missing.includes(q))) s += row(label(day), esc(text || t('noData')) + from(day) + kyivTag);
-    }
-  }
   // The banner: no power by the schedule until the outage ends, or power on until the next one; whether the battery lasts.
   const icoOn = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5 4 9h3.5L6.5 14.5 12 7H8.5z" fill="currentColor"/></svg>';
   const icoOff = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1.5 4 9h3.5L6.5 14.5 12 7H8.5z" fill="currentColor" opacity=".55"/><path d="M2.5 2.5l11 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
@@ -2235,53 +2272,91 @@ function renderDtek(w, th, mainsOn) {
   // the page cannot tell planned from unplanned, so it says only that the house is on battery
   const known = w.state !== 'none' && w.windows.length > 0;
   const off = (title, sub) => `<div class="dban off"><b>${icoOff}${t(title)}</b>${sub ? `<span>${t(sub)}</span>` : ''}</div>`;
-  const unknown = w.return ? '' : 'dtekReturnUnknown';   // the site itself may have given the end of the running outage
   const inCut = mainsOn === false || (w.overdue && mainsOn !== true);   // overdue = the service counts a cut as running
+  const batteryTo = doubtful && inCut && !w.return && w.batteryUntil;
+  const unknown = w.return || batteryTo ? '' : 'dtekReturnUnknown';   // the site itself may have given the end of the running outage
   const unsure = emergency ? off('dtekEmergency', mainsOn === false ? unknown : mainsOn === true ? 'dtekEmergencyOn' : '')
     : !doubtful || queueInBanner ? ''
     : inCut ? off('dtekNoPower', unknown) : offNow && mainsOn !== true ? off('dtekBannerOff', unknown)
     : `<div class="dban"><b>${w.nextStart ? t(w.state === 'stale' ? 'dtekOldNext' : 'dtekPlanNext', { a: at(w.nextStart), b: endAt(w.nextStart, w.nextEnd) }) : t(w.state === 'stale' ? 'dtekOldNoCuts' : 'dtekNoCuts')}</b></div>`;
-  $('dtekPill').innerHTML = (mine ? `<p class="dq">${t('yourQueue', { q: esc(qd(mine)) })}</p>` : '') + (unsure ? unsure : mainsOn === true && offNow ? `<div class="dban ok"><b>${icoOn}${t('dtekBackEarly')}</b><span>${t('dtekPlannedUntil', { at: at(w.nextEnd) })}</span></div>`
+  $('dtekQueue').textContent = mine ? t('yourQueue', { q: qd(mine) }) : '';
+  const banner = (unsure ? unsure : mainsOn === true && offNow ? `<div class="dban ok"><b>${icoOn}${t('dtekBackEarly')}</b><span>${t('dtekPlannedUntil', { at: at(w.nextEnd) })}</span></div>`
     : mainsOn !== true && !offNow && w.overdue ? `<div class="dban off"><b>${icoOff}${t('dtekBannerOff')}</b><span class="bad">${t('overdueBy', { n: Number(w.overdueMin) })}</span>${lastsHtml}</div>`
     : mainsOn === false && !offNow ? `<div class="dban off"><b>${icoOff}${t(known ? 'dtekUnplanned' : 'gridOff')}</b>${lastsHtml}</div>`
     : !w.nextStart ? (queueInBanner ? `<div class="dban">${missing.map((q) => `<b class="dim">${notHeld(q)}</b>`).join('')}</div>` : w.state !== 'none' && w.windows.length ? `<div class="dban ok"><b>${icoOn}${t('dtekNoCuts')}</b></div>` : '')
     : offNow ? `<div class="dban off"><b>${icoOff}${t('dtekBannerOff')}</b><span>${t('dtekFromTo', { a: at(w.nextStart), b: at(w.nextEnd) })}</span>${lastsHtml}</div>`
     : `<div class="dban ok"><b>${icoOn}${t('dtekOnUntil', { at: at(w.nextStart) })}</b><span>${t('dtekCutUntil', { b: endAt(w.nextStart, w.nextEnd) })}</span></div>`);
-  // under an outage banner (planned or not): the charge expected at the return
-  if (fcAt) {
-    $('dtekPill').innerHTML += `<div class="dfc ${w.batteryLasts === 'yes' ? 'ok' : 'bad'}">${w.batteryLasts === 'yes' ? t('forecastLasts', { at: at(fcAt), p: Number(w.socAtReturn) }) : t('forecastNotLasts', { at: at(fcAt) })}</div>`;
-  }
-  else if (unsure && inCut && !w.return && w.batteryUntil) {
-    $('dtekPill').innerHTML += `<div class="dfc">${t('dtekBatteryTo', { at: at(w.batteryUntil) })}${th && th.hibernateAt !== undefined ? ` (${t('hibernateAt', { p: Number(th.hibernateAt) })})` : ''}</div>`;
-  }
-  const ymd = (day) => day.split('.').reverse().join('');
+  // at the right end of an outage banner: the charge expected at the return, or until when the battery lasts
+  const side = fcAt ? `<span class="dside ${w.batteryLasts === 'yes' ? 'ok' : 'bad'}">${w.batteryLasts === 'yes' ? t('forecastLasts', { at: at(fcAt), p: Number(w.socAtReturn) }) : t('forecastNotLasts', { at: at(fcAt) })}</span>`
+    : unsure && batteryTo ? `<span class="dside">${t('dtekBatteryTo', { at: at(w.batteryUntil) })}</span>` : '';
+  $('dtekPill').innerHTML = side ? banner.replace(/<\/div>$/, `${side}</div>`) : banner;  const ymd = (day) => day.split('.').reverse().join('');
   const minOf = (iso, day) => { const d = ymd(kyivDmy(iso)), k = ymd(day); if (d < k) return 0; if (d > k) return 1440; const [h, m] = kyivHm(iso).split(':').map(Number); return h * 60 + m; };
-  // on top: per shown queue, today's and tomorrow's outage windows as times (Kyiv)
+  const spansOf = (q, day) => (q.intervals || []).map((i) => [minOf(i.start, day), minOf(i.end, day)]).filter(([a, b]) => b > a);
+  // the hours a day's text calls possible or unknown: the intervals hold the outages alone
+  const marksOf = (text) => [...String(text || '').matchAll(/(possible|unknown) (\d\d):(\d\d)-(\d\d):(\d\d)/g)].map((m) => [m[2] * 60 + +m[3], m[4] * 60 + +m[5] || 1440, m[1]]);
   const clock = (k) => (k >= 1440 ? '24:00' : `${pad(Math.floor(k / 60))}:${pad(k % 60)}`);
-  const dayRow = (q, d, text, label) => {
-    const spans = (q.intervals || []).map((i) => [minOf(i.start, d), minOf(i.end, d)]).filter(([a, b]) => b > a);
-    const items = !text ? `<span class="dim">${t('noData')}</span>` : spans.length ? spans.map(([a, b]) => `<span>${t('dtekFromTo', { a: clock(a), b: clock(b) })}</span>`).join('') : `<span>${t('outageDayNone')}</span>`;
-    return `<div class="dday"><span class="dim">${label}</span>${items}</div>`;
+  // what the station saw today up to now, a state per minute, and its stretches of one state
+  const kyivNow = new Date(nowMs).toISOString(), nowDay = kyivDmy(kyivNow), nowMin = minOf(kyivNow, nowDay);
+  const fact = w.today === nowDay && nowMin > 0 && hist && hist.length ? factMinutes(hist, nowMs - nowMs % 60000 - nowMin * 60000, nowMin) : null;
+  const word = { on: t('dtekWasOn'), off: t('dtekWasOff'), nd: t('noData'), possible: t('dtekMaybe'), unknown: t('noData') };
+  const stretches = (from, to) => { const r = []; for (let k = from, j; k < to; k = j) { j = k; while (j < to && fact[j] === fact[k]) j++; r.push([k, j, fact[k]]); } return r; };
+  // The grid: 24 hour cells in Kyiv time of the day picked. The plan fills a cell, what happened is the stripes over it; with no schedule
+  // the stripes alone are left. Tomorrow opens once the schedule holds it.
+  const plans = shown.length ? shown : [{ queue: w.queue || '', today: '', tomorrow: '', intervals: [] }];
+  const hasTomorrow = plans.some((q) => q.tomorrow), next = dtekDay === 'tomorrow' && hasTomorrow, day = next ? w.tomorrow : w.today;
+  const planned = plans.some((q) => (next ? q.tomorrow : q.today));
+  const cell = (q, h) => {
+    const a0 = h * 60, b0 = a0 + 60, text = next ? q.tomorrow : q.today, pc = (k) => `${((k - a0) / 0.6).toFixed(2)}%`;
+    const cover = spansOf(q, day).map(([a, b]) => [Math.max(a, a0), Math.min(b, b0)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+    const full = cover.length === 1 && cover[0][0] === a0 && cover[0][1] === b0;
+    const fill = text && cover.length && !full ? ` style="background:linear-gradient(90deg,${cover.map(([a, b]) => `transparent ${pc(a)},var(--offc) ${pc(a)} ${pc(b)},transparent ${pc(b)}`).join(',')}),var(--onc)"` : '';
+    const past = fact && !next && a0 < nowMin ? stretches(a0, Math.min(b0, nowMin)) : [];
+    const cls = ['c', text ? '' : 'nd', cover.length ? 'off' : '', day === nowDay && nowMin >= a0 && nowMin < b0 ? 'now' : ''].filter(Boolean).join(' ');
+    const tip = [`${clock(a0)}–${clock(b0)}`, ...(cover.length ? cover.map(([a, b]) => t('dtekFact', { a: clock(a), b: clock(b), w: t('legendPlanned') })) : text ? [t('dtekPowerOn')] : []),
+      ...past.map(([a, b, x]) => t('dtekFact', { a: clock(a), b: clock(b), w: word[x] }))].map(esc).join('&#10;');
+    // every stretch spans the whole cell and is clipped to its minutes, so the stripes run on across stretches
+    const over = past.map(([a, b, x]) => `<i class="fact ${x}" style="clip-path:inset(0 ${((b0 - b) / 0.6).toFixed(2)}% 0 ${pc(a)})"></i>`).join('');
+    return `<div class="${cls}"${fill} role="img" aria-label="${tip}" title="${tip}">${over}<span>${pad(h)}–${pad(h + 1)}</span>${!text ? '' : cover.length ? icoOff : icoOn}</div>`;
   };
-  // a queue the schedule does not hold: one line naming it, unless the banner says it
-  const list = shown.map((q) => (missing.includes(q) ? (queueInBanner ? '' : `<div class="dday"><span class="dim">${notHeld(q)}</span></div>`)
-    : (shown.length > 1 ? `<div class="dq">${t('queue')} ${esc(qd(q.queue))}</div>` : '')
-    + dayRow(q, w.today, q.today, t('dtekTodayDay', { d: esc(w.today.slice(0, 5)) })) + dayRow(q, w.tomorrow, q.tomorrow, t('dtekTomorrowDay', { d: esc(w.tomorrow.slice(0, 5)) })))).join('');
-  const link = doubtful && w.siteUrl ? ` <a href="${esc(w.siteUrl)}" target="_blank" rel="noopener noreferrer">${t('dtekSiteLink')}</a>` : '';
-  const why = !doubtful || emergency ? '' : t(maybe ? 'dtekMayNotHoldWhy' : 'dtekStaleWhy');
-  $('dtekGrid').innerHTML = (list ? `<div class="dlist${doubtful ? ' old' : ''}">${doubtful ? `<div>${t('dtekLastPlan')}</div>` : ''}${list}${kyivTag ? `<div>${kyivTag}</div>` : ''}</div>` : '') + (why || link ? `<div class="note">${why}${link}</div>` : '');
-  $('dtekBody').innerHTML = s;
-  $('dtekNote').textContent = notesText(w.notes, w.note);
+  const tab = (key, label, has) => `<button type="button" data-day="${key}" aria-pressed="${(key === 'tomorrow') === next}"${has ? '' : ` disabled title="${t('noData')}"`}>${label}</button>`;
+  const link = doubtful && w.siteUrl ? `<a class="dsite" href="${esc(w.siteUrl)}" target="_blank" rel="noopener noreferrer">${t('dtekSiteLink')}</a>` : '';
+  const swatch = (css, text) => `<span><b style="background:${css}"></b>${text}</span>`, stripes = (rgb) => `repeating-linear-gradient(135deg,rgba(${rgb}) 0 2px,transparent 2px 5px)`;
+  // a queue the schedule does not hold: one line naming it, unless the banner says it; its cells keep what happened
+  const title = (q) => (missing.includes(q) ? (queueInBanner ? '' : notHeld(q)) : plans.length > 1 ? `${t('queue')} ${esc(qd(q.queue))}` : '');
+  $('dtekTabs').innerHTML = `<div class="seg">${tab('today', t('dtekTodayDay'), true)}${tab('tomorrow', t('dtekTomorrowDay'), hasTomorrow)}</div>`;
+  $('dtekTabs').onclick = (e) => { const b = e.target.closest('[data-day]'); if (b) { dtekDay = b.dataset.day; show(); } };
+  $('dtekGrid').innerHTML = ''    + plans.map((q) => `${title(q) && `<div class="dq" style="margin-bottom:6px">${title(q)}</div>`}<div class="dgrid">${Array.from({ length: 24 }, (_, h) => cell(q, h)).join('')}</div>`).join('')
+    + `<div class="dlegend">${planned ? swatch('var(--offc)', t('legendPlanned')) : ''}`
+    + `${fact && !next ? swatch(stripes('95,173,101,.9'), word.on) + swatch(stripes('219,92,92,.9'), word.off) + swatch(stripes('139,142,149,.4'), word.nd) : ''}${kyivTag ? `<span>${t('kyivTime')}</span>` : ''}</div>${link}`;
+  // Details, first the days as times, every queue's: the outages, the hours called possible or unknown, which queue of a set an
+  // outage came from; the past minutes are each cell's own label
+  let days = doubtful && !emergency ? `<div class="note" style="margin:0 0 6px">${t(maybe ? 'dtekMayNotHoldWhy' : 'dtekStaleWhy')}</div>` : '';
+  const times = (list) => `<span class="ts">${list.map((x) => `<span>${x}</span>`).join('')}</span>`;
+  for (const q of w.windows) {
+    const set = String(q.queue).includes('+');
+    const label = (day) => (set ? day : `${qd(q.queue)}, ${day}`);
+    const own = shown.length === 1 && shown[0] === q;   // the card speaks of this queue alone: its rows need no number and no date
+    const from = (d) => { const parts = (q.intervals || []).filter((i) => kyivDmy(i.start) === d).map((i) => `${kyivHm(i.start)}-${kyivHm(i.end)}: ${qd(i.queues.join('+'))}`); return set && parts.length ? ` <span class="dim">(${esc(parts.join(', '))})</span>` : ''; };
+    for (const [day, text, ofDay] of [[w.today, q.today, t('dtekCutsToday')], [w.tomorrow, q.tomorrow, t('dtekCutsTomorrow')]]) {
+      if (!text) continue;
+      const list = [...spansOf(q, day), ...marksOf(text)].sort((x, y) => x[0] - y[0]).map(([a, b, x]) => (x ? t('dtekFact', { a: clock(a), b: clock(b), w: word[x] }) : t('dtekFromTo', { a: clock(a), b: clock(b) })));
+      days += row(own ? ofDay : label(day), list.length ? times([...list, ...[from(day), kyivTag].filter(Boolean)]) : text === 'no cuts' ? t('outageDayNone') : esc(text));
+    }
+  }
+  // where the schedule's time came from asks for nothing: no note on the page (the API keeps it)
+  const notes = (w.notes || []).filter((n) => n.code !== 'dtek-update-unreadable');
+  $('dtekBody').innerHTML = days + s;
+  $('dtekNote').textContent = notes.length || !(w.notes || []).length ? notesText(notes, w.note) : '';
 }
-
 // The last answers, so a language switch repaints without a reload or a request.
 let lastNow = null, lastRows = null;
 function show() {
   if (!lastNow) return;
   mpHoldFocus();
   // mains from the last reading, unknown when it is older than 10 minutes
-  const last = lastRows && lastRows.length ? lastRows[lastRows.length - 1] : null;
-  renderDtek(lastNow.dtekWatcher, lastNow.thresholds, last && Date.now() - Date.parse(last.at) < 600000 ? last.mains ?? null : null);
+  const last = lastRows && lastRows.length ? lastRows[lastRows.length - 1] : null, onDay = document.activeElement?.dataset?.day;
+  renderDtek(lastNow.dtekWatcher, lastNow.thresholds, last && Date.now() - Date.parse(last.at) < 600000 ? last.mains ?? null : null, lastRows);
+  if (onDay) $('dtekTabs').querySelector(`[data-day="${onDay}"]`)?.focus({ preventScroll: true });   // the paint made the day buttons anew
   { const l = mpView && $('ms-hibernate-l'); if (l) l.textContent = mpHibText(); }   // painted before the answer that names the level
   { const w = lastNow.dtekWatcher, raw = w && noteDetails(w.notes, w.note); if (raw) $('dtekNote').append(mpCopyDetails(raw)); }
   setupPaint();   // a saved station's first reading closes the setup card
@@ -2487,6 +2562,7 @@ function paintPlanChip(D) {
   if (pc.hidden !== !plan) pc.hidden = !plan;
 }
 var ecoTimer = null; // the eco countdown's one-second tick, stopped while the page is hidden
+var dtekDay = 'today'; // the day the outage grid shows: today or tomorrow
 var introChart = true; // the chart draws its lines in on the first paint and on a range switch, not on the minute repaint
 var cutsOpen = false; // the power cuts table lists every cut the stored history holds, not the last eight
 var rangePicked = false; // a range button pressed on this page: the chart keeps that range even for a silent station

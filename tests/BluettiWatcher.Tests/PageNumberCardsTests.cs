@@ -92,17 +92,17 @@ public sealed partial class PageI18nTests
     }
 
     [Fact]
-    public void Schedule_OneQueue_IsNamedAtTheVeryTopAsYoursAndOnce()
+    public void Schedule_OneQueue_IsNamedInTheHeaderAndOnce()
     {
         var r = PageDtekBannerTests.RunDtek("""
             const two = { queue: null, queues: ['GPV1.1', 'GPV4.1'], windows: [...W().windows, { queue: 'GPV4.1', today: '06:00-09:00', tomorrow: '', intervals: [iv(27, '06:00', '09:00', 'GPV4.1')] }] };
-            const top = (o) => { const p = paint(Object.assign(W(), o), null); return `${p.dtekPill.html.split('<div')[0]}|${p.dtekGrid.html.includes('yourQueue')}`; };
+            const top = (o) => { const p = paint(Object.assign(W(), o), null); return `${p.dtekQueue.text}|${(p.dtekPill.html + p.dtekGrid.html + p.dtekBody.html).includes('yourQueue')}`; };
             console.log(JSON.stringify({ one: top({}), noSchedule: top({ state: 'none', nextStart: null, nextEnd: null, windows: [] }),
               single: top({ queue: null }), two: top(two), missing: top({ nextStart: null, nextEnd: null, windows: [{ queue: 'GPV1.1', today: '', tomorrow: '', intervals: [] }] }) }));
             """);
-        foreach (string k in new[] { "one", "noSchedule", "single" })   // above the banner, with a schedule or without one
-            Assert.Equal("<p class=\"dq\">yourQueue{\"q\":\"1.1\"}</p>|false", r.GetProperty(k).GetString());
-        foreach (string k in new[] { "two", "missing" })   // several queues, or one the banner names as missing: none is named as yours
+        foreach (string k in new[] { "one", "noSchedule", "single" })   // beside the title, with a schedule or without one
+            Assert.Equal("yourQueue{\"q\":\"1.1\"}|false", r.GetProperty(k).GetString());
+        foreach (string k in new[] { "two", "missing" })   // several queues, or one the banner names as missing: none is named there
             Assert.Equal("|false", r.GetProperty(k).GetString());
     }
 

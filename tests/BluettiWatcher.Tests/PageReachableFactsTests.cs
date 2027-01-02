@@ -109,4 +109,21 @@ public sealed partial class PageI18nTests
         Assert.Contains("<div class=\"note\" data-i18n=\"hoursTip\"></div>", main, StringComparison.Ordinal);
         Assert.Equal("[true,true]", RunScript(WholePage(Page(), History + "show(); console.log(JSON.stringify([html('loadStats').includes(t('loadTip')), html('loadStats').includes(t('cyclesTip'))]));")));
     }
+
+    [Fact]
+    public void Schedule_PastHours_WhatHappenedIsTheCellsLabel()
+    {
+        // 27.11.2026 06:00 Kyiv: power on to 02:00, off to 05:00, then no reading; a colour is not the only way to read a cell
+        string test = PageDtekBannerTests.Fixture.Replace("10, 27, 10, 0", "10, 27, 4, 0", StringComparison.Ordinal) + """
+            const RealDate = Date;
+            Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } };
+            const day0 = RealDate.UTC(2026, 10, 26, 22, 0), hist = [];
+            for (let m = 0; m < 300; m++) hist.push({ at: new RealDate(day0 + m * 60000).toISOString(), soc: 50, mains: m < 120 });
+            renderDtek(W(), { hibernateAt: 10 }, null, hist);
+            const cells = $('dtekGrid').innerHTML.split('<div class="c').slice(1);
+            const says = (h, a, b, w) => /role="img" aria-label="([^"]*)"/.exec(cells[h])[1].includes(t('dtekFact', { a, b, w: t(w) }));
+            console.log(JSON.stringify([says(0, '00:00', '01:00', 'dtekWasOn'), says(2, '02:00', '03:00', 'dtekWasOff'), says(5, '05:00', '06:00', 'noData'), says(7, '07:00', '08:00', 'dtekWasOff')]));
+            """;
+        Assert.Equal("[true,true,true,false]", RunScript(WholePage(Page(), test), "Europe/Kyiv"));
+    }
 }

@@ -28,10 +28,9 @@ The release notes on GitHub are this file's section for the tag.
 - `install.ps1` gives the user full control of the program's own scheduled task `BluettiWatcher`, so the service can update
   itself without elevation. The task runs with the user's own rights, as before.
 - Two runs of `install.ps1 -Apply` at once: the second says so, changes nothing and exits 2.
-
-### Removed
-
-- The 24-hour grid and "Today so far" under the outage card's Details: the list above and the battery chart show the same.
+- The outage card shows its 24-hour grid at once, emergency outages and a missing schedule included: the cell is the plan,
+  the stripes over it are what really happened. The outage times as text moved
+  under Details, which no longer lists sources that work and other technical facts.
 
 ### Fixed
 

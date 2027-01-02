@@ -15,9 +15,9 @@ public sealed partial class PageI18nTests
     private const string Ids1104 = "title,readAt,gridChip,ecoChip,staleChip,srcOffChip,maxChip,noteChip,updChip,modeSeg,planLabel,planSeg,modeLine,planChip,"   // the language moved from the header to the Settings card (langSel)
         + "setupCard,setupClose,setupFind,setupCloud,setupMsg,setupList,setupCloudBox,setupCloudMsg,setupCloudList,ring,"
         + "zoneR,zoneA,arc,ticks,pct,wh,trend,load,spark,loadSub,left,leftSub,cutK,cut,cutSub,cutSub2,reach,volt,voltSub,today,todaySub,todaySub2,"
-        // additions of the outage plan:the schedule check (dtekRefreshMsg, dtekRefresh), dtekGrid with the
-        // compact list, the planned legend item and the schedule address field
-        + "dtekCard,dtekRefreshMsg,dtekChip,dtekRefresh,dtekPill,dtekGrid,dtekMore,dtekBody,dtekNote,rangeSeg,chart,legendPlannedItem,count,battCard,battTitle,battKpis,hours,loadStats,cuts,setCard,setMsg,modesHib,langSel,updBox,updCur,updFix,updState,updNew,updOut,updNotes,updGo,updMsg,updAutoRow,updAutoL,updAuto,updAutoHelp,updBroker,updBrokerName,updBrokerGo,updBrokerMsg,updCmd,updCmdText,updCmdCopy,setMore,capForm,capWh,capSave,outageForm,outageUrl,outageSave,"
+        // additions of the outage plan:the queue and the day buttons (dtekQueue, dtekTabs), the schedule check (dtekRefreshMsg, dtekRefresh), dtekGrid with the
+        // 24-hour grid, the planned legend item and the schedule address field
+        + "dtekCard,dtekQueue,dtekTabs,dtekRefreshMsg,dtekChip,dtekRefresh,dtekPill,dtekGrid,dtekMore,dtekBody,dtekNote,rangeSeg,chart,legendPlannedItem,count,battCard,battTitle,battKpis,hours,loadStats,cuts,setCard,setMsg,modesHib,langSel,updBox,updCur,updFix,updState,updNew,updOut,updNotes,updGo,updMsg,updAutoRow,updAutoL,updAuto,updAutoHelp,updBroker,updBrokerName,updBrokerGo,updBrokerMsg,updCmd,updCmdText,updCmdCopy,setMore,capForm,capWh,capSave,outageForm,outageUrl,outageSave,"
         + "srcCard,cloudChip,srcSwitches,srcResetBox,srcReset,srcChange,cloudSignIn,cloudSignOut,srcOffLine,srcMsg,cloudLine,cloudLink,rows,stationCard,stationBody,modesCard,modesMore,"
         + "modesStatus,modesMsg,modesList,modesEdit,modesRules";   // 1.10.6: no switch of its own in the modes panel; its settings row became the Settings card above the reading source
     private const string Headings1104 = "setupTitle,dtekTitle,dtekDetails,batteryAndLoad,energyPerHour,loadRangeTitle,powerCuts,setTitle,srcTitle,lastReadings,stationOwn,modesTitle";

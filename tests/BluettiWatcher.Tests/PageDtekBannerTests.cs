@@ -28,15 +28,15 @@ public sealed class PageDtekBannerTests
     }
 
     /// <summary>
-    /// Runs the page's renderDtek (with dtf, kyivZone, kyivOffsetDiffers, pad and qd) in Kyiv time at the fixture's
-    /// NOW, after the fixture; `paint(w, mainsOn)` renders and returns the painted elements by id.
+    /// Runs the page's renderDtek (with dtf, kyivZone, kyivOffsetDiffers, factMinutes, pad and qd) in Kyiv time at the fixture's
+    /// NOW, after the fixture; `paint(w, mainsOn, hist, day)` renders and returns the painted elements by id.
     /// </summary>
     internal static JsonElement RunDtek(string test)
     {
         string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
         string code = string.Join("\n", Line(page, @"^const pad = .*;$"), Line(page, @"^const qd = .*;$"),
             PageI18nTests.FunctionText(page, "dtf"), PageI18nTests.FunctionText(page, "kyivZone"), PageI18nTests.FunctionText(page, "kyivOffsetDiffers"),
-            PageI18nTests.FunctionText(page, "renderDtek"));
+            PageI18nTests.FunctionText(page, "factMinutes"), PageI18nTests.FunctionText(page, "renderDtek"));
         string script = Fixture + "\n" + $$"""
             const src = {{JsonSerializer.Serialize(code)}};
             const RealDate = Date;
@@ -45,8 +45,8 @@ public sealed class PageDtekBannerTests
             const $ = (id) => els[id] || (els[id] = { id, hidden: false, innerHTML: '', textContent: '', className: '', disabled: false, lastChild: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } });
             const t = (k, p) => (p ? k + JSON.stringify(p) : k);
             const val = (c) => String(c ?? ''), notesText = () => '', has = () => false;
-            const render = new Function('Date', '$', 't', 'val', 'notesText', 'has', src + '\nreturn renderDtek;')(FakeDate, $, t, val, notesText, has);
-            const paint = (w, mainsOn) => { els = {}; render(w, { hibernateAt: 10 }, mainsOn); const out = {}; for (const k of Object.keys(els)) out[k] = { html: els[k].innerHTML, text: els[k].textContent, hidden: els[k].hidden }; return out; };
+            const render = new Function('Date', '$', 't', 'val', 'notesText', 'has', 'var dtekDay = "today"; function show() {}\n' + src + '\nreturn (day, ...a) => { dtekDay = day || "today"; renderDtek(...a); };')(FakeDate, $, t, val, notesText, has);
+            const paint = (w, mainsOn, hist, day) => { els = {}; render(day, w, { hibernateAt: 10 }, mainsOn, hist); const out = {}; for (const k of Object.keys(els)) out[k] = { html: els[k].innerHTML, text: els[k].textContent, hidden: els[k].hidden }; return out; };
             """ + "\n" + test;
         return JsonElement.Parse(PageI18nTests.RunScript(script, "Europe/Kyiv"));
     }
@@ -61,7 +61,7 @@ public sealed class PageDtekBannerTests
         foreach (string k in new[] { "unknown", "on", "off" })
         {
             string html = r.GetProperty(k).GetString()!;
-            Assert.True(html.Contains("lastsYes", StringComparison.Ordinal) ^ html.Contains("class=\"dfc", StringComparison.Ordinal), k + ": " + html);
+            Assert.True(html.Contains("lastsYes", StringComparison.Ordinal) ^ html.Contains("class=\"dside", StringComparison.Ordinal), k + ": " + html);
         }
     }
 
@@ -86,42 +86,79 @@ public sealed class PageDtekBannerTests
         foreach (var c in r.EnumerateObject())
         {
             string all = c.Value.GetProperty("pill").GetString()! + c.Value.GetProperty("body").GetString();
-            foreach (string promise in new[] { "dtekOnUntil", "dtekFromTo", "forecastLasts", "lastsYes", "lastsUnknown", "expectedReturn", "cutNow", "dtekNoCuts" })
+            foreach (string promise in new[] { "dtekOnUntil", "forecastLasts", "lastsYes", "lastsUnknown", "expectedReturn", "cutNow", "dtekNoCuts" })
                 Assert.False(all.Contains(promise, StringComparison.Ordinal), $"{c.Name}: {promise} in {all}");
+            Assert.DoesNotContain("dtekFromTo", c.Value.GetProperty("pill").GetString()!, StringComparison.Ordinal);   // the times as text are in Details only
             Assert.Contains("href=\"https://site.example/ua/shutdowns\"", c.Value.GetProperty("grid").GetString()!, StringComparison.Ordinal);
         }
         foreach (string k in new[] { "emergencyOff", "emergencyNoPlan" })
         {
-            Assert.Contains("dtekEmergency</b><span>dtekReturnUnknown</span>", Html(k, "pill"), StringComparison.Ordinal);
-            Assert.Contains("dtekBatteryTo{\"at\":\"19:30\"} (hibernateAt{\"p\":10})", Html(k, "pill"), StringComparison.Ordinal);
+            Assert.Contains("dtekEmergency</b><span class=\"dside\">dtekBatteryTo{\"at\":\"19:30\"}</span></div>", Html(k, "pill"), StringComparison.Ordinal);
             Assert.Equal("dtekNotInForce chip warn", Html(k, "chip"));
-            Assert.DoesNotContain("dtekStaleWhy", Html(k, "grid"), StringComparison.Ordinal);
+            Assert.DoesNotContain("dtekStaleWhy", Html(k, "body"), StringComparison.Ordinal);
         }
         Assert.Contains("dtekEmergency</b><span>dtekEmergencyOn</span>", Html("emergencyOn", "pill"), StringComparison.Ordinal);
         Assert.DoesNotContain("dtekBatteryTo", Html("emergencyOn", "pill"), StringComparison.Ordinal);
         Assert.Contains("dtekEmergency</b></div>", Html("emergencyUnknown", "pill"), StringComparison.Ordinal);
         foreach (string k in new[] { "staleOff", "staleOffLater", "staleOverdueOff", "staleOverdueUnknown" })
         {
-            Assert.Contains("dtekNoPower</b><span>dtekReturnUnknown</span>", Html(k, "pill"), StringComparison.Ordinal);
-            Assert.Contains("dtekBatteryTo", Html(k, "pill"), StringComparison.Ordinal);
-            Assert.Contains("class=\"dlist old\"><div>dtekLastPlan</div>", Html(k, "grid"), StringComparison.Ordinal);
-            Assert.Contains("dtekStaleWhy", Html(k, "grid"), StringComparison.Ordinal);
+            Assert.Contains("dtekNoPower</b><span class=\"dside\">dtekBatteryTo", Html(k, "pill"), StringComparison.Ordinal);
+            Assert.Contains("dtekStaleWhy", Html(k, "body"), StringComparison.Ordinal);
             Assert.Equal("dtekStale chip warn", Html(k, "chip"));
         }
         Assert.Contains("dtekOldNext{\"a\":\"18:00\",\"b\":\"20:00\"}", Html("staleOn", "pill"), StringComparison.Ordinal);
         Assert.Contains("dtekOldNoCuts", Html("staleOver", "pill"), StringComparison.Ordinal);
         Assert.Contains("dtekOldNext{\"a\":\"10:00\",\"b\":\"14:00\"}", Html("staleBackEarly", "pill"), StringComparison.Ordinal);
-        // an emergency takes the banner, so the list says that the schedule has no such queue
+        // an emergency takes the banner, so the line above the grid says that the schedule has no such queue
         Assert.Contains("dtekQueueNotInSchedule", Html("emergencyGone", "grid"), StringComparison.Ordinal);
         // the source cannot tell whether a fresh schedule holds: not called old, and nothing of it promised
-        Assert.Contains("dtekNoPower</b><span>dtekReturnUnknown</span>", Html("maybeOff", "pill"), StringComparison.Ordinal);
+        Assert.Contains("dtekNoPower</b><span class=\"dside\">dtekBatteryTo", Html("maybeOff", "pill"), StringComparison.Ordinal);
         Assert.Contains("dtekPlanNext{\"a\":\"18:00\",\"b\":\"20:00\"}", Html("maybeOn", "pill"), StringComparison.Ordinal);
         foreach (string k in new[] { "maybeOff", "maybeOn" })
         {
             Assert.Equal("dtekMayNotHold chip warn", Html(k, "chip"));
-            Assert.Contains("dtekMayNotHoldWhy", Html(k, "grid"), StringComparison.Ordinal);
-            Assert.DoesNotContain("dtekStaleWhy", Html(k, "grid"), StringComparison.Ordinal);
+            Assert.Contains("dtekMayNotHoldWhy", Html(k, "body"), StringComparison.Ordinal);
+            Assert.DoesNotContain("dtekStaleWhy", Html(k, "body"), StringComparison.Ordinal);
         }
+    }
+
+    // The grid never leaves the card: not with a plan out of force, and with no plan at all the cells keep what happened.
+    [Fact]
+    public void RenderDtek_EmergencyOrNoSchedule_TheGridStaysWithWhatHappened()
+    {
+        var r = RunDtek("""
+            const day0 = Date.UTC(2026, 10, 26, 22, 0), hist = [];
+            for (let m = 0; m < 720; m += 1) hist.push({ at: new Date(day0 + m * 60000).toISOString(), soc: 50, mains: m < 660 });
+            const gone = { state: 'none', nextStart: null, nextEnd: null, return: null, windows: [] };
+            const card = (o) => { const p = paint(Object.assign(W(), o), false, hist); return p.dtekGrid.html; };
+            console.log(JSON.stringify({ emergency: card({ emergency: true, return: null }), emergencyNoPlan: card({ ...gone, emergency: true }), none: card(gone),
+              missing: card({ nextStart: null, nextEnd: null, windows: [{ queue: 'GPV1.1', today: '', tomorrow: '', intervals: [] }] }), ok: card({}) }));
+            """);
+        foreach (var c in r.EnumerateObject())
+        {
+            string html = c.Value.GetString()!;
+            Assert.Equal(24, Regex.Count(html, "<div class=\"c[ \"]"));
+            // the hours from midnight to noon, 27.11.2026 12:00 Kyiv
+            Assert.Equal(11, Regex.Count(html, "<i class=\"fact on\" style=\"clip-path:inset\\(0 0.00% 0 0.00%\\)\"></i>"));
+            Assert.Equal(1, Regex.Count(html, "<i class=\"fact off\" style=\"clip-path:inset\\(0 0.00% 0 0.00%\\)\"></i>"));
+            bool plan = c.Name is "emergency" or "ok";
+            Assert.Equal(plan, html.Contains("legendPlanned", StringComparison.Ordinal));
+            Assert.Equal(plan ? 6 : 0, Regex.Count(html, "<div class=\"c off"));   // 10-14 and 18-20
+        }
+    }
+
+    // A history row whose mains is null (a cloud point that cannot tell) is no data, not "power was off".
+    [Fact]
+    public void FactMinutes_UnknownMains_IsNoData()
+    {
+        string page = PageI18nTests.Page().Replace("\r\n", "\n", StringComparison.Ordinal);
+        string script = PageI18nTests.FunctionText(page, "factMinutes") + "\n" + """
+            const day0 = Date.UTC(2026, 11, 20, 22, 0), at = (min) => new Date(day0 + min * 60000).toISOString();
+            const rows = [{ at: at(0), soc: 100, mains: null }, { at: at(5), soc: 100, mains: true }, { at: at(10), soc: 100, mains: false }];
+            console.log(JSON.stringify(factMinutes(rows, day0, 12)));
+            """;
+        var m = JsonElement.Parse(PageI18nTests.RunScript(script, "Europe/Kyiv")).EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Equal(["nd", "nd", "nd", "nd", "nd", "on", "on", "on", "on", "on", "off", "nd"], m);
     }
 
     // The site itself gave an end of the running outage: that is told, and never "not known" beside it.

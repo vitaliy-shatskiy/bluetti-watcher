@@ -391,11 +391,13 @@ alerts below.
 - One HTML file embedded in the exe, no external libraries; charts from 1 hour to 30 days; fits a phone, Full HD and
   2K.
 - The outage schedule's banner checks the plan against the last reading (at most 10 minutes old): back before the
-  planned end = green, an unplanned outage = amber. What happened and what was planned are
-  compared on the battery chart, which draws `planned` (section 11, rule 12) as striped bands.
-- The outage card says each thing once: `Details` repeats neither the queue, the outage nor the days shown above it. It
-  keeps what they leave out: possible and unknown hours, the queue behind each interval of a set, the next planned
-  outage while the banner speaks of another cut.
+  planned end = green, an unplanned outage = amber. The battery chart draws `planned` (section 11, rule 12) as
+  striped bands.
+- The outage card always shows the day as 24 hour cells, with a plan not in force or no plan at all too: the fill is
+  the plan, the stripes over an hour already begun are what the station saw. The banner holds the state and, at its right end, how long the battery lasts.
+- The card keeps text down: `Details` holds the outage times, when the schedule was checked, how past cuts ended, the queue
+  behind each interval of a set and the next planned outage while the banner speaks of another cut. Where the queue came
+  from and the sources appear only when the program chose the queue itself or a source fails.
 - On mains the page says "charging" only while the input is more than 10 W above the load; else the battery is full or
   held and the input passes through ("Grid on", "on mains").
 - English, or Ukrainian picked in the Settings card's list; the browser keeps the choice. Prose comes with
