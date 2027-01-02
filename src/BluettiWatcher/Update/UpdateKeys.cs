@@ -7,7 +7,7 @@ namespace BluettiWatcher.Update;
 /// </summary>
 internal static class UpdateKeys
 {
-    public const string Current = "";
+    public const string Current = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkFU9zSjTSNxhuYlxlewQRlXHwQLZC/0Md+sV2SU3FmkS3ClczpQny54S1YFGGrtFxcQpf7m2zjpVC+FluwgAPg==";
     public const string Spare = "";
 
 #if UPDATE_TEST_FEED
