@@ -179,7 +179,9 @@ function Add-HistoryRow {
 }
 function Assert-UserData {
     Assert-That ([IO.File]::ReadAllText((Join-Path $data 'config.json')).Contains('// written by test-setup.ps1')) 'config.json was changed'
-    Assert-That (Test-Path -LiteralPath (Join-Path $data 'no-hibernate')) 'the file no-hibernate is gone'
+    # The service carries the switch file into its settings at the first start: what counts is that hibernation stays off.
+    $modes = Get-Content -Raw -LiteralPath (Join-Path $data 'modes.json') | ConvertFrom-Json -AsHashtable
+    Assert-That ($modes['autoHibernate'] -is [bool] -and -not $modes['autoHibernate']) "hibernation is no longer off: autoHibernate is '$($modes['autoHibernate'])'"
     $rows = [BwSetupTest.Sqlite]::Number((Join-Path $data 'station.db'), "SELECT COUNT(*) FROM reading WHERE reason = 'setup-test'")
     Assert-That ($rows -eq 3) "the history holds $rows of 3 rows"
     Write-Line '      the config, the switch file and the history are there'
