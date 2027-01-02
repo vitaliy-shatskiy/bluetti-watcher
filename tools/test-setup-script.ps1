@@ -280,7 +280,8 @@ try {
     $waiting = Start-Process -FilePath $setup -ArgumentList $silent -WindowStyle Hidden -PassThru
     for ($i = 0; $i -lt 300 -and -not (Test-Path -LiteralPath "$env:BW_STUB\calls.txt"); $i++) { Start-Sleep -Milliseconds 100 }
     $exeFolder = Read-Calls -Where
-    Get-Process -Name BluettiWatcher -ErrorAction Ignore | Where-Object { $exeFolder -and $_.Path -eq "$exeFolder\BluettiWatcher.exe" } | Stop-Process -Force
+    # By the folder's own name, which Setup makes for each run: TEMP can hold a short name (RUNNER~1) that Windows writes out.
+    Get-Process -Name BluettiWatcher -ErrorAction Ignore | Where-Object { $exeFolder -and $_.Path -and (Split-Path (Split-Path $_.Path) -Leaf) -eq (Split-Path $exeFolder -Leaf) } | Stop-Process -Force
     Expect 'the exe is ended while Setup waits: exit code' $(if ($waiting.WaitForExit(20000)) { $waiting.ExitCode } else { $waiting.Kill($true); 'still waiting' }) 7
     [IO.File]::Delete("$env:BW_STUB\wait-ms.txt")
 

@@ -42,8 +42,9 @@ Set-StrictMode -Version 3.0
 $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'bluetti-watcher'
 $bin = Join-Path $data 'bin'
 $mainTask = 'BluettiWatcher'
+$wakeTask = 'BluettiWatcherWake'
 $updateTask = 'BluettiWatcherUpdate'
-$tasks = $mainTask, 'BluettiWatcherWake', $updateTask
+$tasks = $mainTask, $wakeTask, $updateTask
 $exeNames = 'BluettiWatcher.exe', 'BluettiWatcherService.exe'
 $marker = Join-Path $data 'installer-disabled-task'
 $oldVersion = '2.2.0'
@@ -118,6 +119,9 @@ function Start-Setup {
 function Invoke-Setup {
     $code = Wait-Program (Start-Setup) 'Setup.exe'
     Assert-That ($code -eq 0) "Setup.exe ended with exit code $code"
+    # A step that failed after the swap is a warning: Setup.exe ends with 0 all the same.
+    $warned = @(Get-Content -LiteralPath (Join-Path $work "setup-$script:setups.log") | Where-Object { $_ -match '\[warning\]' })
+    Assert-That (-not $warned) "Setup.exe warns: $($warned -join '; ')"
 }
 # A Setup.exe that must install nothing, and say the exe's line that matches $Reason.
 function Assert-SetupRefused([string] $Reason) {
@@ -145,7 +149,8 @@ function Get-AppsEntry {
 function Assert-Installed([string] $Expected, [string] $From, [int] $Port) {
     $script:seen = $null
     Wait-Until "version $Expected on port $Port" { $script:seen = Get-Health $Port; $script:seen -and $script:seen.version -ceq "$Expected.0" } -Detail { "(the last answer: $(if ($script:seen) { $script:seen.version } else { 'none' }))" }
-    Assert-That ([bool] $script:seen.ok) "the service says $($script:seen.problem)"
+    # No station is chosen on this machine, and the service says so; anything else it complains of is a failure.
+    Assert-That ($script:seen.ok -or "$($script:seen.problem)" -like 'mac is not set:*') "the service says $($script:seen.problem)"
     foreach ($n in $exeNames) {
         # The zip of 2.2.0 has no twin: its installer wrote it.
         $source = Join-Path $From "bin\$n"
@@ -155,6 +160,8 @@ function Assert-Installed([string] $Expected, [string] $From, [int] $Port) {
     $task = Get-Task $mainTask
     Assert-That ($task -and "$($task.State)" -ne 'Disabled') "the task $mainTask is missing or disabled"
     Assert-That ("$($task.Actions[0].Arguments)" -match "--port $Port\b") "the task $mainTask starts the service with '$($task.Actions[0].Arguments)', not with port $Port"
+    $wake = Get-Task $wakeTask
+    if ($Expected -ceq $Version) { Assert-That ($wake -and "$($wake.State)" -eq 'Disabled') "the task $wakeTask is not registered, disabled until the service sets its time" }
     foreach ($left in $marker, (Join-Path $bin '.unverified'), (Join-Path $data 'bin.new'), (Join-Path $data 'bin.old')) { Assert-That (-not (Test-Path -LiteralPath $left)) "$left is left" }
     Write-Line "      $Expected answers on port $Port, its exes are those of the zip"
 }
@@ -181,7 +188,10 @@ function Assert-UserData {
 function Install-Old {
     Write-UserConfig
     $code = Invoke-Program ([Environment]::ProcessPath) @('-NoProfile', '-NonInteractive', '-File', (Join-Path $oldPkg 'install.ps1'), '-Unattended', '-Port', "$customPort", '-Apply') -KeepPath
-    Assert-That ($code -eq 0) "install.ps1 of $oldVersion ended with exit code $code"
+    # 2.2.0 does not know the built-in Administrator (the account of a GitHub runner) in an access list, removes its wake
+    # task again and ends with 1; all else is installed, as the next line proves.
+    $isBuiltIn = [Security.Principal.WindowsIdentity]::GetCurrent().User.IsWellKnown([Security.Principal.WellKnownSidType]::AccountAdministratorSid)
+    Assert-That ($code -eq 0 -or ($code -eq 1 -and $isBuiltIn)) "install.ps1 of $oldVersion ended with exit code $code"
     Assert-Installed $oldVersion $oldPkg $customPort
     Add-HistoryRow
 }
