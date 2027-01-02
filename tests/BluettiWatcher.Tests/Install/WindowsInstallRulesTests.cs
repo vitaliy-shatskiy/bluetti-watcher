@@ -11,8 +11,8 @@ public sealed class WindowsInstallRulesTests
     [InlineData("")]
     [InlineData(" ")]
     [InlineData(@"\")]
-    [InlineData(@"Microsoft\Windows\Defrag")]
-    [InlineData("Other/Task")]
+    [InlineData(@"BluettiWatcherTest\Task")]
+    [InlineData("BluettiWatcherTest/Task")]
     public void A_name_that_is_not_a_plain_task_name_is_refused(string name)
     {
         var tasks = new WindowsScheduledTasks();
