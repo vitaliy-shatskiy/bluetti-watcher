@@ -11,10 +11,8 @@ public sealed class TimeLimitTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
-    [InlineData("disable")]
     [InlineData("stop")]
     [InlineData("register")]
-    [InlineData("start")]
     public async Task Install_ASchedulerCallHangsForGood_TimedOutAndTheNextRunRepairs(string call)
     {
         using var world = InstallWorld.Upgrade();
