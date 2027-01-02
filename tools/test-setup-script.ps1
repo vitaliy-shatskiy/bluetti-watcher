@@ -169,13 +169,13 @@ try {
 
     # Every code of the exe has a sentence of the wizard's own; a value after the colon stands below it, a long one broken.
     $failedUk = 'Встановлення не завершено.'
-    $path = 'C:\Users\Someone With A Long Name\AppData\Local\bluetti-watcher\bin\BluettiWatcher.exe'
+    $path = 'C:\Homes\Someone With A Long Name\AppData\Local\bluetti-watcher\bin\BluettiWatcher.exe'
     foreach ($case in @(
             , @('uk', '[busy] another install is at work', "$failedUk / Зараз триває інше встановлення, оновлення / або видалення $appName. / Зачекайте хвилину й спробуйте ще раз.")
             , @('uk', '[port-taken] port 18940 is taken by: nginx.exe', "$failedUk / Порт, потрібний $appName, / зайняла інша програма. / Закрийте її та спробуйте ще раз: / nginx.exe")
             , @('uk', '[disk-full] no space left', "$failedUk / На диску недостатньо вільного місця. / Звільніть місце й спробуйте ще раз.")
             , @('uk', '[no-answer] the new version did not start', "$failedUk / Нова версія не запустилася. / Якщо була інша версія, її повернуто. / Перезавантажте комп'ютер / і спробуйте ще раз.")
-            , @('uk', "[file-held] a file is held: $path", "$failedUk / Файл $appName використовує / інша програма. Закрийте її або / перезавантажте комп'ютер / і спробуйте ще раз: / C:\Users\Someone With A Long Name\AppData\Local\ / bluetti-watcher\bin\BluettiWatcher.exe")
+            , @('uk', "[file-held] a file is held: $path", "$failedUk / Файл $appName використовує / інша програма. Закрийте її або / перезавантажте комп'ютер / і спробуйте ще раз: / C:\Homes\Someone With A Long Name\AppData\Local\ / bluetti-watcher\bin\BluettiWatcher.exe")
             , @('uk', '[file-held] a file is held', "$failedUk / Файл $appName використовує / інша програма. Закрийте її або / перезавантажте комп'ютер / і спробуйте ще раз.")
             , @('uk', '[task-refused] access denied', "$failedUk / Windows не дозволила заплановане завдання / $appName. Попросіть адміністратора / дозволити такі завдання для вашого / облікового запису й спробуйте ще раз.")
             , @('uk', '[in-place] started from bin', "$failedUk / Програму встановлення запущено з теки, / у якій установлено $appName. / Скопіюйте її файл в іншу теку, наприклад / «Завантаження», і запустіть звідти.")
@@ -192,7 +192,7 @@ try {
         Expect "install, ${case}: exit code" (Invoke-Silent $setup) 0
         Expect "install, ${case}: no page is opened" (Read-Calls) '--install --unattended'
         $apps = Get-ItemProperty -LiteralPath $entry
-        Expect "install, ${case}: the entry" "$($apps.DisplayName)|$($apps.DisplayVersion)|$($apps.Publisher)" "$appName|$version|Vitaliy Shatskiy"
+        Expect "install, ${case}: the entry" "$($apps.DisplayName)|$($apps.DisplayVersion)|$($apps.Publisher)" "$appName|$version|Bluetti Watcher"
         Expect "install, ${case}: files of Setup" ((Get-ChildItem -LiteralPath $appDir -Name) -join ' ') 'app.ico unins000.dat unins000.exe'
     }
 

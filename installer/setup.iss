@@ -40,7 +40,7 @@
 AppId={{{#AppGuid}}
 AppName={#AppName}
 AppVersion={#Version}
-AppPublisher=Vitaliy Shatskiy
+AppPublisher=Bluetti Watcher
 AppPublisherURL=https://github.com/vitaliy-shatskiy/bluetti-watcher
 ; Without the version: an update by the page's button changes the version of the entry, not its name.
 UninstallDisplayName={#AppName}
