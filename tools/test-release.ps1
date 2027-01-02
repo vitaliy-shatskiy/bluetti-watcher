@@ -1,9 +1,10 @@
 <#
 test-release.ps1 - tools/release.ps1 against throwaway git repositories in a temp folder (a bare one stands in for
 origin) and a fake gh first on PATH: the checks (dirty tree, wrong branch, behind origin, no CHANGELOG section, an
-existing tag, no usable key), -Push end to end (tag pushed, run watched, zip hash compared, attestation, scripts, install
-dry run, update.json signed and uploaded) and -SignOnly. The keys are made here. Offline; touches nothing outside its own
-temp directory, never the real remote or GitHub.
+existing tag, no usable key), -Push end to end (tag pushed, run watched, the hash and the attestation of the zip and of
+Setup.exe, scripts, install dry run, update.json signed and uploaded) and -SignOnly; then what tools/package.ps1 refuses.
+The keys and the stand-in exes are made here. Offline; touches nothing outside its own temp directory, never the real
+remote or GitHub.
 
   pwsh -NoProfile -File tools/test-release.ps1
 
@@ -23,6 +24,7 @@ try {
     $publics = @(1..3 | ForEach-Object { New-UpdateKeyPair -Copy { param($text) $privates.Add($text) } })
     # The fake gh: verbs answered from BW_FAKE_GH_* variables the case sets. Each call goes to the log, with KEY when the
     # private key can be seen in its environment; the attestation is refused when what it must name differs.
+    # BW_FAKE_GH_SETUP_SHA = the commit Setup.exe is attested from, empty = not attested.
     $fakeBin = Join-Path $base 'fake-bin'
     $null = New-Item -ItemType Directory -Path $fakeBin
     [IO.File]::WriteAllText((Join-Path $fakeBin 'gh.cmd'), "@pwsh -NoProfile -NonInteractive -File `"%~dp0gh.ps1`" %*`r`n")
@@ -40,7 +42,7 @@ switch ($verb) {
     }
     'attestation verify' {
         $said = $args[3..($args.Count - 1)] -join ' '
-        $want = "--repo vitaliy-shatskiy/bluetti-watcher --signer-workflow vitaliy-shatskiy/bluetti-watcher/.github/workflows/release.yml --source-digest $env:BW_FAKE_GH_SHA --source-ref refs/tags/v9.8.7 --deny-self-hosted-runners"
+        $want = "--repo vitaliy-shatskiy/bluetti-watcher --signer-workflow vitaliy-shatskiy/bluetti-watcher/.github/workflows/release.yml --source-digest $(if ($args[2] -like '*-setup.exe') { $env:BW_FAKE_GH_SETUP_SHA } else { $env:BW_FAKE_GH_SHA }) --source-ref refs/tags/v9.8.7 --deny-self-hosted-runners"
         if ($env:BW_FAKE_GH_ATTEST -eq 'no' -or $said -cne $want) { "Error: HTTP 404: Not Found ($said)"; exit 1 }
         exit 0
     }
@@ -52,6 +54,24 @@ switch ($verb) {
 }
 "fake gh: unknown call $args"; exit 3
 '@)
+    # The stand-in exes, compiled by Windows PowerShell (pwsh writes no exe, and no file version): exe-<version>.exe answers
+    # --install --dry-run with BW_FAKE_INSTALL_EXIT. It is the zip's exe, and Setup.exe, which is never started.
+    $compileFile = Join-Path $fakeBin 'compile.ps1'
+    [IO.File]::WriteAllText($compileFile, @'
+param($Dir)
+$ErrorActionPreference = 'Stop'
+foreach ($v in '9.8.7', '9.8.6') {
+    Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $Dir "exe-$v.exe") -TypeDefinition ('[assembly: System.Reflection.AssemblyFileVersion("' + $v + '.0")] class P' + $v.Replace('.', '') + ' {
+  static int Main(string[] a) {
+    System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("BW_FAKE_GH_LOG"), "installer" + (System.Environment.GetEnvironmentVariable("BLUETTI_UPDATE_KEY") == null ? "" : " KEY") + "\n");
+    if (string.Join(" ", a) != "--install --dry-run") { System.Console.WriteLine("unexpected arguments"); return 9; }
+    System.Console.WriteLine("dry run: nothing changed.");
+    return int.Parse(System.Environment.GetEnvironmentVariable("BW_FAKE_INSTALL_EXIT"));
+  } }')
+}
+'@)
+    $said = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $compileFile -Dir $fakeBin 2>&1
+    if ($LASTEXITCODE) { throw "the stand-in exes were not compiled: $said" }
 }
 catch { Write-Output "test-release: COULD NOT RUN: $($_.Exception.Message)"; exit 2 }
 
@@ -65,8 +85,8 @@ function Check([string] $name, [bool] $ok, [string] $detail = '') {
 function Invoke-TestGit { $at, $rest = $args; $said = & git -C $at -c user.name=test -c user.email=test@example.invalid @rest 2>&1; if ($LASTEXITCODE) { throw "git $rest failed in ${at}: $($said -join ' ')" } }
 
 # A bare origin and a clone on main with version 9.8.7, its CHANGELOG section (unless -NoSection), its public keys and an
-# install.ps1 that exits $InstallExit, pushed.
-function New-World([switch] $NoSection, [string] $Version = '9.8.7', [int] $InstallExit = 0) {
+# install.ps1, pushed.
+function New-World([switch] $NoSection, [string] $Version = '9.8.7') {
     $script:n++
     $root = Join-Path $base "case$script:n"
     $origin = Join-Path $root 'origin.git'
@@ -78,30 +98,38 @@ function New-World([switch] $NoSection, [string] $Version = '9.8.7', [int] $Inst
     $section = if ($NoSection) { '## [9.8.6] - 2026-01-01' } else { "## [$Version] - 2026-02-03" }
     [IO.File]::WriteAllText((Join-Path $clone 'CHANGELOG.md'), "# Changelog`n`n## [Unreleased]`n`n$section`n`n- a change`n")
     [IO.File]::WriteAllText((Join-Path $clone 'src\BluettiWatcher\Update\UpdateKeys.cs'), "    public const string Current = `"$($publics[0])`";`n    public const string Spare = `"$($publics[1])`";`n")
-    [IO.File]::WriteAllText((Join-Path $clone 'install.ps1'), "[IO.File]::AppendAllText(`$env:BW_FAKE_GH_LOG, `"installer`$(if (`$env:BLUETTI_UPDATE_KEY) { ' KEY' })``n`")`nWrite-Output 'dry run: nothing changed.'; exit $InstallExit`n")
+    [IO.File]::WriteAllText((Join-Path $clone 'install.ps1'), "[IO.File]::AppendAllText(`$env:BW_FAKE_GH_LOG, `"install.ps1``n`")`n")
     Invoke-TestGit $clone add -A
     Invoke-TestGit $clone commit --quiet -m 'first'
     Invoke-TestGit $clone remote add origin $origin
     Invoke-TestGit $clone push --quiet origin main
     @{ Root = $root; Origin = $origin; Clone = $clone; Head = (& git -C $clone rev-parse HEAD).Trim() }
 }
-# The release zip the fake gh serves: the clone's install.ps1; -BadHash writes a wrong .sha256, -Changed edits the script.
-function New-Assets($w, [switch] $BadHash, [switch] $Changed) {
+# The release the fake gh serves: a zip with the exe and the clone's install.ps1, Setup.exe, and the .sha256 of each.
+# -BadHash writes a wrong .sha256 for the zip, -Changed edits the script. -Setup: what is wrong with Setup.exe.
+function New-Assets($w, [switch] $BadHash, [switch] $Changed, [ValidateSet('good', 'missing', 'no-sum', 'bad-hash', 'old-version')][string] $Setup = 'good') {
     $pkg = Join-Path $w.Root 'pkg'
     $assets = Join-Path $w.Root 'assets'
-    $null = New-Item -ItemType Directory -Path $pkg, $assets
+    $null = New-Item -ItemType Directory -Path (Join-Path $pkg 'bin'), $assets
+    Copy-Item -LiteralPath (Join-Path $fakeBin 'exe-9.8.7.exe') -Destination (Join-Path $pkg 'bin\BluettiWatcher.exe')
     Copy-Item -LiteralPath (Join-Path $w.Clone 'install.ps1') -Destination $pkg
     if ($Changed) { [IO.File]::AppendAllText((Join-Path $pkg 'install.ps1'), "# more`n") }
     $zip = Join-Path $assets 'bluetti-watcher-9.8.7-win-x64.zip'
     Compress-Archive -Path "$pkg\*" -DestinationPath $zip
     $hash = if ($BadHash) { '0' * 64 } else { (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() }
     [IO.File]::WriteAllText("$zip.sha256", "$hash  bluetti-watcher-9.8.7-win-x64.zip")
+    if ($Setup -ne 'missing') {
+        $exe = Join-Path $assets 'bluetti-watcher-9.8.7-setup.exe'
+        Copy-Item -LiteralPath (Join-Path $fakeBin "exe-$(if ($Setup -eq 'old-version') { '9.8.6' } else { '9.8.7' }).exe") -Destination $exe
+        $hash = if ($Setup -eq 'bad-hash') { '1' * 64 } else { (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() }
+        if ($Setup -ne 'no-sum') { [IO.File]::WriteAllText("$exe.sha256", "$hash  bluetti-watcher-9.8.7-setup.exe") }
+    }
     $assets
 }
 # Calls = the gh verbs of the run and "installer", in their order.
 function Invoke-Release($w, [string[]] $Extra = @(), [hashtable] $Env = @{}) {
     # The tagger: a CI runner has no git identity of its own.
-    $vars = @{ BW_FAKE_GH_AUTH = 'yes'; BW_FAKE_GH_SHA = $w.Head; BW_FAKE_GH_WATCH = '0'; BW_FAKE_GH_ASSETS = ''; BW_FAKE_GH_ATTEST = 'yes'; BW_FAKE_GH_UPLOAD = 'yes'; BW_FAKE_GH_LOG = (Join-Path $base 'calls.log'); BLUETTI_UPDATE_KEY = $privates[0]; GIT_COMMITTER_NAME = 'test'; GIT_COMMITTER_EMAIL = 'test@example.invalid' }
+    $vars = @{ BW_FAKE_GH_AUTH = 'yes'; BW_FAKE_GH_SHA = $w.Head; BW_FAKE_GH_WATCH = '0'; BW_FAKE_GH_ASSETS = ''; BW_FAKE_GH_ATTEST = 'yes'; BW_FAKE_GH_SETUP_SHA = $w.Head; BW_FAKE_INSTALL_EXIT = '0'; BW_FAKE_GH_UPLOAD = 'yes'; BW_FAKE_GH_LOG = (Join-Path $base 'calls.log'); BLUETTI_UPDATE_KEY = $privates[0]; GIT_COMMITTER_NAME = 'test'; GIT_COMMITTER_EMAIL = 'test@example.invalid' }
     foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
     [IO.File]::WriteAllText($vars.BW_FAKE_GH_LOG, '')
     $saved = @{}
@@ -208,13 +236,13 @@ try {
     $zip = Join-Path $assets 'bluetti-watcher-9.8.7-win-x64.zip'
     $signed = Join-Path $assets 'update.json'
     Check '-Push: the uploaded update.json is signed with the key and names the zip' (Test-UpdateManifest $signed $zip 9.8.7 $signer)
-    Check '-Push: attested before the installer ran, uploaded after it, no program saw the key' ($r.Calls -ceq 'auth status, run list, run watch, release download, attestation verify, installer, release upload') $r.Calls
+    Check '-Push: attested before the installer ran, uploaded after it, no program saw the key' ($r.Calls -ceq 'auth status, run list, run watch, release download, attestation verify, attestation verify, installer, release upload') $r.Calls
     Check '-Push: the private key is not in the output' (-not $r.Text.Contains($privates[0]))
 
     # ---- -SignOnly, on the release above
     $before = [IO.File]::ReadAllText($signed)
     $r = Invoke-Release $w -Extra @('-SignOnly') -Env @{ BW_FAKE_GH_ASSETS = $assets }
-    Check '-SignOnly on a signed release: exit 0, verified again, its update.json stays' ($r.Code -eq 0 -and $r.Text -match 'it stays' -and $r.Calls -ceq 'auth status, release download, attestation verify, installer' -and [IO.File]::ReadAllText($signed) -ceq $before) "$($r.Text) $($r.Calls)"
+    Check '-SignOnly on a signed release: exit 0, verified again, its update.json stays' ($r.Code -eq 0 -and $r.Text -match 'it stays' -and $r.Calls -ceq 'auth status, release download, attestation verify, attestation verify, installer' -and [IO.File]::ReadAllText($signed) -ceq $before) "$($r.Text) $($r.Calls)"
     $r = Invoke-Release $w -Extra @('-SignOnly') -Env @{ BW_FAKE_GH_ASSETS = $assets; BLUETTI_UPDATE_KEY = $privates[1] }
     Check '-SignOnly with the other key: signed anew with that one' ($r.Code -eq 0 -and (Test-UpdateManifest $signed $zip 9.8.7 (Open-UpdateKey $privates[1]))) $r.Text
     Remove-Item -LiteralPath $signed
@@ -250,9 +278,44 @@ try {
     $r = Invoke-Release $w -Extra @('-Push') -Env @{ BW_FAKE_GH_ASSETS = (New-Assets $w -Changed) }
     Check '-Push, a script that is not the commit''s: exit 1, nothing of the zip run, nothing uploaded' ($r.Code -eq 1 -and $r.Text -match 'not those of v9\.8\.7: install\.ps1' -and $r.Calls -match 'attestation verify$') "$($r.Text) $($r.Calls)"
 
-    $w = New-World -InstallExit 1
-    $r = Invoke-Release $w -Extra @('-Push') -Env @{ BW_FAKE_GH_ASSETS = (New-Assets $w) }
-    Check '-Push, the install dry run of the zip fails: exit 1, nothing signed' ($r.Code -eq 1 -and $r.Text -match 'install\.ps1 dry run exited 1' -and $r.Calls -match 'installer$') "$($r.Text) $($r.Calls)"
+    $w = New-World
+    $r = Invoke-Release $w -Extra @('-Push') -Env @{ BW_FAKE_GH_ASSETS = (New-Assets $w); BW_FAKE_INSTALL_EXIT = '1' }
+    Check '-Push, the install dry run of the zip fails: exit 1, nothing signed' ($r.Code -eq 1 -and $r.Text -match 'BluettiWatcher\.exe --install --dry-run exited 1' -and $r.Calls -match 'installer$') "$($r.Text) $($r.Calls)"
+
+    # ---- -SignOnly, a Setup.exe that is not good: nothing of the release is run or signed
+    $w = New-World
+    Invoke-TestGit $w.Clone tag -a v9.8.7 -m release
+    Invoke-TestGit $w.Clone push --quiet origin v9.8.7
+    foreach ($c in @(
+            @{ Name = 'Setup.exe missing'; Setup = 'missing'; Says = 'must carry one bluetti-watcher-9\.8\.7-setup\.exe and its \.sha256; it has 0 and 0' }
+            @{ Name = 'Setup.exe without its .sha256'; Setup = 'no-sum'; Says = 'must carry one bluetti-watcher-9\.8\.7-setup\.exe and its \.sha256; it has 1 and 0' }
+            @{ Name = 'the .sha256 does not match Setup.exe'; Setup = 'bad-hash'; Says = 'the hash of bluetti-watcher-9\.8\.7-setup\.exe is \w{64}, its \.sha256 says 1{64}' }
+            @{ Name = 'no attestation of Setup.exe'; Setup = 'good'; Sha = ''; Says = 'no valid build attestation of bluetti-watcher-9\.8\.7-setup\.exe' }
+            @{ Name = 'Setup.exe attested from another commit'; Setup = 'good'; Sha = 'a' * 40; Says = 'no valid build attestation of bluetti-watcher-9\.8\.7-setup\.exe' }
+            @{ Name = 'Setup.exe of another version'; Setup = 'old-version'; Says = 'the file version of bluetti-watcher-9\.8\.7-setup\.exe is 9\.8\.6\.0, not 9\.8\.7' }
+        )) {
+        $at = @{ Root = (Join-Path $w.Root ($c.Name -replace '\W', '-')); Clone = $w.Clone; Head = $w.Head }
+        $with = @{ BW_FAKE_GH_ASSETS = (New-Assets $at -Setup $c.Setup) }
+        if ($c.ContainsKey('Sha')) { $with.BW_FAKE_GH_SETUP_SHA = $c.Sha }
+        $r = Invoke-Release $at -Extra @('-SignOnly') -Env $with
+        Check "$($c.Name): exit 1, nothing of the release run, nothing signed" ($r.Code -eq 1 -and $r.Text -match $c.Says -and $r.Calls -notmatch 'install|upload') "$($r.Text) $($r.Calls)"
+    }
+
+    # ---- package.ps1: the service's exe in the zip
+    $pkg = Join-Path $base 'dist\pkg'
+    $twin = Join-Path $pkg 'bin\BluettiWatcherService.exe'
+    $null = New-Item -ItemType Directory -Path (Join-Path $pkg 'bin')
+    Copy-Item -LiteralPath (Join-Path $fakeBin 'exe-9.8.7.exe') -Destination (Join-Path $pkg 'bin\BluettiWatcher.exe')
+    $pack = { $out = @(& pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'package.ps1') -Pkg $pkg -Version 9.8.7 -Ref v9.8.7 -Repository owner/name 2>&1 | ForEach-Object { "$_" }); @{ Code = $LASTEXITCODE; Text = ($out -join "`n"); Last = "$($out | Select-Object -Last 1)" } }
+    Copy-Item -LiteralPath (Join-Path $fakeBin 'exe-9.8.6.exe') -Destination $twin
+    $r = & $pack
+    Check 'package: a BluettiWatcherService.exe of another build: exit 1, no zip' ($r.Code -eq 1 -and $r.Text -match 'BluettiWatcherService\.exe is not the published BluettiWatcher\.exe' -and -not (Test-Path -LiteralPath (Join-Path $base 'dist\bluetti-watcher-9.8.7-win-x64.zip'))) $r.Text
+    Remove-Item -LiteralPath $twin
+    $r = & $pack
+    $names = if ($r.Code -eq 0) { $z = [IO.Compression.ZipFile]::OpenRead($r.Last); try { @($z.Entries.FullName) -replace '\\', '/' } finally { $z.Dispose() } }
+    $want = 'bin/BluettiWatcher.exe', 'bin/BluettiWatcherService.exe', 'install.ps1', 'tools/swap.ps1', 'tools/wake-task.ps1', 'tools/broker-task.ps1', 'tools/shortcut.ps1', 'tools/update-run.ps1', 'power-mode/power-mode.ps1', 'power-mode/power-mode-end.ps1', 'power-mode/power-mode-flag.ps1'
+    $gone = @($want | Where-Object { $_ -notin $names })
+    Check 'package: the zip holds both exes, install.ps1 with its tools, update-run.ps1 and power-mode' ($r.Code -eq 0 -and -not $gone) "missing: $($gone -join ', ') $($r.Text)"
 }
 catch {
     Write-Output "FAIL  unexpected: $($_.Exception.Message) at $($_.InvocationInfo.ScriptLineNumber)"

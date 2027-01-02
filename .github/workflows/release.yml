@@ -5,7 +5,7 @@ on:
     tags:
       - 'v*'
 
-# contents: the release itself; id-token and attestations: the zip's build attestation.
+# contents: the release itself; id-token and attestations: the build attestation of the zip and of Setup.exe.
 permissions:
   contents: write
   id-token: write
@@ -73,18 +73,48 @@ jobs:
           $zip = 'dist/' + (Split-Path ($out | Select-Object -Last 1) -Leaf)
           "zip=$zip" >> $env:GITHUB_OUTPUT
 
-      # Before the release: tools/release.ps1 signs update.json only for a zip attested by this workflow at the tagged commit.
-      - name: Attest the zip
+      # Setup.exe from the folder the zip was made of: both carry the same files. The runner image brings Inno Setup.
+      - name: Setup.exe
+        id: setup
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $out = pwsh -NoProfile -NonInteractive -File tools/build-setup.ps1 -Pkg dist/pkg -Version $env:REF_NAME.TrimStart('v') -Out dist
+          $out | Write-Output
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $setup = 'dist/' + (Split-Path ($out | Select-Object -Last 1) -Leaf)
+          "setup=$setup" >> $env:GITHUB_OUTPUT
+
+      # Installs, updates, repairs and removes the two files of this release here, and compares what is installed with the
+      # zip. A case that could not run (exit 2) stops the release as a failed one does.
+      - name: Test Setup.exe and the zip on this machine
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          SETUP: ${{ steps.setup.outputs.setup }}
+        run: |
+          pwsh -NoProfile -NonInteractive -File tools/test-setup.ps1 -Setup $env:SETUP -Zip $env:ZIP -Version $env:REF_NAME.TrimStart('v')
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # Before the release: tools/release.ps1 signs update.json only when this workflow attested both at the tagged commit.
+      - name: Attest the zip and Setup.exe
         uses: actions/attest@v4
         with:
-          subject-path: ${{ steps.package.outputs.zip }}
+          subject-path: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.setup.outputs.setup }}
 
+      # All four files or no release: gh publishes it only once every file is uploaded.
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
           ZIP: ${{ steps.package.outputs.zip }}
+          SETUP: ${{ steps.setup.outputs.setup }}
           NOTES: ${{ steps.notes.outputs.file }}
         run: |
-          gh release create $env:REF_NAME $env:ZIP "$($env:ZIP).sha256" --title "Bluetti Watcher $env:REF_NAME" --notes-file $env:NOTES --verify-tag
+          $files = $env:ZIP, "$($env:ZIP).sha256", $env:SETUP, "$($env:SETUP).sha256"
+          $missing = $files | Where-Object { -not $_ -or -not (Test-Path -LiteralPath $_ -PathType Leaf) }
+          if ($missing) { Write-Output "missing: $($missing -join ', ')"; exit 1 }
+          gh release create $env:REF_NAME @files --title "Bluetti Watcher $env:REF_NAME" --notes-file $env:NOTES --verify-tag
           if ($LASTEXITCODE -ne 0) { exit 1 }

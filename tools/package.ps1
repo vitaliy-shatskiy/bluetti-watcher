@@ -2,13 +2,17 @@
 package.ps1 - fills the release folder around a published bin/ and zips it. PowerShell: release.yml runs it on the
 runner, beside publish.ps1.
 
-The zip holds what a user needs to run and set up the service: bin (no .pdb, .xml or logs), install.ps1 and the tools it
-loads, power-mode, the READMEs, docs/configuration.md, CHANGELOG.md, LICENSE and THIRD-PARTY-NOTICES.md. Everything else
-the docs link to (design, API, protocol, contributing, security, integrations, images, videos) stays on GitHub: such a
-link is rewritten to its page at the release's tag.
+The zip holds what a user needs to run and set up the service: bin (no .pdb, .xml or logs; BluettiWatcher.exe and its
+service twin BluettiWatcherService.exe, written here when the publish left none), install.ps1 and the tools it loads,
+tools/update-run.ps1, which the service of an installed version starts to update itself, power-mode, the READMEs,
+docs/configuration.md, CHANGELOG.md, LICENSE and THIRD-PARTY-NOTICES.md. Everything else the docs link to (design, API,
+protocol, contributing, security, integrations, images, videos) stays on GitHub: such a link is rewritten to its page at
+the release's tag.
 
   pwsh -NoProfile -File tools/package.ps1 -Pkg dist/pkg -Version 1.2.3 -Ref v1.2.3 -Repository owner/name
 
+A zip over the limits of the updater (64 MB, 1,000 entries, 256 MB unpacked) is refused: no installed service would take it.
+The folder -Pkg stays as it was packed: tools/build-setup.ps1 makes Setup.exe from it, of the same bytes.
 Prints the zip's path on the last line. Exit: 0 packed · 1 a check failed · 2 did not run.
 #>
 param(
@@ -34,6 +38,16 @@ try {
     $Pkg = [IO.Path]::GetFullPath($Pkg)
     if (-not (Test-Path -LiteralPath (Join-Path $Pkg 'bin/BluettiWatcher.exe'))) { Write-Output 'package: no BluettiWatcher.exe in the publish output'; exit 1 }
     Get-ChildItem (Join-Path $Pkg 'bin') -File -Recurse | Where-Object { $_.Extension -in '.log', '.pdb', '.xml' } | Remove-Item
+    # The logon task starts the twin: the same exe but for the subsystem field, whatever made it.
+    . (Join-Path $PSScriptRoot 'swap.ps1')
+    $exe = Join-Path $Pkg 'bin/BluettiWatcher.exe'
+    $twin = Join-Path $Pkg 'bin/BluettiWatcherService.exe'
+    $null = New-WatcherServiceExe -Dir (Join-Path $Pkg 'bin')
+    $want = [IO.File]::ReadAllBytes($exe)
+    $at = [BitConverter]::ToInt32($want, 0x3C) + 24 + 68
+    $want[$at] = 2
+    $want[$at + 1] = 0
+    if (-not [Linq.Enumerable]::SequenceEqual($want, [IO.File]::ReadAllBytes($twin))) { Write-Output 'package: BluettiWatcherService.exe is not the published BluettiWatcher.exe with the Windows GUI subsystem'; exit 1 }
     # The exe carries code ported from bluetti-bt-lib (MIT): no release without its notice.
     foreach ($f in $required + $tools) {
         if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { Write-Output "package: $f is missing: the release needs it"; exit 1 }
@@ -96,6 +110,18 @@ try {
     $zip = Join-Path (Split-Path $Pkg -Parent) "bluetti-watcher-$Version-win-x64.zip"
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
     Compress-Archive -Path (Join-Path $Pkg '*') -DestinationPath $zip
+    # What is in the zip, read back, and the limits of Update/ReleaseManifest.cs and Update/UpdatePackage.cs.
+    $read = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $names = @($read.Entries.FullName) -replace '\\', '/'
+        $unpacked = ($read.Entries | Measure-Object -Property Length -Sum).Sum
+    }
+    finally { $read.Dispose() }
+    $gone = @(@('bin/BluettiWatcher.exe', 'bin/BluettiWatcherService.exe') + $files | Where-Object { $_ -notin $names })
+    if ($gone) { Write-Output "package: not in the zip: $($gone -join ', ')"; exit 1 }
+    $size = (Get-Item -LiteralPath $zip).Length
+    Write-Output ("package: {0:N1} MB zipped, {1} entries, {2:N1} MB unpacked" -f ($size / 1MB), $names.Count, ($unpacked / 1MB))
+    if ($size -gt 64MB -or $names.Count -gt 1000 -or $unpacked -gt 256MB) { Write-Output 'package: over the limits of the updater (64 MB, 1,000 entries, 256 MB unpacked): no installed service would take it'; exit 1 }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$hash  $(Split-Path $zip -Leaf)")
     Write-Output $zip
