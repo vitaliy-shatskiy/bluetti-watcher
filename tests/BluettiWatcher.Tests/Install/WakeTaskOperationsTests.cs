@@ -112,10 +112,17 @@ public sealed class WakeTaskOperationsTests
     {
         Register();
         using var answer = new ManualResetEventSlim();
-        _tasks.Inner.Before = call => { if (call.StartsWith("time ", StringComparison.Ordinal)) answer.Wait(HangGuard, Ct); };
+        var hangs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _tasks.Inner.Before = call =>
+        {
+            if (!call.StartsWith("time ", StringComparison.Ordinal)) return;
+            hangs.SetResult();
+            answer.Wait(HangGuard, Ct);
+        };
         var clock = new TimerClock(At);
         var wake = Wake(time: clock);
         var arm = wake.ArmAsync(At, Ct);
+        await hangs.Task.WaitAsync(HangGuard, Ct);
         (await clock.Created.WaitAsync(HangGuard, Ct)).Fire();
         Assert.False((await arm.WaitAsync(HangGuard, Ct)).Ok);
 
