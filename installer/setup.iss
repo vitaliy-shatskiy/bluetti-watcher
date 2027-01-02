@@ -70,10 +70,18 @@ en.WelcomeLabel2=[name] shows the charge of your Bluetti station and lets this P
 uk.WelcomeLabel2=[name] показує заряд вашої станції Bluetti й допомагає комп'ютеру зреагувати, коли зникає світло.%n%nПрограма встановлюється лише для вашого облікового запису й запускається сама, коли ви входите у Windows.
 en.FinishedHeadingLabel=[name] is installed
 uk.FinishedHeadingLabel=[name] встановлено
-en.FinishedLabelNoIcons=[name] is running. Choose your station on its page to finish.
-uk.FinishedLabelNoIcons=[name] уже працює. Залишилося вибрати свою станцію на сторінці програми.
+en.FinishedLabelNoIcons=[name] is running. Its page is where you choose your station and see its charge.
+uk.FinishedLabelNoIcons=[name] уже працює. На його сторінці ви вибираєте свою станцію й бачите її заряд.
+; The buttons speak for themselves, and the first one is named Install, not Next.
+en.ClickNext=
+uk.ClickNext=
 en.ClickFinish=
 uk.ClickFinish=
+; Under the reason on the page of a failed install.
+en.CannotContinue=Click Back to try again, or Cancel to exit.
+uk.CannotContinue=Натисніть «Назад», щоб спробувати ще раз, або «Скасувати» для виходу.
+en.ConfirmUninstall=Remove %1 from this computer?
+uk.ConfirmUninstall=Видалити %1 з цього комп'ютера?
 
 [CustomMessages]
 en.OpenApp=Open %1
@@ -84,6 +92,8 @@ en.InstallingDetail=This usually takes less than a minute.
 uk.InstallingDetail=Зазвичай це триває менше хвилини.
 en.InstallingNow=Installing %1 and starting it...
 uk.InstallingNow=Встановлюємо й запускаємо %1...
+en.Stopped=Installation stopped
+uk.Stopped=Встановлення зупинено
 en.InstallFailed=The installation did not finish.%n%nReason: %1
 uk.InstallFailed=Встановлення не завершено.%n%nПричина (повідомлення програми, англійською): %1
 en.ExitCode=exit code %1
@@ -132,6 +142,8 @@ const
 var
   { The port the exe named in its output; '' when it named none. }
   PrintedPort: String;
+  { The exe's install failed or was refused. }
+  Stopped: Boolean;
   DeleteData: Boolean;
 
 { The digits of S from Start on. }
@@ -242,6 +254,11 @@ begin
   { Setup names the button Install on its ready page only. }
   if CurPageID = wpWelcome then
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
+  { Shown again with the reason after a failure; its own title says that Setup is still preparing. }
+  if (CurPageID = wpPreparing) and Stopped then begin
+    WizardForm.PageNameLabel.Caption := CustomMessage('Stopped');
+    WizardForm.PageDescriptionLabel.Caption := '';
+  end;
 end;
 
 { Runs the exe's install; '' when it is done, otherwise the text Setup stops with. }
@@ -282,6 +299,13 @@ begin
     Result := Install;
   finally
     Page.Hide;
+  end;
+  Stopped := Result <> '';
+  { A returned text ends Setup with exit code 7. A silent run shows it in a box that waits for a click, unless it was
+    started with /SUPPRESSMSGBOXES: then end without the box, with exit code 1. }
+  if Stopped and WizardSilent and (Pos('/SUPPRESSMSGBOXES', Uppercase(GetCmdTail)) = 0) then begin
+    Log(Result);
+    Abort;
   end;
 end;
 

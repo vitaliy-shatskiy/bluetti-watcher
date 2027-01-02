@@ -16,21 +16,25 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version 3.0
 
-# Appends "<its folder>|<arguments>" to calls.txt; an install that succeeds copies itself to data\bin, as the real one does.
+# Appends "<its folder>|<arguments>" to calls.txt, and the arguments to console.txt when it has a console window; an install that succeeds copies itself to data\bin, as the real one does.
 $stubSource = @'
 using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 [assembly: AssemblyTitle("Bluetti Watcher test stand-in")]
 static class Stub
 {
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+
     static int Main(string[] args)
     {
         string root = Environment.GetEnvironmentVariable("BW_STUB");
         string me = Assembly.GetExecutingAssembly().Location, line = string.Join(" ", args);
         File.AppendAllText(Path.Combine(root, "calls.txt"), Path.GetDirectoryName(me) + "|" + line + "\n");
+        if (GetConsoleWindow() != IntPtr.Zero) File.AppendAllText(Path.Combine(root, "console.txt"), line + "\n");
         string answers = Path.Combine(root, "answers.txt"), wait = Path.Combine(root, "wait-ms.txt");
         if (File.Exists(wait)) Thread.Sleep(int.Parse(File.ReadAllText(wait)));
         string[] answer = File.Exists(answers) ? File.ReadAllLines(answers).Select(l => l.Split('|')).FirstOrDefault(a => a[0] == line) : null;
@@ -134,6 +138,8 @@ try {
     Expect 'a failed install: calls' (Read-Calls) '--install --unattended'
     Expect 'a failed install: an entry' (Test-Path -LiteralPath $entry) $false
     Expect 'a failed install: a folder' (Test-Path -LiteralPath $appDir) $false
+    Expect 'a failed install, /VERYSILENT alone: ends without a box' (Invoke-Silent $setup '/VERYSILENT') 1
+    $null = Read-Calls
     Set-Answer '--install --unattended|5|version 9.9.9 is installed'
     Expect 'a silent downgrade: exit code' (Invoke-Silent $setup) 7
     Expect 'a silent downgrade: never forced' (Read-Calls) '--install --unattended'
@@ -170,6 +176,12 @@ try {
     Expect 'uninstall without the exe: calls' (Read-Calls) ''
     Expect 'uninstall without the exe: the entry is gone' (Wait-Gone $entry) $true
 
+    # The stand-in notes every run that has a console window; started directly it has one (hidden here), from Setup never.
+    $seen = "$root\stub\console.txt"
+    Expect 'no console window' (Test-Path -LiteralPath $seen) $false
+    $null = Invoke-Silent "$root\pkg\bin\BluettiWatcher.exe" '--control'
+    Expect 'no console window: the check can see one' (Test-Path -LiteralPath $seen) $true
+
     $null = & pwsh -NoProfile -NonInteractive -File $builder -Pkg "$root\stub" -Version $version -Out $root -Iscc $Iscc
     Expect 'build-setup: a package without the exe' $LASTEXITCODE 1
     $null = & pwsh -NoProfile -NonInteractive -File $builder -Pkg "$root\pkg" -Version '1.2' -Out $root -Iscc $Iscc
@@ -178,7 +190,8 @@ try {
     Expect 'build-setup: a script that does not compile' $LASTEXITCODE 1
     Expect 'build-setup: no Setup after a failure' (Test-Path -LiteralPath $setup) $false
 }
-catch { Write-Output "test-setup-script: COULD NOT RUN: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; exit 2 }
+# A failed case can break a later step: that run failed, it is not one that did not happen.
+catch { Write-Output "test-setup-script: COULD NOT RUN: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; exit $(if ($script:failed) { 1 } else { 2 }) }
 finally {
     $env:BW_STUB = $stubBefore
     foreach ($left in $entry, $appDir, $root) { if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force } }
