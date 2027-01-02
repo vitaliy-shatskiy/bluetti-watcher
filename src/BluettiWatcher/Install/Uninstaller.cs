@@ -25,7 +25,7 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
     public async Task<int> RunAsync(UninstallOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (Refusal() is { } refused) return await CouldNotRunAsync(InstallProblem.Failed(refused));
+        if (Refusal(options) is { } refused) return await CouldNotRunAsync(InstallProblem.Failed(refused));
         bool lockWasThere = File.Exists(_paths.LockFile);
         using var held = TakeLock(out var locked);
         if (locked is not null) return await CouldNotRunAsync(locked);
@@ -53,14 +53,14 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
 
     // ---- before anything is changed
 
-    /// <summary>Why nothing may be deleted; null = the paths are the program's own and this run lies outside them.</summary>
-    private string? Refusal()
+    /// <summary>Why nothing may be deleted; null = the paths are the program's own and this run lies outside them, when it deletes any.</summary>
+    private string? Refusal(UninstallOptions options)
     {
         if (!Path.IsPathFullyQualified(world.Home) || !Path.IsPathFullyQualified(_paths.Data) || !Same(_paths.Data, Path.Combine(world.Home, UninstallWorld.DataFolderName)))
             return $"'{_paths.Data}' is not the program's own folder. Nothing was deleted.";
         if (!Path.IsPathFullyQualified(world.FlagFolder) || !string.Equals(Path.GetFileName(Path.GetFullPath(world.FlagFolder)), UninstallWorld.FlagFolderName, StringComparison.OrdinalIgnoreCase))
             return $"'{world.FlagFolder}' is not the program's own folder. Nothing was deleted.";
-        return WindowsFolderProcesses.IsUnder(Path.GetFullPath(world.Process), _paths.Data)
+        return !options.WakeOnly && WindowsFolderProcesses.IsUnder(Path.GetFullPath(world.Process), _paths.Data)
             ? "This exe lies in the folder it would delete. Copy it to another folder and run it there."
             : null;
     }

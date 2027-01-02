@@ -58,7 +58,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          $match = '^(src/|installer/|power-mode/.+\.ps1$|integrations/claude-code/.+\.rules\.md$|install\.ps1$|tools/(publish|package|build-setup|test-setup|swap|wake-task|broker-task|shortcut|update-run)\.ps1$|Directory\.(Build|Packages)\.props$|global\.json$|nuget\.config$|\.github/workflows/(ci|release)\.yml$)'
+          $match = '^(src/|installer/|power-mode/.+\.ps1$|integrations/claude-code/.+\.rules\.md$|install\.ps1$|tools/(publish|package|build-setup|test-setup|service-exe|broker-task|update-run)\.ps1$|Directory\.(Build|Packages)\.props$|global\.json$|nuget\.config$|\.github/workflows/(ci|release)\.yml$)'
           $changed = @()
           if ($env:EVENT -eq 'pull_request') {
             $changed = @(git diff --name-only HEAD^1 HEAD)

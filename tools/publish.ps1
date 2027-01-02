@@ -37,7 +37,7 @@ if ($code -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
     Get-Content -LiteralPath $log -Tail 25 | Write-Output
     exit 1
 }
-. (Join-Path $PSScriptRoot 'swap.ps1')
+. (Join-Path $PSScriptRoot 'service-exe.ps1')
 try { $null = New-WatcherServiceExe -Dir $Out }
 catch { Write-Output "publish: FAILED: $($_.Exception.Message)"; exit 1 }
 Write-Output "publish: $(if ($Fallback) { 'trimmed self-contained single file' } else { 'NativeAOT' }) -> $Out"

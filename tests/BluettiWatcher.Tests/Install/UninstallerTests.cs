@@ -196,6 +196,7 @@ public sealed class UninstallerTests : IDisposable
     public async Task With_wake_only_the_wake_task_goes_and_nothing_else(string? refused, int exit, string error)
     {
         _w.Installed().Wake = refused;
+        _w.World = _w.World with { Process = _w.Paths.Exe };   // the installed exe may do it: no file goes
         var tree = _w.Tree();
         Assert.Equal(exit, await _w.RunAsync(new UninstallOptions(WakeOnly: true)));
         Assert.Equal(refused is null ? [$"wake {WakeTaskName}", $"delete {WakeTaskName}"] : [$"wake {WakeTaskName}"], _w.Calls);

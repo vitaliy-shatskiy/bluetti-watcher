@@ -20,8 +20,8 @@ Exit: 0 updated (without -Apply: built) · 1 a build, the installation or the up
 param(
     [switch] $Apply,
     [switch] $Broker,
-    [string] $From = '2.2.0',
-    [string] $To = '2.2.1',
+    [string] $From = '2.3.0',
+    [string] $To = '2.3.1',
     [string] $Work = (Join-Path ([IO.Path]::GetTempPath()) 'bluetti-watcher-trial'),
     [ValidateRange(1024, 65535)][int] $FeedPort = 18999,
     [ValidateRange(1, 65535)][int] $Port = 18940,
@@ -95,8 +95,11 @@ try {
     $listener.Prefixes.Add("$feed/")
     $listener.Start()
     if ($null -ne $kept) { Remove-Item -LiteralPath $state -Force }
-    & pwsh -NoProfile -NonInteractive -File (Join-Path $Work "$From\pkg\install.ps1") -Port $Port -Apply
-    if ($LASTEXITCODE) { Write-Output "update-trial: install.ps1 of $From ended with exit code $LASTEXITCODE"; exit 1 }
+    # By the exe: an earlier trial left the higher version, and install.ps1 never goes back.
+    & (Join-Path $Work "$From\pkg\bin\BluettiWatcher.exe") --install --port $Port --allow-downgrade
+    if ($LASTEXITCODE) { Write-Output "update-trial: --install of $From ended with exit code $LASTEXITCODE"; exit 1 }
+    & pwsh -NoProfile -NonInteractive -File (Join-Path $Work "$From\pkg\install.ps1") -Broker -Apply
+    if ($LASTEXITCODE) { Write-Output "update-trial: the admin broker of $From was not installed, exit code $LASTEXITCODE"; exit 1 }
 
     Write-Output "update-trial: $From runs. Press the update button on http://127.0.0.1:$Port/, in Settings, once $To is offered (in about 5 minutes)"
     $files = @{ '/releases/latest/download/update.json' = $manifest; "/releases/download/v$To/$(Split-Path $zip -Leaf)" = $zip }

@@ -3,8 +3,8 @@ package.ps1 - fills the release folder around a published bin/ and zips it. Powe
 runner, beside publish.ps1.
 
 The zip holds what a user needs to run and set up the service: bin (no .pdb, .xml or logs; BluettiWatcher.exe and its
-service twin BluettiWatcherService.exe, written here when the publish left none), install.ps1 and the tools it loads,
-tools/update-run.ps1, which the service of an installed version starts to update itself, power-mode, the READMEs,
+service twin BluettiWatcherService.exe, written here when the publish left none), install.ps1 and the tool it loads,
+tools/update-run.ps1, which the service of an installed 2.2.0 starts to update itself, power-mode, the READMEs,
 docs/configuration.md, CHANGELOG.md, LICENSE and THIRD-PARTY-NOTICES.md. Everything else the docs link to (design, API,
 protocol, contributing, security, integrations, images, videos) stays on GitHub: such a link is rewritten to its page at
 the release's tag.
@@ -27,7 +27,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Set-StrictMode -Version 3.0
 
 # Repo-relative files that go into the zip, beside bin/.
-$tools = 'tools/swap.ps1', 'tools/wake-task.ps1', 'tools/broker-task.ps1', 'tools/shortcut.ps1', 'tools/update-run.ps1'
+$tools = 'tools/broker-task.ps1', 'tools/update-run.ps1'
 $required = 'install.ps1', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'docs/configuration.md'
 $optional = 'README.uk.md', 'CHANGELOG.md', 'power-mode/README.md'
 
@@ -39,7 +39,7 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $Pkg 'bin/BluettiWatcher.exe'))) { Write-Output 'package: no BluettiWatcher.exe in the publish output'; exit 1 }
     Get-ChildItem (Join-Path $Pkg 'bin') -File -Recurse | Where-Object { $_.Extension -in '.log', '.pdb', '.xml' } | Remove-Item
     # The logon task starts the twin: the same exe but for the subsystem field, whatever made it.
-    . (Join-Path $PSScriptRoot 'swap.ps1')
+    . (Join-Path $PSScriptRoot 'service-exe.ps1')
     $exe = Join-Path $Pkg 'bin/BluettiWatcher.exe'
     $twin = Join-Path $Pkg 'bin/BluettiWatcherService.exe'
     $null = New-WatcherServiceExe -Dir (Join-Path $Pkg 'bin')

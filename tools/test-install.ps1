@@ -1,7 +1,8 @@
 <#
-test-install.ps1 - install.ps1's dry run against a temp data directory (LOCALAPPDATA pointed at a temp folder for the
-child only): the station MAC and battery capacity it takes (both optional), the config it would write, a release zip told from a checkout. Never runs
--Apply; registers nothing, writes nothing outside its own temp directory.
+test-install.ps1 - install.ps1 against temp data directories (LOCALAPPDATA pointed at a temp folder for the child only): the
+switches its exe gets, the config.json it writes, a release told from a checkout; and tools/broker-task.ps1 on fakes. The exe
+is a stand-in that prints its arguments: nothing is installed or registered. The installation itself is tested in
+tests/BluettiWatcher.Tests/Install.
 
   pwsh -NoProfile -File tools/test-install.ps1
 
@@ -23,293 +24,148 @@ $script:n = 0
 function Check([string] $name, [bool] $ok, [string] $detail = '') {
     if ($ok) { $script:passed++ } else { $script:failed++; Write-Output "FAIL  $name $detail" }
 }
-# A free port: the dry run reports a taken one as a problem.
-function Get-FreePort { $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop(); $p }
 
-# The dry run in a child pwsh whose LOCALAPPDATA is a fresh temp folder. Config: $null = none, else its text. Dirs: folders
-# (relative to the data directory) that exist before the run.
-function Invoke-DryRun([string] $Script = $installer, $Config = $null, [string[]] $Extra = @(), [hashtable] $Env = @{}, [string[]] $Dirs = @(), [hashtable] $Files = @{}) {
+# install.ps1 in a child pwsh whose LOCALAPPDATA is a fresh temp folder. Config: $null = none, else its text. Installed: the
+# text of the installed exe. BW_FAKE_EXIT is what the release's stand-in exe answers.
+function Invoke-Install([string] $Script = $installer, [string[]] $Extra = @(), $Config = $null, $Installed = $null, [int] $Exit = 0) {
     $script:n++
     $local = Join-Path $base "local$script:n"
-    $null = New-Item -ItemType Directory -Path $local
-    if ($null -ne $Config) {
-        $null = New-Item -ItemType Directory -Path (Join-Path $local 'bluetti-watcher')
-        [IO.File]::WriteAllText((Join-Path $local 'bluetti-watcher\config.json'), $Config)
-    }
-    foreach ($d in $Dirs) { $null = New-Item -ItemType Directory -Force -Path (Join-Path $local "bluetti-watcher\$d") }
-    foreach ($f in $Files.Keys) {
-        $to = Join-Path $local "bluetti-watcher\$f"
-        $null = New-Item -ItemType Directory -Force -Path (Split-Path $to)
-        [IO.File]::WriteAllText($to, $Files[$f])
-    }
-    # Only the data directory: pwsh itself may write its caches under LOCALAPPDATA.
     $data = Join-Path $local 'bluetti-watcher'
-    $list = { if (Test-Path -LiteralPath $data) { @($data) + @(Get-ChildItem -LiteralPath $data -Recurse -Force | ForEach-Object FullName) } else { @() } }
+    $null = New-Item -ItemType Directory -Path $local
+    if ($null -ne $Config) { $null = New-Item -ItemType Directory -Path $data; [IO.File]::WriteAllText((Join-Path $data 'config.json'), $Config) }
+    if ($null -ne $Installed) { $null = New-Item -ItemType Directory -Path (Join-Path $data 'bin'); [IO.File]::WriteAllText((Join-Path $data 'bin\BluettiWatcher.exe'), $Installed) }
+    $list = { @(Get-ChildItem -LiteralPath $local -Recurse -Force | Where-Object FullName -Like "$data*" | ForEach-Object FullName) -join '|' }
     $before = & $list
     $saved = $env:LOCALAPPDATA
-    $savedEnv = @{}
     try {
         $env:LOCALAPPDATA = $local
-        foreach ($k in $Env.Keys) { $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Env[$k]) }
-        $out = @(& pwsh -NoProfile -NonInteractive -File $Script -Port (Get-FreePort) @Extra 2>&1 | ForEach-Object { "$_" })
+        $env:BW_FAKE_EXIT = "$Exit"
+        $out = @(& pwsh -NoProfile -NonInteractive -File $Script @Extra 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
     }
-    finally {
-        $env:LOCALAPPDATA = $saved
-        foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
-    }
-    $after = & $list
-    @{ Out = $out; Text = ($out -join "`n"); Code = $code; Unchanged = (($before -join '|') -eq ($after -join '|')) }
+    finally { $env:LOCALAPPDATA = $saved; $env:BW_FAKE_EXIT = $null }
+    $file = Join-Path $data 'config.json'
+    @{ Text = ($out -join "`n"); Code = $code; Unchanged = ($before -ceq (& $list)); Config = $(if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) })
+        Passed = "$($out | Where-Object { $_ -clike 'exe: *' })" }
 }
-# The run's blocked lines that name the station, its mac or the battery capacity: none may stand when neither was given.
-function Get-StationBlocker($r) { @($r.Out | Where-Object { $_ -match 'blocked:' -and $_ -match '(?i)station|\bmac\b|capacity' }) }
 
 try {
-    # installs without -Mac and -CapacityWh on a fresh directory: no blocker, the template without a mac and with the
-    # model-based capacity (the page's setup card finds the station), nothing written by the dry run
-    $r = Invoke-DryRun
-    Check 'fresh, no -Mac, no -CapacityWh: no mac or capacity blocker' ($r.Text -notmatch 'no station MAC|no battery capacity|CapacityWh must') $r.Text
-    Check 'fresh, no -Mac, no -CapacityWh: the template without a mac' ($r.Text -match 'would\s+config: write .+config\.json from the template without a mac \(the page''s setup card finds the station\), capacityWh from the station model \(or set it on the page\)') $r.Text
-    Check 'fresh, no -Mac, no -CapacityWh: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:')) "exit $($r.Code)"
-    Check 'fresh, no -Mac, no -CapacityWh: no blocked line names the station, mac or capacity' ((Get-StationBlocker $r).Count -eq 0) ((Get-StationBlocker $r) -join ' | ')
-    Check 'fresh, no -Mac, no -CapacityWh: nothing written' $r.Unchanged
-    Check 'fresh, no -Mac, no -CapacityWh: says nothing changed' ($r.Text -match 'dry run: nothing changed')
-
-    # -Mac: the template would carry it
-    $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', '2048')
-    Check '-Mac: no mac problem' ($r.Text -notmatch 'no station MAC') $r.Text
-    Check '-Mac: the config would be written with it' ($r.Text -match 'would\s+config: write .+config\.json from the template with mac AA:BB:CC:DD:EE:01') $r.Text
-    Check '-Mac: nothing written' $r.Unchanged
-    Check '-CapacityWh: the config would carry it' ($r.Text -match 'with mac AA:BB:CC:DD:EE:01 and capacityWh 2048') $r.Text
-    Check '-Mac and -CapacityWh: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:')) "exit $($r.Code)"
-
-    # a new install with -Mac and without -CapacityWh: model-based capacity, not blocked
-    $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01')
-    Check 'no capacity: from the model, not blocked' ($r.Text -match 'with mac AA:BB:CC:DD:EE:01, capacityWh from the station model \(or set it on the page\)' -and $r.Text -notmatch 'no battery capacity') $r.Text
-    Check 'no capacity: nothing written' $r.Unchanged
-    foreach ($bad in '0', '-5') {
-        $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', $bad)
-        Check "capacity ${bad}: refused" ($r.Text -match "blocked: -CapacityWh must be a positive number of Wh: $bad" -and $r.Code -eq 1) $r.Text
-    }
-
-    # an existing config (an upgrade): no -CapacityWh needed, the config kept, a missing capacityWh named, not blocked
-    $r = Invoke-DryRun -Config '{ "mac": "AA:BB:CC:DD:EE:09" }'
-    Check 'upgrade: no capacity problem' ($r.Text -notmatch 'no battery capacity|CapacityWh must') $r.Text
-    Check 'upgrade: no capacityWh named with model fallback' ($r.Text -match 'it has no capacityWh, so known models use their built-in capacity \(or set it on the page\)') $r.Text
-    $r = Invoke-DryRun -Config '{ "mac": "AA:BB:CC:DD:EE:09", "capacityWh": 1000 }' -Extra @('-Mac', 'AA:BB:CC:DD:EE:0A', '-CapacityWh', '2048')
-    Check 'upgrade: -Mac and -CapacityWh only for a new config' ($r.Text -match 'keep .+config\.json as it is \(-Mac and -CapacityWh are used only for a new config\.json\)') $r.Text
-    Check 'upgrade with capacityWh: no fallback note' ($r.Text -notmatch 'built-in capacity|assumes 2304') $r.Text
-    Check 'upgrade: unchanged' $r.Unchanged
-
-    # the template install.ps1 writes: JSON with the mac and the capacity
-    $tast = [Management.Automation.Language.Parser]::ParseFile($installer, [ref] $null, [ref] $null)
-    $tfn = $tast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-WatcherConfigText' }, $true) | Select-Object -First 1
-    Check 'template: install.ps1 has New-WatcherConfigText' ($null -ne $tfn)
-    if ($tfn) {
-        . ([scriptblock]::Create($tfn.Extent.Text))
-        $cfg = New-WatcherConfigText 'AA:BB:CC:DD:EE:0B' 2048 | ConvertFrom-Json
-        Check 'template: mac and capacityWh' ($cfg.mac -ceq 'AA:BB:CC:DD:EE:0B' -and $cfg.capacityWh -eq 2048) "$($cfg | ConvertTo-Json -Compress)"
-        # Without either, or with one: still JSON (comments allowed, no trailing comma), only the keys given.
-        foreach ($case in @(@('', 0), @('AA:BB:CC:DD:EE:0B', 0), @('', 2048))) {
-            $text = New-WatcherConfigText $case[0] $case[1]
-            $keys = @(($text | ConvertFrom-Json).PSObject.Properties.Name)
-            $want = @($(if ($case[0]) { 'mac' }), $(if ($case[1]) { 'capacityWh' }) | Where-Object { $_ })
-            Check "template without some keys ($($want -join ',')): only those" (($keys -join ',') -ceq ($want -join ',')) $text
-            Check "template without some keys ($($want -join ',')): no trailing comma" ($text -notmatch ',\s*\}') $text
-        }
-    }
-
-    # a malformed -Mac
-    $r = Invoke-DryRun -Extra @('-Mac', 'not-a-mac')
-    Check 'bad -Mac: refused' ($r.Text -match 'blocked: -Mac is not a Bluetooth address: not-a-mac' -and $r.Code -eq 1) $r.Text
-
-    # installs without -Mac and -CapacityWh on a config without mac: not blocked, the setup card named, never changed
-    $r = Invoke-DryRun -Config "{`n  // a comment`n  `"port`": 18940`n}"
-    Check 'config without mac: no mac blocker' ($r.Text -notmatch 'no station MAC|no battery capacity') $r.Text
-    Check 'config without mac: the setup card named' ($r.Text -match 'it has no mac: the page''s setup card finds the station') $r.Text
-    Check 'config without mac: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:')) "exit $($r.Code)"
-    Check 'config without mac: no blocked line names the station, mac or capacity' ((Get-StationBlocker $r).Count -eq 0) ((Get-StationBlocker $r) -join ' | ')
-    Check 'config without mac: unchanged' $r.Unchanged
-    $r = Invoke-DryRun -Config "{`n  // a comment`n  `"port`": 18940`n}" -Extra @('-Mac', 'AA:BB:CC:DD:EE:02')
-    Check 'config without mac: kept, -Mac only for a new one' ($r.Text -match 'keep .+config\.json as it is \(-Mac is used only for a new config\.json\)') $r.Text
-    Check 'config without mac, -Mac: unchanged' $r.Unchanged
-
-    # an existing config with mac: no mac problem; its wake task name is used
-    $r = Invoke-DryRun -Config '{ "mac": "AA:BB:CC:DD:EE:03", "wakeTaskName": "MyWakeTask" }'
-    Check 'config with mac: no mac problem' ($r.Text -notmatch 'no station MAC|not a Bluetooth address') $r.Text
-    Check 'config with mac: the wake task name from the config' ($r.Text -match "register the wake task 'MyWakeTask'") $r.Text
-
-    # the 1.0.0 Python venv in the data directory: the dry run says it would be removed (after the health check), and removes nothing
-    $r = Invoke-DryRun -Config '{ "mac": "AA:BB:CC:DD:EE:06" }' -Dirs @('.venv\Scripts')
-    Check 'old venv: named as removed' ($r.Text -match 'would\s+remove the 1\.0\.0 Python venv .+\.venv') $r.Text
-    Check 'old venv: nothing removed' $r.Unchanged
-    $r = Invoke-DryRun -Config '{ "mac": "AA:BB:CC:DD:EE:07" }'
-    Check 'no old venv: nothing about it' ($r.Text -notmatch 'Python venv') $r.Text
-
-    # a config that is no JSON
-    $r = Invoke-DryRun -Config '{ "mac": '
-    Check 'broken config: named' ($r.Text -match 'blocked: .+config\.json cannot be read as JSON' -and $r.Code -eq 1) $r.Text
-
-    # a release layout: the exe is copied, no dotnet needed; the power-mode switch found beside it
+    # ---- a release: the exe does the work and gets the switches. The stand-in is compiled by Windows PowerShell (pwsh
+    # writes no exe); it prints its arguments and whether config.json was there, and ends with BW_FAKE_EXIT.
     $rel = Join-Path $base 'release'
-    foreach ($d in 'bin', 'tools', 'power-mode') { $null = New-Item -ItemType Directory -Path (Join-Path $rel $d) }
+    foreach ($d in 'bin', 'tools') { $null = New-Item -ItemType Directory -Path (Join-Path $rel $d) }
     Copy-Item -LiteralPath $installer -Destination $rel
-    foreach ($f in 'swap.ps1', 'wake-task.ps1', 'broker-task.ps1', 'shortcut.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $rel 'tools') }
-    [IO.File]::WriteAllText((Join-Path $rel 'bin\BluettiWatcher.exe'), 'stand-in')
-    [IO.File]::WriteAllText((Join-Path $rel 'power-mode\power-mode.ps1'), '# stand-in')
-    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Mac', 'AA:BB:CC:DD:EE:04', '-CapacityWh', '2048')
-    Check 'release: copies the exe' ($r.Text -match "would\s+copy the release's .+\\bin to the staging directory") $r.Text
-    Check 'release: no publish, no dotnet' ($r.Text -notmatch 'publish NativeAOT|no dotnet') $r.Text
-    Check 'release: the power-mode switch is copied' ($r.Text -match 'would\s+copy the power-mode switch .+power-mode\\\*\.ps1 to .+bluetti-watcher\\power-mode') $r.Text
-    Check 'release: no power-mode problem' ($r.Text -notmatch 'no .+power-mode\.ps1') $r.Text
-    Check 'release: exit 1 only with a blocked line' (($r.Code -eq 1) -eq ($r.Text -match 'blocked:') -and $r.Code -in 0, 1) "exit $($r.Code)"
-    Check 'release: nothing written' $r.Unchanged
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'broker-task.ps1') -Destination (Join-Path $rel 'tools')
+    $relExe = Join-Path $rel 'bin\BluettiWatcher.exe'
+    $compile = Join-Path $base 'compile.ps1'
+    [IO.File]::WriteAllText($compile, @"
+param(`$Out)
+`$ErrorActionPreference = 'Stop'
+Add-Type -OutputType ConsoleApplication -OutputAssembly `$Out -TypeDefinition 'class P { static int Main(string[] a) {
+  System.Console.WriteLine("exe: " + string.Join(" ", a));
+  return int.Parse(System.Environment.GetEnvironmentVariable("BW_FAKE_EXIT")); } }'
+"@)
+    $said = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $compile -Out $relExe 2>&1
+    if ($LASTEXITCODE) { throw "the stand-in exe was not compiled: $said" }
+    $release = Join-Path $rel 'install.ps1'
+    # -Apply as the service never reaches the broker step, so it is safe in an elevated shell too: nothing but the stand-in runs.
+    foreach ($c in @(
+            @{ Line = @(); Exe = '--install --dry-run' }
+            @{ Line = @('-Port', '18999'); Exe = '--install --port 18999 --dry-run' }
+            @{ Line = @('-Unattended'); Exe = '--install --unattended --dry-run' }
+            @{ Line = @('-Repair'); Exe = '--install --repair --dry-run' }
+            @{ Line = @('-Unattended', '-Port', '18999', '-Apply'); Exe = '--install --unattended --port 18999' }
+            @{ Line = @('-Repair', '-Apply'); Exe = '--install --repair' }
+            @{ Line = @('-RemoveWake', '-Apply'); Exe = '--uninstall --wake-only' }
+        )) {
+        $r = Invoke-Install -Script $release -Extra $c.Line
+        Check "release, '$($c.Line -join ' ')': the exe gets '$($c.Exe)'" ($r.Code -eq 0 -and $r.Passed -ceq "exe: $($c.Exe)") $r.Text
+        Check "release, '$($c.Line -join ' ')': nothing written by the script" $r.Unchanged $r.Text
+    }
+    foreach ($exit in 1, 2, 3, 4, 5) {
+        $r = Invoke-Install -Script $release -Extra '-Unattended', '-Apply' -Exit $exit
+        Check "release: the exe's exit code $exit is the script's" ($r.Code -eq $exit) "exit $($r.Code)"
+    }
+    $r = Invoke-Install -Script $release
+    Check 'release, dry run: the broker steps are the elevated part' ($r.Text -match '(?m)^elevated part \(the admin broker' -and $r.Text -match "would\s+elevated: register the task 'BluettiWatcherBroker': SYSTEM" -and $r.Text -match 'install\.ps1 -Broker -Apply in an elevated shell') $r.Text
+    $r = Invoke-Install -Script $release -Extra '-Unattended'
+    Check 'release, unattended: no admin broker, not even named' ($r.Text -notmatch '(?i)elevated|broker') $r.Text
 
-    # the service's own update (tools/update-run.ps1 runs it; its -Apply is in test-update-run.ps1)
-    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Unattended')
-    Check 'unattended: no admin broker, not even named' ($r.Text -notmatch '(?i)elevated|broker') $r.Text
-    Check 'unattended: no missing browser among the blockers' ($r.Text -notmatch 'neither Chrome nor Edge') $r.Text
-    Check 'unattended: only shortcuts that exist' (-not ([regex]::Match($r.Text, 'create the shortcuts (.+?) -> ').Groups[1].Value -split ' and ' | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) })) $r.Text
-    Check 'unattended: the rest as by hand' ($r.Text -match "register the logon task 'BluettiWatcher'" -and $r.Text -match "full control of the task 'BluettiWatcher'" -and $r.Unchanged) $r.Text
-    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Repair')
-    Check 'repair: swaps nothing in, nothing written' ($r.Code -eq 0 -and $r.Text -match 'Nothing is swapped in' -and $r.Text -notmatch 'staging|shortcut|blocked:' -and $r.Unchanged) $r.Text
+    # ---- -Mac and -CapacityWh: a new config.json only
+    $r = Invoke-Install -Script $release -Extra '-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', '2048'
+    Check '-Mac, dry run: named, not written' ($r.Code -eq 0 -and $r.Unchanged -and $r.Text -match 'would\s+write .+config\.json with mac AA:BB:CC:DD:EE:01 and capacityWh 2048') $r.Text
+    foreach ($c in @(
+            @{ Line = @('-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', '2048'); Want = '{"mac":"AA:BB:CC:DD:EE:01","capacityWh":2048}' }
+            @{ Line = @('-Mac', 'AA:BB:CC:DD:EE:01'); Want = '{"mac":"AA:BB:CC:DD:EE:01"}' }
+            @{ Line = @('-CapacityWh', '2048'); Want = '{"capacityWh":2048}' }
+        )) {
+        $r = Invoke-Install -Script $release -Extra ($c.Line + '-Unattended', '-Apply')
+        Check "new config ($($c.Line -join ' ')): only the keys given" ($r.Code -eq 0 -and ($r.Config | ConvertFrom-Json | ConvertTo-Json -Compress) -ceq $c.Want -and $r.Config -notmatch ',\s*\}') "$($r.Text) $($r.Config)"
+    }
+    foreach ($exit in 2, 5) {
+        $r = Invoke-Install -Script $release -Extra '-Mac', 'AA:BB:CC:DD:EE:01', '-Unattended', '-Apply' -Exit $exit
+        Check "exit ${exit}, nothing installed: the new config.json goes again" ($r.Code -eq $exit -and $null -eq $r.Config) "$($r.Text) $($r.Config)"
+    }
+    $r = Invoke-Install -Script $release -Extra '-Mac', 'AA:BB:CC:DD:EE:01', '-Unattended', '-Apply' -Exit 1
+    Check 'exit 1: the config.json stays, a later run keeps it' ($r.Config -match 'AA:BB:CC:DD:EE:01') $r.Text
+    $kept = '{ "mac": "AA:BB:CC:DD:EE:09" }'
+    foreach ($exit in 0, 2) {
+        $r = Invoke-Install -Script $release -Config $kept -Extra '-Mac', 'AA:BB:CC:DD:EE:0A', '-CapacityWh', '2048', '-Unattended', '-Apply' -Exit $exit
+        Check "an existing config.json is never changed (exit $exit), and that is said" ($r.Config -ceq $kept -and $r.Text -match 'config\.json stays as it is \(-Mac and -CapacityWh are for a new one only') "$($r.Text) $($r.Config)"
+    }
+    foreach ($c in @(
+            @{ Line = @('-Mac', 'not-a-mac'); Says = '-Mac is not a Bluetooth address: not-a-mac' }
+            @{ Line = @('-CapacityWh', '0'); Says = '-CapacityWh must be a positive number of Wh: 0' }
+            @{ Line = @('-CapacityWh', '-5'); Says = '-CapacityWh must be a positive number of Wh: -5' }
+        )) {
+        $r = Invoke-Install -Script $release -Extra $c.Line
+        Check "$($c.Line -join ' '), dry run: blocked, exit 1" ($r.Code -eq 1 -and $r.Text.Contains("blocked: $($c.Says)")) $r.Text
+        $r = Invoke-Install -Script $release -Extra ($c.Line + '-Unattended', '-Apply')
+        Check "$($c.Line -join ' '), -Apply: exit 2, the exe never runs" ($r.Code -eq 2 -and -not $r.Passed -and $r.Unchanged) $r.Text
+    }
 
-    # a checkout: published
-    $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:05', '-CapacityWh', '2048')
-    Check 'checkout: publishes into the staging directory' ($r.Text -match 'would\s+publish NativeAOT to the staging directory') $r.Text
-    $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:05', '-CapacityWh', '2048', '-Fallback')
-    Check 'checkout: -Fallback is the single file' ($r.Text -match 'would\s+publish trimmed self-contained single file') $r.Text
+    # ---- a checkout: published first, then the same command
+    $r = Invoke-Install
+    Check 'checkout, dry run: would publish, runs nothing' ($r.Code -eq 0 -and $r.Text -match 'would\s+publish the exe \(NativeAOT\) into a temp folder and run its --install' -and $r.Unchanged) $r.Text
+    $r = Invoke-Install -Extra '-Fallback'
+    Check 'checkout: -Fallback is the single file' ($r.Text -match 'would\s+publish the exe \(trimmed self-contained single file\)') $r.Text
+    # The publish is a stand-in that leaves the release's exe where -Out says.
+    $src = Join-Path $base 'checkout'
+    foreach ($d in 'tools', 'power-mode', 'src\BluettiWatcher') { $null = New-Item -ItemType Directory -Path (Join-Path $src $d) }
+    Copy-Item -LiteralPath $installer -Destination $src
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'broker-task.ps1') -Destination (Join-Path $src 'tools')
+    [IO.File]::WriteAllText((Join-Path $src 'src\BluettiWatcher\BluettiWatcher.csproj'), '<Project />')
+    [IO.File]::WriteAllText((Join-Path $src 'power-mode\power-mode.ps1'), '# stand-in')
+    $publish = Join-Path $src 'tools\publish.ps1'
+    [IO.File]::WriteAllText($publish, "param([string] `$Out, [switch] `$Fallback) `$null = New-Item -ItemType Directory -Path `$Out; Copy-Item '$relExe' `$Out; `"published to `$Out`$(if (`$Fallback) { ' fallback' })`"; exit 0")
+    $r = Invoke-Install -Script (Join-Path $src 'install.ps1') -Extra '-Unattended', '-Apply', '-Fallback'
+    $out = [regex]::Match($r.Text, 'published to (.+) fallback').Groups[1].Value
+    Check 'checkout, -Apply: publishes, then the same command' ($r.Code -eq 0 -and $r.Passed -ceq 'exe: --install --unattended' -and $out) $r.Text
+    Check 'checkout, -Apply: the temp folder is gone' ($out -and -not (Test-Path -LiteralPath (Split-Path $out))) $out
+    [IO.File]::WriteAllText($publish, 'param([string] $Out) exit 1')
+    $r = Invoke-Install -Script (Join-Path $src 'install.ps1') -Extra '-Mac', 'AA:BB:CC:DD:EE:01', '-Unattended', '-Apply'
+    Check 'checkout: a failed publish is exit 1, nothing written' ($r.Code -eq 1 -and -not $r.Passed -and $r.Unchanged) $r.Text
 
-    # -RemoveWake without -Apply: a dry run
-    $r = Invoke-DryRun -Extra @('-RemoveWake')
-    Check 'remove wake: dry run' ($r.Code -eq 0 -and $r.Text -match "would\s+remove the wake task 'BluettiWatcherWake'" -and $r.Unchanged) $r.Text
-    # -Broker without -Apply: the broker's steps alone; no installed exe = blocked, exit 1, nothing written
-    $r = Invoke-DryRun -Extra @('-Broker')
+    # ---- -RemoveWake
+    $r = Invoke-Install -Script $release -Extra '-RemoveWake'
+    Check 'remove wake, dry run: named, the exe not run' ($r.Code -eq 0 -and $r.Text -match 'would\s+remove the wake task' -and -not $r.Passed) $r.Text
+    $r = Invoke-Install -Extra '-RemoveWake'
+    Check 'remove wake, a checkout with nothing installed: blocked' ($r.Code -eq 1 -and $r.Text -match 'blocked: there is no .+bluetti-watcher\\bin\\BluettiWatcher\.exe') $r.Text
+
+    # ---- -Broker without -Apply: the broker's steps alone; no installed exe = blocked, exit 1, nothing written
+    $r = Invoke-Install -Extra '-Broker'
     Check 'broker: folder step' ($r.Text -match 'would\s+create .+\\BluettiWatcher\\broker with profiles\\.+ and .+\\BluettiWatcherBroker with requests\\') $r.Text
     Check 'broker: exe copy step, never the user bin' ($r.Text -match 'would\s+copy .+BluettiWatcher\.exe to .+\\broker\\bin\\BluettiWatcher\.exe \(SYSTEM runs this copy') $r.Text
     Check 'broker: task step' ($r.Text -match "would\s+register the task 'BluettiWatcherBroker': SYSTEM, no trigger") $r.Text
     Check 'broker: no exe blocks, exit 1' ($r.Code -eq 1 -and $r.Text -match 'blocked: no installed .+BluettiWatcher\.exe to copy') "exit $($r.Code)"
     Check 'broker: nothing written' $r.Unchanged
-    Check 'broker: no service steps' ($r.Text -notmatch 'swap|shortcut') $r.Text
     Check 'broker: from a checkout refused (nothing to verify the installed exe against)' ($r.Text -match 'blocked: from a source checkout the installed .+ cannot be verified') $r.Text
     # from a release: the installed exe must be the release's exe (its SHA-256), else blocked
-    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Broker') -Files @{ 'bin\BluettiWatcher.exe' = 'stand-in' }
-    Check 'broker, release: the installed exe is the release''s, not blocked' ($r.Code -eq 0 -and $r.Text -notmatch 'blocked:') $r.Text
-    $r = Invoke-DryRun -Script (Join-Path $rel 'install.ps1') -Extra @('-Broker') -Files @{ 'bin\BluettiWatcher.exe' = 'trojan' }
+    $r = Invoke-Install -Script $release -Extra '-Broker' -Installed 'trojan'
     Check 'broker, release: an installed exe that differs is blocked' ($r.Code -eq 1 -and $r.Text -match 'blocked: the installed .+ is not this release''s exe') $r.Text
-    # a normal dry run lists the broker's steps as the elevated part, and how to run it from a shell that is not elevated
-    $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:01', '-CapacityWh', '2048')
-    Check 'install: names the broker step' ($r.Text -match 'install\.ps1 -Broker -Apply in an elevated shell') $r.Text
-    Check 'install: the elevated part is labelled' ($r.Text -match '(?m)^elevated part \(the admin broker') $r.Text
-    Check 'install: broker folder step is an elevated would line' ($r.Text -match 'would\s+elevated: create .+\\BluettiWatcher\\broker with profiles\\.+ and .+\\BluettiWatcherBroker with requests\\') $r.Text
-    Check 'install: broker exe copy step is an elevated would line' ($r.Text -match 'would\s+elevated: copy .+BluettiWatcher\.exe to .+\\broker\\bin\\BluettiWatcher\.exe') $r.Text
-    Check 'install: broker task step is an elevated would line' ($r.Text -match "would\s+elevated: register the task 'BluettiWatcherBroker': SYSTEM") $r.Text
-    Check 'install: broker steps after the service steps' ($r.Text.IndexOf("register the task 'BluettiWatcherBroker'") -gt $r.Text.IndexOf("register the logon task 'BluettiWatcher'")) $r.Text
-    # the shortcut carrying the app id is written before the swap starts the new service: its first notices are toasts
-    Check 'install: shortcut step before the swap' ($r.Text.IndexOf('create the shortcuts') -ge 0 -and $r.Text.IndexOf('create the shortcuts') -lt $r.Text.IndexOf('swap, the only downtime')) $r.Text
-    Check 'install: no leave-as-it-is broker line' ($r.Text -notmatch 'leave the admin broker') $r.Text
-    Check 'install with broker steps: nothing written' $r.Unchanged
-    # a prefix no task has: no old GPU task to remove
-    $r = Invoke-DryRun -Config ('{ "mac": "AA:BB:CC:DD:EE:0C", "powerMode": { "taskPrefix": "BwInstallTest' + [Guid]::NewGuid().ToString('N') + '" } }')
-    Check 'install: no old GPU task present, none named' ($r.Text -notmatch 'old GPU task') $r.Text
-    Check 'install: no old GPU task present, unchanged' $r.Unchanged
-    # the wake task name from the config: never the service's own task, only plain characters
-    $mac = '"mac": "AA:BB:CC:DD:EE:06"'
-    foreach ($bad in 'BluettiWatcher', 'bluettiwatcher', 'a\\b', 'x*', 'a;b', 'a\"b', 'abc\n', ' lead', 'trail.', ('n' * 101)) {
-        $r = Invoke-DryRun -Config "{ $mac, `"wakeTaskName`": `"$bad`" }"
-        Check "wake name '$bad': blocked" ($r.Code -eq 1 -and $r.Text -match 'blocked: wakeTaskName in .+config\.json: refused: the wake task name') $r.Text
-        Check "wake name '$bad': nothing written" $r.Unchanged
-    }
-    $r = Invoke-DryRun -Config "{ $mac, `"wakeTaskName`": `"BluettiWatcher`" }"
-    Check 'wake name = service task: says so' ($r.Text -match "is the service's own task") $r.Text
-    $r = Invoke-DryRun -Config "{ $mac, `"wakeTaskName`": `"My Wake-task_1.2`" }"
-    Check 'wake name with every allowed character: accepted' ($r.Text -notmatch 'wakeTaskName' -and $r.Text -match "register the wake task 'My Wake-task_1\.2'") $r.Text
-    $r = Invoke-DryRun -Config "{ $mac, `"wakeTaskName`": `"BluettiWatcher`" }" -Extra @('-RemoveWake')
-    Check '-RemoveWake with the service task name: refused, exit 1' ($r.Code -eq 1 -and $r.Text -match 'blocked: wakeTaskName' -and $r.Text -notmatch 'would\s+remove the wake task') $r.Text
-    $r = Invoke-DryRun -Config "{ $mac, `"WakeTaskName`": `"Other`" }"
-    Check 'wake name key in the wrong case: blocked' ($r.Code -eq 1 -and $r.Text -match 'blocked: the key WakeTaskName in .+config\.json must be written exactly "wakeTaskName"') $r.Text
-
-    # the service reads keys case-sensitively: "MAC" is a missing mac
-    $r = Invoke-DryRun -Config '{ "MAC": "AA:BB:CC:DD:EE:07" }'
-    Check 'MAC key: named as a missing mac' ($r.Code -eq 1 -and $r.Text -match 'blocked: no station MAC: the key MAC in .+config\.json must be written exactly "mac"') $r.Text
-    $r = Invoke-DryRun -Config '{ "mac": "AA:BB:CC:DD:EE:07", "MAC": "x" }'
-    Check 'mac key present: a second MAC key is no problem' ($r.Text -notmatch 'no station MAC') $r.Text
-
-    # no Python: a python that fails first on PATH changes nothing, and no step names a venv
-    $fake = Join-Path $base 'fakepython'
-    $null = New-Item -ItemType Directory -Path $fake
-    [IO.File]::WriteAllText((Join-Path $fake 'python.cmd'), "@exit /b 9`r`n")
-    $r = Invoke-DryRun -Extra @('-Mac', 'AA:BB:CC:DD:EE:08', '-CapacityWh', '2048') -Env @{ PATH = "$fake;$env:PATH" }
-    Check 'no Python needed: no python or venv in any line' ($r.Text -notmatch '(?i)python|venv|requirements\.lock') $r.Text
-    Check 'no Python needed: nothing blocked by it' ($r.Text -notmatch 'blocked: .*(?i)python') $r.Text
-    Check 'shortcuts: the Start-menu one would carry the app id' ($r.Text -match 'Programs\\Bluetti Watcher\.lnk with the app id BluettiWatcher') $r.Text
-
-    # the shortcuts (tools/shortcut.ps1, on temp files): the Start-menu one carries the app id the service's toasts use
-    . (Join-Path $repo 'tools\shortcut.ps1')
-    $lnkDir = Join-Path $base 'shortcuts'
-    $null = New-Item -ItemType Directory -Path $lnkDir
-    $startLnk = Join-Path $lnkDir 'start.lnk'
-    $deskLnk = Join-Path $lnkDir 'desk.lnk'
-    $browserExe = Join-Path ([Environment]::GetFolderPath('Windows')) 'notepad.exe'
-    Set-WatcherShortcut -Path $startLnk -Browser $browserExe -Url 'http://127.0.0.1:18940/' -AppId $script:WatcherAppId
-    Set-WatcherShortcut -Path $deskLnk -Browser $browserExe -Url 'http://127.0.0.1:18940/'
-    Check 'shortcuts: the app id is set and reads back' ((Get-WatcherShortcutAppId $startLnk) -ceq 'BluettiWatcher') "$(Get-WatcherShortcutAppId $startLnk)"
-    Check 'shortcuts: without -AppId none is set' ($null -eq (Get-WatcherShortcutAppId $deskLnk)) "$(Get-WatcherShortcutAppId $deskLnk)"
-    $read = (New-Object -ComObject WScript.Shell).CreateShortcut($startLnk)
-    Check 'shortcuts: the target and the app-mode page stay' ($read.TargetPath -ieq $browserExe -and $read.Arguments -ceq '--app=http://127.0.0.1:18940/') "$($read.TargetPath) $($read.Arguments)"
-    $toastsSource = Get-Content -Raw -LiteralPath (Join-Path $repo 'src\BluettiWatcher\Tray\Toasts.cs')
-    Check 'shortcuts: the app id is the one the service toasts under' ($toastsSource -cmatch "AppId = `"$([regex]::Escape($script:WatcherAppId))`";")
-    # the 1.0.0 venv's removal (the function out of install.ps1, run on temp folders only): a plain folder goes whole; a
-    # junction or symlink at the venv, or inside it, is unlinked alone and what it points at stays; a file is refused
-    $ast = [Management.Automation.Language.Parser]::ParseFile($installer, [ref] $null, [ref] $null)
-    $fn = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-WatcherOldVenv' }, $true) | Select-Object -First 1
-    Check 'old venv removal: install.ps1 has Remove-WatcherOldVenv' ($null -ne $fn)
-    if ($fn) {
-        . ([scriptblock]::Create($fn.Extent.Text))
-        $v = Join-Path $base 'venvtest'
-        $null = New-Item -ItemType Directory -Path $v
-        $keepDir = Join-Path $v 'keep'
-        $null = New-Item -ItemType Directory -Path $keepDir
-        $keep = Join-Path $keepDir 'keep.txt'
-        [IO.File]::WriteAllText($keep, 'x')
-
-        $plain = Join-Path $v 'plain'
-        $null = New-Item -ItemType Directory -Path (Join-Path $plain 'Scripts')
-        [IO.File]::WriteAllText((Join-Path $plain 'Scripts\python.txt'), 'x')
-        $text = Remove-WatcherOldVenv $plain
-        Check 'old venv removal: a plain folder goes' (-not (Test-Path -LiteralPath $plain)) $text
-        Check 'old venv removal: a plain folder is named removed' ($text -match 'removed the 1\.0\.0 Python venv') $text
-
-        $link = Join-Path $v 'linked'
-        $null = New-Item -ItemType Junction -Path $link -Target $keepDir
-        $text = Remove-WatcherOldVenv $link
-        Check 'old venv removal: a junction at the venv is unlinked' (-not (Test-Path -LiteralPath $link)) $text
-        Check 'old venv removal: what the junction pointed at stays' (Test-Path -LiteralPath $keep) $text
-        Check 'old venv removal: a junction is named a link' ($text -match 'removed the link') $text
-
-        $nested = Join-Path $v 'nested'
-        $null = New-Item -ItemType Directory -Path $nested
-        $null = New-Item -ItemType Junction -Path (Join-Path $nested 'Lib') -Target $keepDir
-        $null = Remove-WatcherOldVenv $nested
-        Check 'old venv removal: a venv holding a junction goes' (-not (Test-Path -LiteralPath $nested))
-        Check 'old venv removal: what the inner junction pointed at stays' (Test-Path -LiteralPath $keep)
-
-        $symlink = Join-Path $v 'symlinked'
-        $made = $false
-        try { $null = New-Item -ItemType SymbolicLink -Path $symlink -Target $keepDir; $made = $true } catch { $made = $false }   # needs a privilege: skipped without it
-        if ($made) {
-            $null = Remove-WatcherOldVenv $symlink
-            Check 'old venv removal: a symlink at the venv is unlinked' (-not (Test-Path -LiteralPath $symlink))
-            Check 'old venv removal: what the symlink pointed at stays' (Test-Path -LiteralPath $keep)
-        }
-
-        $file = Join-Path $v 'afile'
-        [IO.File]::WriteAllText($file, 'x')
-        $threw = $false
-        try { $null = Remove-WatcherOldVenv $file } catch { $threw = $true }
-        Check 'old venv removal: a plain file is refused and stays' ($threw -and (Test-Path -LiteralPath $file))
-    }
-
+    [IO.File]::WriteAllText($relExe, 'stand-in')
+    $r = Invoke-Install -Script $release -Extra '-Broker' -Installed 'stand-in'
+    Check 'broker, release: the installed exe is the release''s, not blocked' ($r.Code -eq 0 -and $r.Text -notmatch 'blocked:' -and -not $r.Passed) $r.Text
     # Install-WatcherBroker against fake icacls / Task Scheduler in a temp folder: what SYSTEM runs, who may write.
     & {
         . (Join-Path $PSScriptRoot 'broker-task.ps1')

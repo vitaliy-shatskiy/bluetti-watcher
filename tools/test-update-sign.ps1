@@ -95,24 +95,24 @@ try {
     Invoke-TestGit $repo init --quiet
     [IO.File]::WriteAllText("$repo\.gitattributes", "* text=auto`n")
     [IO.File]::WriteAllText("$repo\install.ps1", "one`ntwo`n")
-    [IO.File]::WriteAllText("$repo\tools\swap.ps1", "swap`n")
+    [IO.File]::WriteAllText("$repo\tools\broker-task.ps1", "swap`n")
     [IO.File]::WriteAllText("$repo\README.md", "[a](b.md)`n")
-    Invoke-TestGit $repo add install.ps1 tools/swap.ps1 README.md .gitattributes
+    Invoke-TestGit $repo add install.ps1 tools/broker-task.ps1 README.md .gitattributes
     Invoke-TestGit $repo commit --quiet -m first
     $commit = (& git -C $repo rev-parse HEAD).Trim()
     [IO.File]::WriteAllText("$pkg\install.ps1", "one`r`ntwo`r`n")
-    [IO.File]::WriteAllText("$pkg\tools\swap.ps1", "swap`n")
+    [IO.File]::WriteAllText("$pkg\tools\broker-task.ps1", "swap`n")
     [IO.File]::WriteAllText("$pkg\README.md", "[a](https://example.invalid/b.md)`n")
     [IO.File]::WriteAllBytes("$pkg\bin\BluettiWatcher.exe", [byte[]](1..9))
     $foreign = @(Get-ForeignReleaseFile $pkg $repo $commit)
     Check 'the commit''s files, CRLF for LF, a rewritten .md and the exe: nothing foreign' ($foreign.Count -eq 0) ($foreign -join ', ')
     # The checkout edited after the tag does not vouch for the zip: the commit does.
-    [IO.File]::WriteAllText("$repo\tools\swap.ps1", "swap evil`n")
-    [IO.File]::WriteAllText("$pkg\tools\swap.ps1", "swap evil`n")
+    [IO.File]::WriteAllText("$repo\tools\broker-task.ps1", "swap evil`n")
+    [IO.File]::WriteAllText("$pkg\tools\broker-task.ps1", "swap evil`n")
     [IO.File]::WriteAllText("$pkg\tools\extra.ps1", "extra`n")
     [IO.File]::WriteAllText("$pkg\bin\run.ps1", "run`n")
     $foreign = @(Get-ForeignReleaseFile $pkg $repo $commit | Sort-Object)
-    Check 'a changed script, an added one and one in bin are foreign' (($foreign -join ',') -ceq 'bin/run.ps1,tools/extra.ps1,tools/swap.ps1') ($foreign -join ', ')
+    Check 'a changed script, an added one and one in bin are foreign' (($foreign -join ',') -ceq 'bin/run.ps1,tools/broker-task.ps1,tools/extra.ps1') ($foreign -join ', ')
     Check 'an unknown commit is an error, not "nothing foreign"' ((Get-ErrorText { Get-ForeignReleaseFile $pkg $repo ('0' * 40) 2>$null }) -match 'git ls-tree')
 
     # ---- the entry

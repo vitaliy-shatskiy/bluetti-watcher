@@ -301,6 +301,26 @@ try {
         Check "$($c.Name): exit 1, nothing of the release run, nothing signed" ($r.Code -eq 1 -and $r.Text -match $c.Says -and $r.Calls -notmatch 'install|upload') "$($r.Text) $($r.Calls)"
     }
 
+    # ---- service-exe.ps1: a console exe copied with the GUI subsystem, the original untouched
+    . (Join-Path $PSScriptRoot 'service-exe.ps1')
+    $twinDir = Join-Path $base 'twin'
+    $null = New-Item -ItemType Directory -Path $twinDir
+    $console = Join-Path $twinDir 'BluettiWatcher.exe'
+    $service = Join-Path $twinDir 'BluettiWatcherService.exe'
+    Copy-Item -LiteralPath (Join-Path $fakeBin 'exe-9.8.7.exe') -Destination $console
+    $wrote = New-WatcherServiceExe -Dir $twinDir
+    $was = [IO.File]::ReadAllBytes($console)
+    $is = [IO.File]::ReadAllBytes($service)
+    $at = [BitConverter]::ToInt32($was, 0x3C) + 24 + 68
+    $differ = @(for ($i = 0; $i -lt $was.Length; $i++) { if ($was[$i] -ne $is[$i]) { $i } })
+    Check 'service exe: only the subsystem differs, console (3) to GUI (2)' ($wrote -and $was.Length -eq $is.Length -and ($differ -join ',') -eq "$at" -and $was[$at] -eq 3 -and $is[$at] -eq 2) "wrote $wrote, differ $differ"
+    [IO.File]::WriteAllText($service, 'there')
+    Check 'service exe: one that is there stays' (-not (New-WatcherServiceExe -Dir $twinDir) -and [IO.File]::ReadAllText($service) -ceq 'there')
+    [IO.File]::Delete($service)
+    [IO.File]::WriteAllText($console, 'MZ but nothing else')
+    $said = try { $null = New-WatcherServiceExe -Dir $twinDir; '' } catch { $_.Exception.Message }
+    Check 'service exe: a file that is no Windows exe is refused, nothing written' ($said -match 'not a Windows exe' -and -not (Test-Path -LiteralPath $service)) $said
+
     # ---- package.ps1: the service's exe in the zip
     $pkg = Join-Path $base 'dist\pkg'
     $twin = Join-Path $pkg 'bin\BluettiWatcherService.exe'
@@ -313,9 +333,9 @@ try {
     Remove-Item -LiteralPath $twin
     $r = & $pack
     $names = if ($r.Code -eq 0) { $z = [IO.Compression.ZipFile]::OpenRead($r.Last); try { @($z.Entries.FullName) -replace '\\', '/' } finally { $z.Dispose() } }
-    $want = 'bin/BluettiWatcher.exe', 'bin/BluettiWatcherService.exe', 'install.ps1', 'tools/swap.ps1', 'tools/wake-task.ps1', 'tools/broker-task.ps1', 'tools/shortcut.ps1', 'tools/update-run.ps1', 'power-mode/power-mode.ps1', 'power-mode/power-mode-end.ps1', 'power-mode/power-mode-flag.ps1'
+    $want = 'bin/BluettiWatcher.exe', 'bin/BluettiWatcherService.exe', 'install.ps1', 'tools/broker-task.ps1', 'tools/update-run.ps1', 'power-mode/power-mode.ps1', 'power-mode/power-mode-end.ps1', 'power-mode/power-mode-flag.ps1'
     $gone = @($want | Where-Object { $_ -notin $names })
-    Check 'package: the zip holds both exes, install.ps1 with its tools, update-run.ps1 and power-mode' ($r.Code -eq 0 -and -not $gone) "missing: $($gone -join ', ') $($r.Text)"
+    Check 'package: the zip holds both exes, install.ps1 with its tool, update-run.ps1 and power-mode' ($r.Code -eq 0 -and -not $gone) "missing: $($gone -join ', ') $($r.Text)"
 }
 catch {
     Write-Output "FAIL  unexpected: $($_.Exception.Message) at $($_.InvocationInfo.ScriptLineNumber)"
