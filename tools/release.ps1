@@ -7,7 +7,8 @@ release.ps1 - cut a release from main: DRY RUN by default, prints each check and
 
 Checks (dry run and -Push): the branch is main, the tree is clean (untracked files count), HEAD is origin/main after a
 fetch, the version in src/BluettiWatcher/BluettiWatcher.csproj has its "## [X.Y.Z] - YYYY-MM-DD" section in CHANGELOG.md
-(the release notes are that section), and the tag vX.Y.Z exists neither here nor on origin.
+(the release notes are that section), the tag vX.Y.Z exists neither here nor on origin, and the newest ci.yml run of HEAD on
+main passed: a red, cancelled or missing one stops the release, and -Push waits for one that still runs.
 
 -Push, only when every check passed: the annotated tag vX.Y.Z on HEAD, pushed to origin (that starts release.yml); the
 release.yml run for HEAD watched to its end (gh run watch); then the release is verified and signed:
@@ -23,7 +24,7 @@ release.yml run for HEAD watched to its end (gh run watch); then the release is 
 clean tree at the tagged commit (git switch --detach vX.Y.Z). Safe to repeat: an update.json that this key signed for
 this zip stays, with its date.
 
-Both need gh, signed in, and the private key in BLUETTI_UPDATE_KEY, its public half a constant of
+All need gh, signed in; these two also the private key in BLUETTI_UPDATE_KEY, its public half a constant of
 src/BluettiWatcher/Update/UpdateKeys.cs; without it -Push stops before it tags. The key is taken out of the environment
 first: no program started here gets it. A dry run with a key set says which constant it belongs to.
 
@@ -39,7 +40,9 @@ param(
     [string] $GitHubRepo = 'vitaliy-shatskiy/bluetti-watcher',
     [string] $Remote = 'origin',
     [string] $Branch = 'main',
-    [int] $FindRunSec = 120
+    [int] $FindRunSec = 120,
+    [int] $CiPollSec = 15,
+    [int] $CiWaitMin = 60
 )
 $ErrorActionPreference = 'Stop'
 $script:failed = 0
@@ -78,11 +81,9 @@ try {
     if (-not $m -or -not $m.Success) { Stop-Release 2 "COULD NOT RUN: no <Version>X.Y.Z</Version> in $csproj" }
     $version = $m.Groups[1].Value
     $tag = "v$version"
-    if ($acts) {
-        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Stop-Release 2 'COULD NOT RUN: gh is not on PATH (it watches the release run, downloads the release and uploads update.json)' }
-        $auth = Invoke-Gh auth status
-        if ($auth.Code -ne 0) { Stop-Release 2 "COULD NOT RUN: gh is not signed in ($($auth.Out | Select-Object -First 1))" }
-    }
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Stop-Release 2 'COULD NOT RUN: gh is not on PATH (it asks for the CI of the commit, watches the release run, downloads the release and uploads update.json)' }
+    $auth = Invoke-Gh auth status
+    if ($auth.Code -ne 0) { Stop-Release 2 "COULD NOT RUN: gh is not signed in ($($auth.Out | Select-Object -First 1))" }
     if ($acts -or $keyText) {
         $key = Open-UpdateKey $keyText
         $keysFile = Join-Path $Repo 'src\BluettiWatcher\Update\UpdateKeys.cs'
@@ -93,6 +94,29 @@ try {
     if ($fetch.Code -ne 0) { Stop-Release 2 "COULD NOT RUN: git fetch $Remote $Branch failed: $($fetch.Text)" }
 }
 catch { Stop-Release 2 "COULD NOT RUN: $($_.Exception.Message)" }
+
+# The newest ci.yml run of HEAD on the branch; $null when there is none. An older one that failed is settled by it.
+function Get-CiRun {
+    $list = Invoke-Gh run list --repo $GitHubRepo --workflow ci.yml --branch $Branch --commit $head --limit 20 --json 'databaseId,status,conclusion'
+    if ($list.Code -ne 0) { Stop-Release 2 "COULD NOT RUN: the CI of $($head.Substring(0, 7)) on $Branch is unknown: $($list.Text)" }
+    $list.Text | ConvertFrom-Json | Sort-Object databaseId -Descending | Select-Object -First 1
+}
+# release.yml runs the same tests, but a flaky one can pass there while the branch stays red: 2.2.0 went out that way.
+# -Wait: a run that the merge has only just started is waited for.
+function Test-BranchCi([switch] $Wait) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $said = $false
+    while ($true) {
+        $run = Get-CiRun
+        if ($run -and $run.status -eq 'completed') { break }
+        if (-not $Wait -or $clock.Elapsed.TotalSeconds -ge $(if ($run) { $CiWaitMin * 60 } else { $FindRunSec })) { break }
+        if ($run -and -not $said) { $said = $true; Write-Output "      waiting for the CI run $($run.databaseId) of $Branch" }
+        Start-Sleep -Seconds $CiPollSec
+    }
+    if (-not $run) { Write-Check $false "$($head.Substring(0, 7)) has a CI run on $Branch (start one: gh workflow run ci.yml --ref $Branch)"; return }
+    $why = if ($run.status -ne 'completed') { ' (it is still running)' } elseif ($run.conclusion -ne 'success') { " ($($run.conclusion): gh run view $($run.databaseId) --log-failed)" }
+    Write-Check (-not $why) "the CI run $($run.databaseId) of $($head.Substring(0, 7)) on $Branch passed$why"
+}
 
 # ---- the checks
 Write-Output "release: version $version (tag $tag) from $csproj"
@@ -120,6 +144,7 @@ else {
     $section = if (Test-Path -LiteralPath $changelog) { [regex]::IsMatch([IO.File]::ReadAllText($changelog), "(?m)^## \[$([regex]::Escape($version))\] - \d{4}-\d{2}-\d{2}\s*$") } else { $false }
     Write-Check $section "CHANGELOG.md has the section ## [$version] - <date>"
     Write-Check (-not $localTag -and -not $remoteTag) "the tag $tag is new$(if ($localTag -or $remoteTag) { " (it exists $(@($(if ($localTag) { 'here' }), $(if ($remoteTag) { "on $Remote" }) | Where-Object { $_ }) -join ' and '): bump the version)" })"
+    Test-BranchCi -Wait:($Push -and -not $script:failed)
 }
 
 if (-not $acts) {

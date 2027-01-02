@@ -107,7 +107,8 @@ pwsh -NoProfile -File tools/release.ps1 -SignOnly  # verify and sign the release
 
 Checks: on main, a clean tree (untracked files count), HEAD equal to origin/main after a fetch, a `## [X.Y.Z] -
 YYYY-MM-DD` section in `CHANGELOG.md` for the `<Version>` of `src/BluettiWatcher/BluettiWatcher.csproj` (that section
-is the release notes), and no tag `vX.Y.Z` here or on origin. `-Push` then pushes an annotated tag, watches the run
+is the release notes), no tag `vX.Y.Z` here or on origin, and the newest CI run of HEAD on main passed (`-Push` waits for one
+that still runs; a red, cancelled or missing one stops the release). `-Push` then pushes an annotated tag, watches the run
 (`gh run watch`) and, in this order:
 
 1. downloads the zip and Setup.exe with the `.sha256` of each and compares the hashes;
@@ -120,7 +121,7 @@ is the release notes), and no tag `vX.Y.Z` here or on origin. `-Push` then pushe
 `-SignOnly` does these five steps for the tag of the csproj's version, when the run or a later step failed. It wants a
 clean tree at that commit (`git switch --detach vX.Y.Z`) and is safe to repeat.
 
-Both need `gh`, signed in, and the private key in the environment variable `BLUETTI_UPDATE_KEY` (PKCS#8 as base64), set
+All need `gh`, signed in; `-Push` and `-SignOnly` also the private key in the environment variable `BLUETTI_UPDATE_KEY` (PKCS#8 as base64), set
 for that one run from a secret store; never write it to a file or type it into a command. Without a usable key `-Push`
 stops before it tags. Exit 0 passed, 1 a check failed, 2 could not run.
 

@@ -31,9 +31,22 @@ try {
     [IO.File]::WriteAllText((Join-Path $fakeBin 'gh.cmd'), "@pwsh -NoProfile -NonInteractive -File `"%~dp0gh.ps1`" %*`r`n")
     [IO.File]::WriteAllText((Join-Path $fakeBin 'gh.ps1'), @'
 $verb = "$($args[0]) $($args[1])"
+if ($verb -eq 'run list' -and $args -contains 'ci.yml') { $verb = 'run list ci' }
 [IO.File]::AppendAllText($env:BW_FAKE_GH_LOG, "$verb$(if ($env:BLUETTI_UPDATE_KEY) { ' KEY' })`n")
 switch ($verb) {
     'auth status' { if ($env:BW_FAKE_GH_AUTH -eq 'no') { 'You are not logged into any GitHub hosts.'; exit 1 }; 'Logged in'; exit 0 }
+    # BW_FAKE_GH_CI: what each look at the CI of main finds, the last one from then on. Only the commit and branch asked for count.
+    'run list ci' {
+        $states = $env:BW_FAKE_GH_CI -split ','
+        $looks = @([IO.File]::ReadAllLines($env:BW_FAKE_GH_LOG) -like 'run list ci*').Count
+        $state = $states[[Math]::Min($looks, $states.Count) - 1]
+        $said = $args -join ' '
+        if ($state -eq 'error') { 'HTTP 502'; exit 1 }
+        if ($state -eq 'none' -or $said -notlike "*--commit $env:BW_FAKE_GH_SHA*" -or $said -notlike '*--branch main*') { '[]'; exit 0 }
+        $newest = if ($state -eq 'running') { '"status":"in_progress","conclusion":""' } else { "`"status`":`"completed`",`"conclusion`":`"$($state -replace '^after-failure-')`"" }
+        $older = if ($state -like 'after-failure-*') { '{"databaseId":6,"status":"completed","conclusion":"failure"},' }
+        "[$older{`"databaseId`":7,$newest}]"; exit 0
+    }
     'run list' { "[{`"databaseId`":42,`"headSha`":`"$env:BW_FAKE_GH_SHA`"}]"; exit 0 }
     'run watch' { "run $($args[2]) watched"; exit [int]$env:BW_FAKE_GH_WATCH }
     'release download' {
@@ -130,7 +143,7 @@ function New-Assets($w, [switch] $BadHash, [switch] $Changed, [ValidateSet('good
 # Calls = the gh verbs of the run and "installer", in their order.
 function Invoke-Release($w, [string[]] $Extra = @(), [hashtable] $Env = @{}) {
     # The tagger: a CI runner has no git identity of its own.
-    $vars = @{ BW_FAKE_GH_AUTH = 'yes'; BW_FAKE_GH_SHA = $w.Head; BW_FAKE_GH_WATCH = '0'; BW_FAKE_GH_ASSETS = ''; BW_FAKE_GH_ATTEST = 'yes'; BW_FAKE_GH_SETUP_SHA = $w.Head; BW_FAKE_INSTALL_EXIT = '0'; BW_FAKE_GH_UPLOAD = 'yes'; BW_FAKE_GH_LOG = (Join-Path $base 'calls.log'); BLUETTI_UPDATE_KEY = $privates[0]; GIT_COMMITTER_NAME = 'test'; GIT_COMMITTER_EMAIL = 'test@example.invalid' }
+    $vars = @{ BW_FAKE_GH_AUTH = 'yes'; BW_FAKE_GH_SHA = $w.Head; BW_FAKE_GH_CI = 'success'; BW_FAKE_GH_WATCH = '0'; BW_FAKE_GH_ASSETS = ''; BW_FAKE_GH_ATTEST = 'yes'; BW_FAKE_GH_SETUP_SHA = $w.Head; BW_FAKE_INSTALL_EXIT = '0'; BW_FAKE_GH_UPLOAD = 'yes'; BW_FAKE_GH_LOG = (Join-Path $base 'calls.log'); BLUETTI_UPDATE_KEY = $privates[0]; GIT_COMMITTER_NAME = 'test'; GIT_COMMITTER_EMAIL = 'test@example.invalid' }
     foreach ($k in $Env.Keys) { $vars[$k] = $Env[$k] }
     [IO.File]::WriteAllText($vars.BW_FAKE_GH_LOG, '')
     $saved = @{}
@@ -201,6 +214,24 @@ try {
     $r = Invoke-Release $w
     Check 'not on main: exit 1' ($r.Code -eq 1 -and $r.Text -match 'FAIL  on the branch main \(HEAD is on topic\)') $r.Text
 
+    # ---- the CI of main: a release over a red, unfinished or missing run is refused
+    $w = New-World
+    $assets = New-Assets $w
+    foreach ($c in @(
+            @{ Name = 'failed'; Ci = 'failure'; Exit = 1; Says = 'FAIL  the CI run 7 of \w{7} on main passed \(failure: gh run view 7 --log-failed\)' }
+            @{ Name = 'cancelled'; Ci = 'cancelled'; Exit = 1; Says = 'FAIL  the CI run 7 of \w{7} on main passed \(cancelled:' }
+            @{ Name = 'none for the commit'; Ci = 'none'; Exit = 1; Says = 'FAIL  \w{7} has a CI run on main \(start one: gh workflow run ci\.yml --ref main\)' }
+            @{ Name = 'asked in vain'; Ci = 'error'; Exit = 2; Says = 'COULD NOT RUN: the CI of \w{7} on main is unknown: HTTP 502' }
+            @{ Name = 'running, then failed'; Ci = 'running,failure'; Exit = 1; Says = 'FAIL  the CI run 7 of \w{7} on main passed \(failure:' }
+        )) {
+        $r = Invoke-Release $w -Extra @('-Push', '-CiPollSec', '1', '-FindRunSec', '1') -Env @{ BW_FAKE_GH_ASSETS = $assets; BW_FAKE_GH_CI = $c.Ci }
+        Check "-Push, the CI of main $($c.Name): exit $($c.Exit), nothing tagged or pushed" ($r.Code -eq $c.Exit -and $r.Text -match $c.Says -and -not (Test-Tag $w.Clone) -and -not (Test-Tag $w.Origin)) $r.Text
+    }
+    $r = Invoke-Release $w -Env @{ BW_FAKE_GH_CI = 'running' }
+    Check 'dry run while the CI of main runs: exit 1, does not wait' ($r.Code -eq 1 -and $r.Text -match 'FAIL  the CI run 7 of \w{7} on main passed \(it is still running\)') $r.Text
+    $r = Invoke-Release $w -Extra @('-Push', '-CiPollSec', '1') -Env @{ BW_FAKE_GH_ASSETS = $assets; BW_FAKE_GH_CI = 'none,running,after-failure-success' }
+    Check '-Push, the CI of main starts, runs and passes: waited for, the newest run counts, then tagged' ($r.Code -eq 0 -and $r.Calls -cmatch '^auth status, run list ci, run list ci, run list ci, run list, run watch' -and (Test-Tag $w.Origin)) "$($r.Text) $($r.Calls)"
+
     # ---- could not run
     $w = New-World
     [IO.File]::WriteAllText((Join-Path $w.Clone 'src\BluettiWatcher\BluettiWatcher.csproj'), "<Project />`n")
@@ -237,7 +268,7 @@ try {
     $zip = Join-Path $assets 'bluetti-watcher-9.8.7-win-x64.zip'
     $signed = Join-Path $assets 'update.json'
     Check '-Push: the uploaded update.json is signed with the key and names the zip' (Test-UpdateManifest $signed $zip 9.8.7 $signer)
-    Check '-Push: attested before the installer ran, uploaded after it, no program saw the key' ($r.Calls -ceq 'auth status, run list, run watch, release download, attestation verify, attestation verify, installer, release upload') $r.Calls
+    Check '-Push: attested before the installer ran, uploaded after it, no program saw the key' ($r.Calls -ceq 'auth status, run list ci, run list, run watch, release download, attestation verify, attestation verify, installer, release upload') $r.Calls
     Check '-Push: the private key is not in the output' (-not $r.Text.Contains($privates[0]))
 
     # ---- -SignOnly, on the release above
@@ -360,6 +391,7 @@ try {
         $start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath, [string[]]('-NoProfile', '-NonInteractive', '-File', $File))
         $start.WorkingDirectory = $hand
         $start.RedirectStandardOutput = $true
+        $start.CreateNoWindow = $true
         foreach ($k in $Env.Keys) { $start.Environment[$k] = $Env[$k] }
         $p = [Diagnostics.Process]::Start($start)
         $text = $p.StandardOutput.ReadToEnd()
