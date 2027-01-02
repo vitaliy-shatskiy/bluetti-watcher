@@ -27,6 +27,11 @@ The release notes on GitHub are this file's section for the tag.
 - `install.ps1` still works and hands the installation to the exe; the admin broker is still set up by it. Without `-Port` it
   keeps the port of the installed version, and when a step of the installation fails it leaves the broker step out.
 
+### Fixed
+
+- The PC is woken during a cut also for a user signed in as Windows' built-in Administrator: the installation took its own wake
+  task for a wrong one and removed it.
+
 ### Removed
 
 - `tools/swap.ps1`, `tools/wake-task.ps1` and `tools/shortcut.ps1`: the exe does their work.

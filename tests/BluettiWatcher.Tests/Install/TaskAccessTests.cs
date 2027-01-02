@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using BluettiWatcher.Install.Windows;
 
 namespace BluettiWatcher.Tests.Install;
@@ -61,6 +63,17 @@ public sealed class TaskAccessTests
     [InlineData("not an sddl", "not an access list that can be read")]
     public void Problem_AnythingElse_Named(string sddl, string named) =>
         Assert.Contains(named, TaskAccess.Problem(sddl, Me), StringComparison.Ordinal);
+
+    // Windows writes the built-in Administrator, whatever its name, as LA: a PC used under that account, a GitHub runner too
+    [Fact]
+    public void Problem_BuiltInAdministratorWrittenAsAnAlias_TheUserOnlyWhenItIsThatAccount()
+    {
+        const string list = "D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;LA)";
+        string administrator = new SecurityIdentifier("LA").Value;
+        Assert.Equal(list, new RawSecurityDescriptor(TaskAccess.FullControl(administrator)).GetSddlForm(AccessControlSections.Access));
+        Assert.Null(TaskAccess.Problem(list, administrator));
+        Assert.Contains("LA may FA", TaskAccess.Problem(list, Me), StringComparison.Ordinal);
+    }
 
     [Fact]
     public void FullControl_ListToRegisterWith_TheThreeAlone() => Assert.Equal($"D:P{Ours}", TaskAccess.FullControl(Me));

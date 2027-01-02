@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.RegularExpressions;
 
 namespace BluettiWatcher.Install.Windows;
@@ -104,13 +105,20 @@ internal static partial class TaskAccess
         return null;
     }
 
-    private static string? OwnerOf(string account, string userSid) => account switch
+    /// <summary>By the SID, as Windows writes some accounts as an alias: the built-in Administrator, who can be the user, is LA.</summary>
+    private static string? OwnerOf(string account, string userSid) => SidOf(account) switch
     {
-        _ when string.Equals(account, userSid, StringComparison.Ordinal) => "owner",
-        "BA" or "S-1-5-32-544" => "BA",
-        "SY" or "S-1-5-18" => "SY",
+        { } sid when string.Equals(sid, userSid, StringComparison.Ordinal) => "owner",
+        "S-1-5-32-544" => "BA",
+        "S-1-5-18" => "SY",
         _ => null,
     };
+
+    private static string? SidOf(string account)
+    {
+        try { return new SecurityIdentifier(account).Value; }
+        catch (ArgumentException) { return null; }   // neither a SID nor an alias
+    }
 
     private static long? MaskOf(string rights)
     {
