@@ -6,14 +6,13 @@ using Windows.UI.Notifications;
 namespace BluettiWatcher.Tray;
 
 /// <summary>
-/// Windows toasts under the app id a Start-menu shortcut carries (install.ps1 sets it on "Bluetti Watcher"): Windows keeps
+/// Windows toasts under the app id a Start-menu shortcut carries (the installation sets it on "Bluetti Watcher"): Windows keeps
 /// them in the notification centre, unlike a tray balloon. A click opens the page by protocol activation, so no COM
 /// activation server is registered. Windows takes a toast for an app id no shortcut names and shows it nowhere, hence
 /// <see cref="Registered"/> before each toast.
 /// </summary>
 internal static partial class Toasts
 {
-    /// <summary>The same id as tools/shortcut.ps1 WatcherAppId.</summary>
     public const string AppId = "BluettiWatcher";
 
     private static readonly Guid ShellItemId = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");

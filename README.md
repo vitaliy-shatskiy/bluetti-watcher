@@ -27,9 +27,7 @@
 - It reads your planned outage schedule and says whether the battery lasts until mains returns.
 - At first run you pick your station on the page, found over Bluetooth or in your BLUETTI account; it is only read.
 
-```powershell
-pwsh -NoProfile -File install.ps1 -Apply
-```
+**[Download Setup](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest)** (`bluetti-watcher-<version>-setup.exe`), start it, press **Install**, pick your station. [More](#install)
 
 <p align="center">
   <a href="docs/media/demo.mp4"><img src="docs/media/demo.webp" alt="The dashboard through a simulated power cut: mains lost, eco, the battery draining" width="820"></a>
@@ -81,48 +79,57 @@ drain the levels are raised so the PC still hibernates in time. The rules in ful
 
 ## Install
 
-Needs Windows 10 or 11 x64, PowerShell 7 (`pwsh`), Chrome or Edge for the dashboard shortcut, and a Bluetooth LE adapter
-(not needed when the BLUETTI cloud reads the station). The service uses the SQLite built into Windows (`winsqlite3.dll`)
-and needs 3.24.0 or later; with an older one it does not start and `service.log` names the version found.
+1. Download `bluetti-watcher-<version>-setup.exe` from
+   [the latest release](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest) and open it with a double click.
+2. Windows may say **Windows protected your PC**. Press **More info**, then **Run anyway**. Windows says this about every
+   program without a paid signing certificate, and this one has none.
+3. Press **Install**, then **Finish**. The page of Bluetti Watcher opens in your browser.
+4. Choose your station on the page: **Find by Bluetooth** searches nearby, **Pick from my BLUETTI account** lists the
+   stations of your account and needs no Bluetooth.
 
-1. Download `bluetti-watcher-<version>-win-x64.zip` and its `.sha256` from
-   [the latest release](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest), compare the hash, extract:
+<p align="center">
+  <img src="docs/media/installer-en.png" alt="The first window of Setup: Install Bluetti Watcher, with the buttons Install and Cancel" width="420">
+</p>
 
-   ```powershell
-   (Get-FileHash .\bluetti-watcher-*-win-x64.zip).Hash   # must equal the hash in the .sha256 file
-   ```
-
-2. In PowerShell 7, in the extracted folder:
-
-   ```powershell
-   pwsh -NoProfile -File install.ps1          # dry run: every step and what blocks it
-   pwsh -NoProfile -File install.ps1 -Apply   # install
-   ```
-
-3. Open the `Bluetti Watcher` shortcut. The setup card on the page finds the station: **Find by Bluetooth** searches nearby
-   and saves the one you pick, or **Pick from my BLUETTI account** signs in to the BLUETTI cloud and lists the stations of
-   your account: pick yours, no Bluetooth needed.
+Needs Windows 10 or 11 (64-bit), Chrome or Edge, and Bluetooth unless the BLUETTI cloud reads the station. It is installed
+for your Windows account only and asks for no administrator rights.
 
 <p align="center">
   <img src="docs/media/setup.png" alt="The setup card: a station found by Bluetooth and the stations of a BLUETTI account, each with its Use this station button" width="820">
 </p>
 
-`-Mac AA:BB:CC:DD:EE:FF` skips the search; known models use their built-in battery capacity automatically, and
-`-CapacityWh <Wh>` (or Settings → More settings on the page) sets it explicitly for other stations or expansion packs.
+<details>
+<summary>The zip and the command line, checking the download, the admin broker</summary>
 
-The installer writes `%LOCALAPPDATA%\bluetti-watcher` (`bin\`, `config.json`, `station.db`, `service.log`), registers the
-logon task `BluettiWatcher` (current user, not elevated), starts it and waits for `/api/health`, registers the wake task
-(disabled) and adds a `Bluetti Watcher` shortcut on the Desktop and in the Start menu.
+**Check the download.** Beside each file lies its `.sha256`; `Get-FileHash <file>` must print the same hash.
 
-Power-mode actions that need administrator rights (services, scheduled tasks, the NVIDIA power limit and profiles) go
-through the **admin broker**, a SYSTEM task that does only what its allow list names. Run the install from an elevated
-PowerShell and it sets the broker up too; from a normal one it installs the service and names the elevated step left:
+**The zip** `bluetti-watcher-<version>-win-x64.zip` holds the same files. Extract it and run, in any terminal in that folder:
 
 ```powershell
-pwsh -NoProfile -File install.ps1 -Broker -Apply   # elevated, in the extracted release folder
+.\bin\BluettiWatcher.exe --install --dry-run   # every step and what is in the way; changes nothing
+.\bin\BluettiWatcher.exe --install             # install or update; --help lists the options
 ```
 
-Without the broker the service runs fine; only the actions that need it report so.
+The older way still works and needs PowerShell 7: `pwsh -NoProfile -File install.ps1` (dry run), then with `-Apply`.
+`-Mac AA:BB:CC:DD:EE:FF` and `-CapacityWh <Wh>` put the station and its battery capacity into a new `config.json`; the page
+sets both too (Settings → More settings). When Windows refuses the script as not signed, run
+`Get-ChildItem -Recurse | Unblock-File` in the folder first.
+
+**What is installed:** `%LOCALAPPDATA%\bluetti-watcher` (`bin\`, `config.json`, `station.db`, `service.log`), the scheduled
+task `BluettiWatcher` (your account, not elevated), the wake task (off until it is needed) and the `Bluetti Watcher`
+shortcuts on the Desktop and in the Start menu. The service uses the SQLite built into Windows (`winsqlite3.dll`), 3.24.0
+or later; with an older one it does not start and `service.log` names the version found.
+
+**The admin broker.** Power-mode actions that need administrator rights (services, scheduled tasks, the NVIDIA power limit
+and profiles) go through a SYSTEM task that does only what its allow list names. Setup does not install it, and without it
+only those actions report that they need it. To add it, extract the zip of the version you have installed and run, in
+PowerShell 7 opened as administrator:
+
+```powershell
+pwsh -NoProfile -File install.ps1 -Broker -Apply
+```
+
+</details>
 
 ## Using it
 
@@ -255,10 +262,11 @@ Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 ## FAQ
 
 <details>
-<summary><b>Windows warns about the download, or PowerShell refuses <code>install.ps1</code> as not signed.</b></summary>
+<summary><b>Windows warns about the download. Is it safe?</b></summary>
 
-The release is not code-signed. Compare `(Get-FileHash <zip>).Hash` with the `.sha256` file from the same release, then
-unblock the extracted folder: `Get-ChildItem -Recurse | Unblock-File`.
+Windows warns about every program without a paid signing certificate. Download it only from
+[this repository's releases](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest); to be sure of the file,
+compare `(Get-FileHash <file>).Hash` with the `.sha256` beside it. Then **More info** → **Run anyway**.
 
 </details>
 
@@ -267,12 +275,11 @@ unblock the extracted folder: `Get-ChildItem -Recurse | Unblock-File`.
 
 The line under the version names the reason; it is checked again within an hour.
 
-- **PowerShell 7 is missing:** `winget install Microsoft.PowerShell`, then sign in to Windows again, so the service finds it.
-- **The program may not change its own task:** the task was registered from an elevated PowerShell by an older release.
-  Run `install.ps1 -Apply` of the new release in an elevated PowerShell once; later updates work from the page.
-- **Windows does not allow scripts:** in PowerShell 7 `Get-ExecutionPolicy` says `Restricted` or `AllSigned`.
-  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` allows them, unless your organization sets the policy. The
-  program never changes it.
+- **The program may not change its own task:** an older release registered the task from an elevated PowerShell. Extract the
+  zip of the new release, open a terminal as administrator in that folder and run `.\bin\BluettiWatcher.exe --install`
+  once; later updates work from the page.
+- **PowerShell 7 is missing**, or **Windows does not allow scripts:** only version 2.2.0 needs them. Run Setup of the new
+  version instead.
 - **An installation failed:** `update.log` in `%LOCALAPPDATA%\bluetti-watcher` holds the installer's output.
 
 </details>
@@ -334,7 +341,7 @@ The button downloads the release, checks its signature and installs it; the serv
 comes back with the new version. Your settings, the history and the cloud token stay. What changed:
 [CHANGELOG.md](CHANGELOG.md).
 
-- **It needs** PowerShell 7 and the mains: during a power cut nothing is installed.
+- **It needs** the mains: during a power cut nothing is installed.
 - **Automatic updates**, a switch on the same card, is off at first. When on, a release installs itself 24 hours after it
   was signed, once the mains is on and no planned outage is within 30 minutes. A version that failed or was
   cut off waits for the button.
@@ -343,45 +350,35 @@ comes back with the new version. Your settings, the history and the cloud token 
 - **The admin broker** runs its own copy of the exe. When that copy is older, the card shows **Update the helper**; it
   raises the Windows administrator prompt, which may only blink in the taskbar. After an install by hand it works only
   while your version is the latest release.
-- **By hand**: `install.ps1 -Apply` from the new release's folder, as in [Install](#install). This is needed once to come
-  to 2.2.0, as older versions have no button. If you use the admin broker, run it from an elevated PowerShell: that
-  updates the broker too.
+- **By hand**: download Setup of the new version and run it; it updates what is installed. That is the way from a version
+  before 2.2.0, which has no button. From 2.2.0 both ways work; its button still needs PowerShell 7.
 
 If the button is not there or an update does not start, see the [FAQ](#faq).
 
+**Uninstall:** Windows Settings → Apps → Installed apps → Bluetti Watcher → Uninstall. What a power mode changed is put back
+first. It asks whether to delete your settings and the history too; if you keep them, they stay in
+`%LOCALAPPDATA%\bluetti-watcher` and a new installation finds them.
+
+Bluetti Watcher is not in the list when Setup never ran on this PC, for example after an update by the button from 2.2.0: run
+Setup once, then uninstall.
+
 <details>
-<summary>Uninstall</summary>
+<summary>Uninstall from a terminal, and the admin broker</summary>
 
-On mains, in this order:
-
-1. On the dashboard pick **Normal** in the header's power switch, so every change a mode made is restored.
-2. Stop the service and remove its tasks and files:
+In the folder of an extracted release:
 
 ```powershell
-Unregister-ScheduledTask -TaskName BluettiWatcherUpdate -Confirm:$false -ErrorAction SilentlyContinue   # there only while an update runs
-Disable-ScheduledTask -TaskName BluettiWatcher | Out-Null
-Stop-ScheduledTask -TaskName BluettiWatcher
-Get-Process BluettiWatcher, BluettiWatcherService -ErrorAction SilentlyContinue | Wait-Process -Timeout 30
-pwsh -NoProfile -File "$env:LOCALAPPDATA\bluetti-watcher\power-mode\power-mode.ps1" off   # resets the flag; legacy engine: restores its eco
-Unregister-ScheduledTask -TaskName BluettiWatcher -Confirm:$false
-pwsh -NoProfile -File install.ps1 -RemoveWake -Apply                                    # from the release folder
-Remove-Item -Recurse "$env:LOCALAPPDATA\bluetti-watcher", "$env:ProgramData\BluettiWatcher"
+.\bin\BluettiWatcher.exe --uninstall                # the settings and the history stay
+.\bin\BluettiWatcher.exe --uninstall --delete-data  # they go too
 ```
 
-3. With the admin broker or the legacy GPU tasks, from an elevated PowerShell:
+Only an administrator can remove the admin broker and the old GPU tasks. If you installed them, in an elevated PowerShell:
 
 ```powershell
 Unregister-ScheduledTask -TaskName BluettiWatcherBroker -Confirm:$false -ErrorAction SilentlyContinue
 Get-ScheduledTask -TaskName 'BluettiWatcherEco*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
 Remove-Item -Recurse "$env:ProgramFiles\BluettiWatcher", "$env:ProgramData\BluettiWatcherBroker" -ErrorAction SilentlyContinue
 ```
-
-4. Delete the `Bluetti Watcher` shortcuts.
-
-`power-mode.ps1 off` prints `power mode: normal` and one line per thing it put back; a line starting with `warn:` or
-`note:` means something is still owed, so run it again. With non-default `powerMode` names in `config.json`, set
-`POWER_MODE_FILE`, `POWER_MODE_MUTEX` and `POWER_MODE_TASK_PREFIX` first
-([power-mode README](power-mode/README.md#configuration)).
 
 </details>
 
@@ -393,7 +390,7 @@ cd bluetti-watcher
 pwsh -NoProfile -File install.ps1 -Apply   # publishes NativeAOT, then installs
 ```
 
-Needs the .NET SDK named in `global.json` and, for NativeAOT, the MSVC linker (Visual Studio Build Tools, "Desktop
+Needs PowerShell 7, the .NET SDK named in `global.json` and, for NativeAOT, the MSVC linker (Visual Studio Build Tools, "Desktop
 development with C++"); `-Fallback` builds a trimmed single-file exe without it. Tests and development:
 [CONTRIBUTING.md](CONTRIBUTING.md).
 

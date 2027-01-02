@@ -29,12 +29,12 @@ Get-ChildItem tools -Filter 'test-*.ps1' | ForEach-Object { pwsh -NoProfile -Fil
 |---|---|
 | `dotnet test` | xUnit.net v3 on Microsoft.Testing.Platform. The solution goes through `--solution`, a project through `--project`. |
 | `PM_SWITCH_ENTRY=script` | The power-mode tests again, every call through `power-mode/*.ps1` ([power-mode README](power-mode/README.md#tests)). |
-| `tools/test-install.ps1` | `install.ps1`'s dry run against a temp data directory. |
-| `tools/test-release.ps1` | `tools/release.ps1` against throwaway repositories and a fake `gh`; offline. |
-| `tools/test-swap.ps1` | The binary swap rules of `tools/swap.ps1` on temp directories. |
-| `tools/test-update-run.ps1` | An unattended update as real processes on temp directories: `tools/update-run.ps1` and `install.ps1`, a power loss at every step, a hung installer; the Task Scheduler is a fake. |
+| `tools/test-install.ps1` | `install.ps1` against temp data directories and a stand-in exe, and the admin broker's installation on fakes. |
+| `tools/test-release.ps1` | `tools/release.ps1` against throwaway repositories and a fake `gh`, and what `tools/package.ps1` refuses; offline. |
+| `tools/test-setup.ps1` | The built Setup.exe and zip: install, upgrade, downgrade, a taken port, uninstall. It installs for real, so it runs in CI only and refuses anywhere else. |
+| `tools/test-setup-script.ps1` | `installer/setup.iss`: its texts and its code; needs Inno Setup 6.7. |
 | `tools/test-update-sign.ps1` | `tools/update-sign.ps1` with throwaway keys: `update.json`, the key against `UpdateKeys.cs`, the zip's files against a commit; offline. |
-| `tools/test-wake-sddl.ps1` | The wake task's access-list read-back and name rules, against a fake Task Scheduler. |
+
 
 The pwsh tests exit 0 when every case passed, 1 when one failed, 2 when they could not run. No test touches the
 station, the installed service or its scheduled tasks; `WindowsScheduledTasksTests` registers tasks of its own,
@@ -108,10 +108,11 @@ YYYY-MM-DD` section in `CHANGELOG.md` for the `<Version>` of `src/BluettiWatcher
 is the release notes), and no tag `vX.Y.Z` here or on origin. `-Push` then pushes an annotated tag, watches the run
 (`gh run watch`) and, in this order:
 
-1. downloads the zip and its `.sha256` and compares the hash;
-2. verifies the zip's GitHub build attestation: this repository, `release.yml`, the tag and its commit;
+1. downloads the zip and Setup.exe with the `.sha256` of each and compares the hashes;
+2. verifies the GitHub build attestation of both: this repository, `release.yml`, the tag and its commit; and that the file
+   version of Setup.exe is the release's;
 3. unpacks the zip and compares its scripts with the tagged commit's;
-4. runs its `install.ps1` as a dry run; nothing of the zip runs before this;
+4. runs its `bin\BluettiWatcher.exe --install --dry-run`; nothing of the release runs before this;
 5. signs `update.json` and uploads it to the release.
 
 `-SignOnly` does these five steps for the tag of the csproj's version, when the run or a later step failed. It wants a

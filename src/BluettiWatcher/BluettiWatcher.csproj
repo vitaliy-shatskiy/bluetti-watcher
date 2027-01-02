@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <!-- A console program: a terminal waits for it and gets its exit code. The logon task never starts this file: it starts
-         BluettiWatcherService.exe, the same exe with the Windows (GUI) subsystem, which install.ps1 writes beside it
-         (tools/swap.ps1 New-WatcherServiceExe), so the service never opens a window. -->
+         BluettiWatcherService.exe, the same exe with the Windows (GUI) subsystem, which the build and the
+         installation write beside it (Install/ServiceExe.cs), so the service never opens a window. -->
     <OutputType>Exe</OutputType>
     <AssemblyName>BluettiWatcher</AssemblyName>
     <RootNamespace>BluettiWatcher</RootNamespace>
@@ -17,7 +17,7 @@
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
-    <Version>2.2.0</Version>
+    <Version>2.3.0</Version>
     <!-- LibraryImport (AttachConsole for the cloud login) generates unsafe marshalling code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>

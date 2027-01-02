@@ -2,7 +2,7 @@ namespace BluettiWatcher.Io;
 
 /// <summary>
 /// The scheduled task that wakes the hibernated PC (WakeToRun, a no-op action, the user's account, no elevation).
-/// install.ps1 registers it disabled; the service only sets its time and turns it on or off.
+/// The installation registers it disabled; the service only sets its time and turns it on or off.
 /// </summary>
 internal interface IWakeTask
 {

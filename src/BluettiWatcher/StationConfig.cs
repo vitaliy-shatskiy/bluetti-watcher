@@ -154,7 +154,7 @@ internal sealed class StationConfig
     /// the station. Not set: hibernateAt - 5, at least 0.
     /// </summary>
     public double? WakeFloorPercent { get; set; }
-    /// <summary>The wake task install.ps1 registers (disabled, WakeToRun, a no-op as the current user).</summary>
+    /// <summary>The wake task the installation registers (disabled, WakeToRun, a no-op as the current user).</summary>
     public string WakeTaskName { get; set; } = "BluettiWatcherWake";
 
     /// <summary>

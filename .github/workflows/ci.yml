@@ -152,7 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # install.ps1's dry run (tools/test-install.ps1) checks for dotnet on PATH.
+      # install.ps1 (tools/test-install.ps1) checks for dotnet on PATH.
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json

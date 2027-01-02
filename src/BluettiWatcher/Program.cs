@@ -31,7 +31,7 @@ using var single = InstanceLock.Take(config.Port, TimeSpan.FromSeconds(lockWait)
 if (single is null) { Log($"DID NOT RUN - another instance still holds this port's lock after {lockWait} s"); return 2; }
 
 // The flag's mutex is Local\: the service must share the user's interactive session, never session 0.
-if (System.Diagnostics.Process.GetCurrentProcess().SessionId == 0) { Log("DID NOT RUN - session 0: the service runs in the user's interactive session (install.ps1)"); return 2; }
+if (System.Diagnostics.Process.GetCurrentProcess().SessionId == 0) { Log("DID NOT RUN - session 0: the service runs in the user's interactive session (the task BluettiWatcher starts it there)"); return 2; }
 
 // The page's reading-source choice, saved in the data directory, wins over the config key (design.md §4 Reading source).
 (config.PageSource, config.PageEnabled) = ReadingSourceFile.ReadChoice(config.DataDir, Log);

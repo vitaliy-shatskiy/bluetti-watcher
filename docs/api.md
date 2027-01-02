@@ -384,8 +384,6 @@ Problem codes:
 |---|---|
 | `needs-mains` | The mains is off. |
 | `busy` | An update is under way already. |
-| `no-pwsh` | PowerShell 7 was not found (`blocked`). |
-| `policy-refuses` | The execution policy is `Restricted` or `AllSigned` (`blocked`). |
 | `task-rights` | The user may not change the task `BluettiWatcher` (`blocked`). |
 | `other-folder` | The process does not run from the installed `bin` with its data directory (`blocked`). |
 | `download-failed` | GitHub did not answer, or the download broke off. |

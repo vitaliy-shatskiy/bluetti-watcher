@@ -58,18 +58,20 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 | `GET`, `PUT /api/update`, `POST .../install`, `POST .../broker` | Settings card or REST | `Update/UpdateApiTests.cs` | 202 at once; a refusal is 409 with a code |
 | `/api/modes` CRUD, `/rules`, `/select`, `/catalogue`, `/journal`, `PUT /api/settings/hibernate` | Power modes panel or REST | `Modes/ModesApiTests.cs`, `Modes/ModesTransitionTests.cs` (202 on a long transition) | Every route 409 under `legacy` |
 
-## Installer (`install.ps1`)
+## Installer
 
 | Feature | How a user reaches it | What proves it works | Notes |
 |---|---|---|---|
-| Dry run | `pwsh -NoProfile -File install.ps1` | `tools/test-install.ps1` (nothing written, blocked lines, exit 1) | Exit 0 nothing in the way, 1 blocked, 2 could not run (no pwsh 7) |
-| First config, with or without `-Mac` and `-CapacityWh` | `-Apply` with no `config.json` | `tools/test-install.ps1` (`fresh, no -Mac, no -CapacityWh`) | An existing config is never changed; without `-CapacityWh`, known models use their built-in capacity; a `MAC` key in the wrong case is named |
-| Install or upgrade (stage, shortcuts, swap, logon task, health wait) | `install.ps1 -Apply` | `tools/test-install.ps1`, `tools/test-swap.ps1`, `InstanceLockTests.cs` (task and swap names) | Failed health check puts `bin.old` back, exit 1 |
-| Shortcuts with the app id (toasts) | Step 3 of `-Apply` | `tools/test-install.ps1` (shortcut checks), `NoticeSenderTests.cs` | No shortcut: tray balloons instead of toasts |
-| Wake task | Step 7 of `-Apply`; remove with `-RemoveWake -Apply` | `tools/test-install.ps1` (wake name checks), `tools/test-wake-sddl.ps1` | Registered disabled |
+| Setup: install, update, uninstall in windows | `bluetti-watcher-<version>-setup.exe`; Settings > Apps | `tools/test-setup.ps1` (CI, a real installation), `tools/test-setup-script.ps1`, `Install/SetupCommandLineTests.cs` (a sentence for every code) | English or Ukrainian, per user, no elevation |
+| Dry run | `BluettiWatcher.exe --install --dry-run` | `Install/InstallerTests.cs` | Exit 0 nothing in the way, 1 blocked, 5 a newer version is installed |
+| Install or upgrade (stage, shortcuts, swap, logon task, health wait) | `BluettiWatcher.exe --install` | `Install/InstallerTests.cs`, `Install/BinarySwapTests.cs`, `Install/InstallCutTests.cs` (a power loss at every step), `Install/InstallWholeTests.cs` | Failed health check puts `bin.old` back |
+| First config | No `config.json` yet | `Install/InstallerTests.cs`; `-Mac`, `-CapacityWh`: `tools/test-install.ps1` | An existing config is never changed |
+| Shortcuts with the app id (toasts) | The installation | `Install/AppShortcutsTests.cs`, `Install/WindowsShortcutsTests.cs`, `NoticeSenderTests.cs` | No shortcut: tray balloons instead of toasts |
+| Wake task | The installation; removed with `--uninstall --wake-only` | `Install/WakeTaskTests.cs`, `Install/TaskAccessTests.cs`, `Install/WakeTaskRealSchedulerTests.cs` | Registered disabled |
+| Uninstall | Settings > Apps, or `BluettiWatcher.exe --uninstall` | `Install/UninstallerTests.cs`, `Install/UninstallModesTests.cs`, `Install/UninstallWindowsTests.cs` | Settings and history stay unless `--delete-data` |
+| Unattended update and its repair after a power loss | The page's `Update`, or the automatic switch | `Update/UpdateSupervisorTests.cs`, `Update/UpdateCutTests.cs`, `Update/UpdateHandOverTests.cs` (from 2.2.0) | Output in `update.log`; the temporary task `BluettiWatcherUpdate` removes itself |
+| `install.ps1` | `pwsh -NoProfile -File install.ps1 -Apply` | `tools/test-install.ps1` | Passes its switches to the exe; a checkout is published first |
 | Admin broker | `install.ps1 -Broker -Apply`, elevated | `tools/test-install.ps1` (broker checks), `Modes/BrokerAdminLocationTests.cs` | Not elevated: service only, the elevated step named |
-| Unattended update and its repair after a power loss | The page's `Update`, or the automatic switch | `tools/test-update-run.ps1`, `tools/test-install.ps1` (`unattended`) | Output in `update.log`; the temporary task `BluettiWatcherUpdate` removes itself |
-| Old Python venv removed | Step 6 of `-Apply` | `tools/test-install.ps1` (old venv removal) | A junction is unlinked, its target kept |
 
 ## Command line (`BluettiWatcher.exe`)
 

@@ -50,8 +50,9 @@ How an update is checked and installed: [design.md](docs/design.md#18-self-updat
 - **A taken GitHub account** cannot make a release that an installed service accepts. It can hide or delete releases, and it
   can offer an older signed release again. The service refuses one that is not higher than the running version or is lower
   than the highest it has ever verified; the automatic switch also refuses one signed over 90 days ago.
-- **An install by hand** has none of this protection: the `.sha256` file lies beside the zip, and whoever can replace one
-  can replace the other.
+- **An install by hand**, by Setup.exe or the zip, has none of this protection: the `.sha256` file lies beside the download,
+  and whoever can replace one can replace the other. The build attestation tells more: `gh attestation verify <file> --repo
+  vitaliy-shatskiy/bluetti-watcher`.
 - **A signed release cannot be revoked.** A bad one is withdrawn and answered by a higher version.
 - **A leaked key** stays trusted by every installed exe until it runs a release built without that key. With both private
   keys lost, no update comes through the page any more, and every user installs once by hand.

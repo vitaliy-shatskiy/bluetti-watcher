@@ -1,6 +1,6 @@
 namespace BluettiWatcher.Install;
 
-/// <summary>The exit codes of <c>--install</c>; 0 to 4 are those of install.ps1, which the update run reads.</summary>
+/// <summary>The exit codes of <c>--install</c>; the update run and Setup read them.</summary>
 internal static class InstallExit
 {
     /// <summary>Done, or the dry run found nothing in the way.</summary>

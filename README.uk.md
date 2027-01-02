@@ -27,9 +27,7 @@
 - Читає ваш графік планових відключень і каже, чи вистачить батареї до повернення світла.
 - Під час першого запуску ви обираєте станцію на сторінці, знайдену через Bluetooth або у вашому акаунті BLUETTI; програма лише читає її.
 
-```powershell
-pwsh -NoProfile -File install.ps1 -Apply
-```
+**[Завантажте програму встановлення](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest)** (`bluetti-watcher-<version>-setup.exe`), запустіть її, натисніть **Встановити**, оберіть свою станцію. [Докладніше](#встановлення)
 
 <p align="center">
   <a href="docs/media/demo.mp4"><img src="docs/media/demo.webp" alt="Панель під час змодельованого відключення: світла немає, еко, батарея розряджається" width="820"></a>
@@ -84,49 +82,59 @@ pwsh -NoProfile -File install.ps1 -Apply
 
 ## Встановлення
 
-Потрібні Windows 10 або 11 x64, PowerShell 7 (`pwsh`), Chrome або Edge для ярлика панелі й адаптер Bluetooth LE (не
-потрібен, коли станцію читає хмара BLUETTI). Служба використовує вбудований у Windows SQLite (`winsqlite3.dll`) версії
-3.24.0 або новішої; зі старішою вона не запускається, а `service.log` називає знайдену версію.
+1. Завантажте `bluetti-watcher-<version>-setup.exe` з
+   [останнього релізу](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest) і відкрийте подвійним клацанням.
+2. Windows може показати попередження, що захистила ваш ПК (**Windows protected your PC**). Натисніть **Докладніше**
+   (More info), потім кнопку, яка все одно запускає програму (**Run anyway**). Windows каже так про кожну програму без
+   платного сертифіката підпису, а в цієї його немає.
+3. Натисніть **Встановити**, потім **Готово**. У браузері відкриється сторінка Bluetti Watcher.
+4. Оберіть на сторінці свою станцію: **Знайти через Bluetooth** шукає поруч, **Вибрати з мого акаунта BLUETTI** показує
+   станції вашого акаунта, і Bluetooth для цього не потрібен.
 
-1. Завантажте `bluetti-watcher-<version>-win-x64.zip` і його `.sha256` з
-   [останнього релізу](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest), звірте хеш і розпакуйте:
+<p align="center">
+  <img src="docs/media/installer-uk.png" alt="Перше вікно програми встановлення Bluetti Watcher з кнопками «Встановити» і «Скасувати»" width="420">
+</p>
 
-   ```powershell
-   (Get-FileHash .\bluetti-watcher-*-win-x64.zip).Hash   # має збігатися з хешем у файлі .sha256
-   ```
-
-2. У PowerShell 7, у розпакованій теці:
-
-   ```powershell
-   pwsh -NoProfile -File install.ps1          # пробний запуск: кожен крок і що йому заважає
-   pwsh -NoProfile -File install.ps1 -Apply   # встановити
-   ```
-
-3. Відкрийте ярлик `Bluetti Watcher`. Картка налаштування на сторінці знаходить станцію: **Знайти через Bluetooth** шукає
-   поруч і зберігає ту, яку ви оберете, або **Вибрати з мого акаунта BLUETTI** входить у хмару BLUETTI і показує станції
-   вашого акаунта: виберіть свою, Bluetooth не потрібен.
+Потрібні Windows 10 або 11 (64-розрядна), Chrome або Edge і Bluetooth, якщо станцію не читає хмара BLUETTI. Програма
+встановлюється лише для вашого облікового запису Windows і не просить прав адміністратора.
 
 <p align="center">
   <img src="docs/media/setup-uk.png" alt="Картка налаштування: станція, знайдена через Bluetooth, і станції з акаунта BLUETTI, кожна з кнопкою «Вибрати цю станцію»" width="820">
 </p>
 
-`-Mac AA:BB:CC:DD:EE:FF` пропускає пошук; відомі моделі використовують вбудовану ємність батареї автоматично, а
-`-CapacityWh <Wh>` (або «Налаштування» → «Додатково» на сторінці) задає її явно для інших станцій або додаткових батарей.
+<details>
+<summary>Архів zip і командний рядок, перевірка завантаження, адмін-брокер</summary>
 
-Інсталятор створює `%LOCALAPPDATA%\bluetti-watcher` (`bin\`, `config.json`, `station.db`, `service.log`), реєструє
-задачу входу `BluettiWatcher` (поточний користувач, без підвищених прав), запускає її і чекає відповіді `/api/health`,
-реєструє задачу пробудження (вимкнену) і додає ярлик `Bluetti Watcher` на робочий стіл і в меню «Пуск».
+**Перевірка завантаження.** Поруч із кожним файлом лежить його `.sha256`; `Get-FileHash <файл>` має показати той самий хеш.
 
-Дії режимів живлення, яким потрібні права адміністратора (служби, задачі планувальника, обмеження потужності й профілі
-NVIDIA), виконує **адмін-брокер** - задача SYSTEM, що робить лише те, що названо в її списку дозволів. Запустіть
-встановлення з PowerShell від імені адміністратора, і воно налаштує й брокер; зі звичайного воно встановить службу і
-назве крок, що лишився:
+**Архів** `bluetti-watcher-<version>-win-x64.zip` містить ті самі файли. Розпакуйте його й у будь-якому терміналі в тій теці
+виконайте:
 
 ```powershell
-pwsh -NoProfile -File install.ps1 -Broker -Apply   # від імені адміністратора, у розпакованій теці релізу
+.\bin\BluettiWatcher.exe --install --dry-run   # кожен крок і що йому заважає; нічого не змінює
+.\bin\BluettiWatcher.exe --install             # встановити або оновити; --help показує параметри
 ```
 
-Без брокера служба працює; про це повідомляють лише дії, яким він потрібен.
+Старий спосіб теж працює й потребує PowerShell 7: `pwsh -NoProfile -File install.ps1` (пробний запуск), потім з `-Apply`.
+`-Mac AA:BB:CC:DD:EE:FF` і `-CapacityWh <Wh>` записують станцію та ємність її батареї в новий `config.json`; обидва
+значення задає й сторінка («Налаштування» → «Додатково»). Якщо Windows не запускає скрипт як непідписаний, спершу виконайте
+в теці `Get-ChildItem -Recurse | Unblock-File`.
+
+**Що встановлюється:** `%LOCALAPPDATA%\bluetti-watcher` (`bin\`, `config.json`, `station.db`, `service.log`), задача
+планувальника `BluettiWatcher` (ваш обліковий запис, без підвищених прав), задача пробудження (вимкнена, доки не потрібна) і
+ярлики `Bluetti Watcher` на робочому столі та в меню «Пуск». Служба використовує вбудований у Windows SQLite
+(`winsqlite3.dll`) версії 3.24.0 або новішої; зі старішою вона не запускається, а `service.log` називає знайдену версію.
+
+**Адмін-брокер.** Дії режимів живлення, яким потрібні права адміністратора (служби, задачі планувальника, обмеження
+потужності й профілі NVIDIA), виконує задача SYSTEM, що робить лише те, що названо в її списку дозволів. Програма
+встановлення її не ставить; без неї лише ці дії повідомляють, що вона потрібна. Щоб додати її, розпакуйте zip тієї версії,
+яку встановлено, і в PowerShell 7, відкритому від імені адміністратора, виконайте:
+
+```powershell
+pwsh -NoProfile -File install.ps1 -Broker -Apply
+```
+
+</details>
 
 ## Користування
 
@@ -262,10 +270,12 @@ $t = Get-ScheduledTask -TaskName BluettiWatcherWake; $t.Triggers[0].StartBoundar
 ## Часті запитання
 
 <details>
-<summary><b>Windows попереджає про завантаження, або PowerShell не запускає <code>install.ps1</code> як непідписаний.</b></summary>
+<summary><b>Windows попереджає про завантаження. Це безпечно?</b></summary>
 
-Реліз не підписаний цифровим підписом. Порівняйте `(Get-FileHash <zip>).Hash` із файлом `.sha256` з того самого релізу,
-потім розблокуйте розпаковану теку: `Get-ChildItem -Recurse | Unblock-File`.
+Windows попереджає про кожну програму без платного сертифіката підпису. Завантажуйте її лише з
+[релізів цього репозиторію](https://github.com/vitaliy-shatskiy/bluetti-watcher/releases/latest); щоб бути певними щодо
+файлу, порівняйте `(Get-FileHash <файл>).Hash` із `.sha256` поруч із ним. Потім **Докладніше** (More info) і кнопка, яка все
+одно запускає програму (Run anyway).
 
 </details>
 
@@ -274,14 +284,11 @@ $t = Get-ScheduledTask -TaskName BluettiWatcherWake; $t.Triggers[0].StartBoundar
 
 Рядок під версією називає причину; служба перевіряє її знову щонайбільше за годину.
 
-- **Немає PowerShell 7:** `winget install Microsoft.PowerShell`, потім вийдіть із Windows і ввійдіть знову, щоб служба його
-  знайшла.
 - **Програма не має права змінити власне завдання:** його зареєстрував старіший реліз із PowerShell від імені
-  адміністратора. Один раз запустіть `install.ps1 -Apply` нового релізу від імені адміністратора; далі оновлення
-  працюватимуть зі сторінки.
-- **Windows не дозволяє запускати скрипти:** у PowerShell 7 `Get-ExecutionPolicy` показує `Restricted` або `AllSigned`.
-  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` дозволяє їх, якщо політику не задає ваша організація. Сама
-  програма її ніколи не змінює.
+  адміністратора. Розпакуйте zip нового релізу, відкрийте в тій теці термінал від імені адміністратора й один раз виконайте
+  `.\bin\BluettiWatcher.exe --install`; далі оновлення працюватимуть зі сторінки.
+- **Немає PowerShell 7** або **Windows не дозволяє запускати скрипти:** вони потрібні лише версії 2.2.0. Запустіть натомість
+  програму встановлення нової версії.
 - **Встановлення не вдалося:** вивід інсталятора лежить у файлі `update.log` у `%LOCALAPPDATA%\bluetti-watcher`.
 
 </details>
@@ -343,7 +350,7 @@ Stop-ScheduledTask BluettiWatcher; Start-ScheduledTask BluettiWatcher
 сторінка повертається вже з новою версією. Ваші налаштування, історія й токен хмари лишаються. Що змінилося:
 [CHANGELOG.md](CHANGELOG.md).
 
-- **Потрібні** PowerShell 7 і світло: під час відключення нічого не встановлюється.
+- **Потрібне** світло: під час відключення нічого не встановлюється.
 - **Автоматичні оновлення** - перемикач на тій самій картці, спершу вимкнений. Коли він увімкнений, реліз встановлюється
   сам через 24 години після підписання, коли є світло й на найближчі 30 хвилин не заплановано відключення. Версія, яка
   не встановилася або встановлення якої обірвалося, чекає на кнопку.
@@ -352,45 +359,36 @@ Stop-ScheduledTask BluettiWatcher; Start-ScheduledTask BluettiWatcher
 - **Адмін-брокер** працює зі своєю копією exe. Коли вона старіша, картка показує кнопку **Оновити помічника**; вона
   викликає запит Windows на права адміністратора, який може лише блимати на панелі завдань. Після встановлення вручну вона
   працює, лише поки ваша версія - останній реліз.
-- **Вручну**: `install.ps1 -Apply` з теки нового релізу, як у розділі [Встановлення](#встановлення). Один раз це потрібно,
-  щоб перейти на 2.2.0: у старіших версіях кнопки немає. Якщо ви користуєтеся адмін-брокером, запустіть команду з
-  PowerShell від імені адміністратора: вона оновить і брокер.
+- **Вручну**: завантажте програму встановлення нової версії й запустіть її; вона оновить те, що встановлено. Так переходять
+  із версій до 2.2.0, у яких кнопки немає. З 2.2.0 працюють обидва способи; її кнопці ще потрібен PowerShell 7.
 
 Якщо кнопки немає або оновлення не починається, дивіться [Часті запитання](#часті-запитання).
 
+**Видалення:** «Параметри» Windows → «Програми» → «Інстальовані програми» → Bluetti Watcher → «Видалити». Спершу буде
+повернуто все, що змінив режим живлення. Програма спитає, чи видалити також налаштування та історію; якщо їх залишити, вони
+лежатимуть у `%LOCALAPPDATA%\bluetti-watcher`, і нове встановлення їх знайде.
+
+Bluetti Watcher немає в списку, якщо програму встановлення на цьому ПК ще не запускали, наприклад після оновлення кнопкою з
+2.2.0: запустіть її один раз, потім видаляйте.
+
 <details>
-<summary>Видалення</summary>
+<summary>Видалення з терміналу та адмін-брокер</summary>
 
-Коли є світло, у такому порядку:
-
-1. У перемикачі живлення в заголовку панелі оберіть **Normal**, щоб усе, що змінив режим, було відновлено.
-2. Зупиніть службу й видаліть її задачі та файли:
+У теці розпакованого релізу:
 
 ```powershell
-Unregister-ScheduledTask -TaskName BluettiWatcherUpdate -Confirm:$false -ErrorAction SilentlyContinue   # існує лише під час оновлення
-Disable-ScheduledTask -TaskName BluettiWatcher | Out-Null
-Stop-ScheduledTask -TaskName BluettiWatcher
-Get-Process BluettiWatcher, BluettiWatcherService -ErrorAction SilentlyContinue | Wait-Process -Timeout 30
-pwsh -NoProfile -File "$env:LOCALAPPDATA\bluetti-watcher\power-mode\power-mode.ps1" off   # скидає прапорець; рушій legacy: відновлює свій еко
-Unregister-ScheduledTask -TaskName BluettiWatcher -Confirm:$false
-pwsh -NoProfile -File install.ps1 -RemoveWake -Apply                                    # з теки релізу
-Remove-Item -Recurse "$env:LOCALAPPDATA\bluetti-watcher", "$env:ProgramData\BluettiWatcher"
+.\bin\BluettiWatcher.exe --uninstall                # налаштування та історія лишаються
+.\bin\BluettiWatcher.exe --uninstall --delete-data  # видалити і їх
 ```
 
-3. Якщо є адмін-брокер або старі задачі відеокарти - з PowerShell від імені адміністратора:
+Адмін-брокер і старі задачі відеокарти може видалити лише адміністратор. Якщо ви їх встановлювали, у PowerShell від імені
+адміністратора:
 
 ```powershell
 Unregister-ScheduledTask -TaskName BluettiWatcherBroker -Confirm:$false -ErrorAction SilentlyContinue
 Get-ScheduledTask -TaskName 'BluettiWatcherEco*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
 Remove-Item -Recurse "$env:ProgramFiles\BluettiWatcher", "$env:ProgramData\BluettiWatcherBroker" -ErrorAction SilentlyContinue
 ```
-
-4. Видаліть ярлики `Bluetti Watcher`.
-
-`power-mode.ps1 off` друкує `power mode: normal` і по рядку на кожну відновлену річ; рядок, що починається з `warn:`
-або `note:`, означає, що щось ще не повернуто, - запустіть його ще раз. Якщо в `config.json` задано нестандартні назви
-`powerMode`, спершу задайте `POWER_MODE_FILE`, `POWER_MODE_MUTEX` і `POWER_MODE_TASK_PREFIX`
-([README power-mode](power-mode/README.md#configuration)).
 
 </details>
 
@@ -402,7 +400,7 @@ cd bluetti-watcher
 pwsh -NoProfile -File install.ps1 -Apply   # публікує NativeAOT, потім встановлює
 ```
 
-Потрібні .NET SDK з `global.json` і, для NativeAOT, компонувальник MSVC (Visual Studio Build Tools, «Desktop
+Потрібні PowerShell 7, .NET SDK з `global.json` і, для NativeAOT, компонувальник MSVC (Visual Studio Build Tools, «Desktop
 development with C++»); `-Fallback` збирає без нього урізаний однофайловий exe. Тести й розробка:
 [CONTRIBUTING.md](CONTRIBUTING.md) (англійською).
 
