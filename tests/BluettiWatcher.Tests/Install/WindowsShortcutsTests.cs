@@ -13,7 +13,7 @@ public sealed class WindowsShortcutsTests : IDisposable
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
     [Fact]
-    public void A_shortcut_is_written_and_read_back_whole_and_replaced()
+    public void Shortcut_Written_ReadBackWholeAndReplaced()
     {
         string path = Path.Combine(_dir, "Станція.lnk");
         string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
@@ -29,7 +29,7 @@ public sealed class WindowsShortcutsTests : IDisposable
     }
 
     [Fact]
-    public void A_shortcut_that_cannot_be_written_is_named()
+    public void Write_Refused_Named()
     {
         string path = Path.Combine(_dir, "no-folder", "x.lnk");
         var refused = Assert.Throws<Win32Exception>(() => _shortcuts.Write(path, new Shortcut(Environment.ProcessPath!)));

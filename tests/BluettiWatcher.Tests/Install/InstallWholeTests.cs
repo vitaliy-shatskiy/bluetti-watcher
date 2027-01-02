@@ -35,6 +35,8 @@ public sealed class InstallWholeTests
                 Files = new InstallFiles(),
                 Time = TimeProvider.System,
                 AccessList = _ => TestTask.Sddl,
+                MayChange = TaskAccess.MayChange,
+                SessionUser = SessionUser.Sid,
             };
             var target = new InstallTarget(world.Paths, Path.Combine(world.ReleaseBin, InstallPaths.ExeName), test.Name, user.User!.Value);   // a process token always names its user
             int exit = await new Installer(target, world.Seams, new InstallOptions(Port: 18999), world.Output, world.Error).RunAsync();

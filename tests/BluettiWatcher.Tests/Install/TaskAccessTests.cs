@@ -22,7 +22,7 @@ public sealed class TaskAccessTests
     [InlineData($"D:AI{Ours}(A;;FR;;;{Me})(A;ID;0x1f019f;;;BA)(A;ID;0x1f019f;;;SY)(A;ID;FA;;;BA)(A;;FR;;;S-1-5-21-1-1001)")]
     [InlineData($"D:P{Ours}(A;;FR;;;WD)(A;;GR;;;AU)(A;;0x120089;;;S-1-5-32-545)(A;;0x80000000;;;IU)")]
     [InlineData($"D:(A;ID;0x1f019f;;;BA)(A;ID;0x1f019f;;;SY)(A;;FA;;;{Me})")]
-    public void The_three_with_full_control_and_others_reading_is_right(string sddl) => Assert.Null(TaskAccess.Problem(sddl, Me));
+    public void Problem_TheThreeFullAndOthersReading_None(string sddl) => Assert.Null(TaskAccess.Problem(sddl, Me));
 
     [Theory]
     // other entry types and any deny
@@ -59,16 +59,16 @@ public sealed class TaskAccessTests
     [InlineData("D:P", "no full control for BA, SY, owner in ")]
     [InlineData("O:BAG:SY", "not an access list that can be read")]
     [InlineData("not an sddl", "not an access list that can be read")]
-    public void Anything_else_is_refused_and_named(string sddl, string named) =>
+    public void Problem_AnythingElse_Named(string sddl, string named) =>
         Assert.Contains(named, TaskAccess.Problem(sddl, Me), StringComparison.Ordinal);
 
     [Fact]
-    public void The_list_to_register_with_is_the_three_alone() => Assert.Equal($"D:P{Ours}", TaskAccess.FullControl(Me));
+    public void FullControl_ListToRegisterWith_TheThreeAlone() => Assert.Equal($"D:P{Ours}", TaskAccess.FullControl(Me));
 
     private void Put(string sddl) => _tasks.Put("t", new ScheduledTaskInfo("<Task/>", sddl, ScheduledTaskState.Ready, Enabled: true));
 
     [Fact]
-    public void Grant_writes_the_list_only_when_the_user_has_no_full_control()
+    public void Grant_UserHasFullControlAlready_WritesNothing()
     {
         Put($"D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;{Me})");
         Assert.Null(TaskAccess.Grant(_tasks, "t", Me));
@@ -78,7 +78,7 @@ public sealed class TaskAccessTests
     }
 
     [Fact]
-    public void Grant_that_is_refused_or_has_no_task_says_why()
+    public void Grant_RefusedOrNoTask_SaysWhy()
     {
         Assert.Equal("there is no task 't'", TaskAccess.Grant(_tasks, "t", Me));
         Put("D:P(A;;FA;;;BA)");

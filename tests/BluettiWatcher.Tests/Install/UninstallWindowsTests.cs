@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using BluettiWatcher.Install;
 using BluettiWatcher.Install.Windows;
 
 namespace BluettiWatcher.Tests.Install;
@@ -15,7 +16,7 @@ public sealed class UninstallWindowsTests : IDisposable
     public void Dispose() => _w.Dispose();
 
     [Fact]
-    public async Task A_real_logon_task_that_runs_is_ended_and_removed_with_its_files()
+    public async Task Uninstall_RealLogonTaskRuns_EndedAndRemovedWithItsFiles()
     {
         using var me = Process.GetCurrentProcess();
         Assert.SkipWhen(me.SessionId == 0, "an interactive task starts only in a signed-in user's session");
@@ -30,6 +31,7 @@ public sealed class UninstallWindowsTests : IDisposable
         _w.World = _w.World with
         {
             Tasks = test.Tasks,
+            MayChange = TaskAccess.MayChange,
             Processes = new EndedProcesses(),
             LogonTask = test.Name,
             UpdateTask = test.Name + "-update",
@@ -74,7 +76,7 @@ public sealed class UninstallWindowsTests : IDisposable
     }
 
     [Fact]
-    public async Task Junctions_inside_the_data_folder_are_unlinked_and_their_targets_stay()
+    public async Task Uninstall_JunctionsInsideTheData_UnlinkedAndTheirTargetsStay()
     {
         _w.Installed();
         string target = Path.Combine(_w.Root, "mine");
@@ -89,7 +91,7 @@ public sealed class UninstallWindowsTests : IDisposable
     }
 
     [Fact]
-    public async Task A_data_folder_that_is_a_junction_is_unlinked_and_its_target_stays_whole()
+    public async Task Uninstall_DataFolderIsAJunction_UnlinkedAndItsTargetStaysWhole()
     {
         _w.Installed();
         string target = Path.Combine(_w.Root, "moved");
@@ -103,6 +105,24 @@ public sealed class UninstallWindowsTests : IDisposable
         Assert.False(Directory.Exists(_w.Paths.Data));
         Assert.Equal(before, Files());
         Assert.Contains($"its files stay in {target}", _w.Output.ToString(), StringComparison.Ordinal);
+    }
+
+    // the service was started by hand: only the list of processes shows it, and Windows names it by the folder behind the link
+    [Fact]
+    public async Task Uninstall_ServiceWithoutItsTaskBehindAJunction_Ended()
+    {
+        _w.Installed();
+        string target = Path.Combine(_w.Root, "moved");
+        Directory.Move(_w.Paths.Data, target);
+        Junction(_w.Paths.Data, target);
+        _w.Tasks.Delete(UninstallTestWorld.LogonTaskName);
+        _w.Processes.Running.Clear();
+        _w.Processes.Running.Add(new FolderProcess(7, Path.Combine(target, "bin", InstallPaths.ServiceExeName)));
+
+        Assert.Equal(0, await _w.RunAsync());
+
+        Assert.Empty(_w.Processes.Running);
+        Assert.Contains("normal on 18940", _w.Calls);
     }
 
     /// <summary>.NET makes symbolic links only, which need a right a user has not got.</summary>

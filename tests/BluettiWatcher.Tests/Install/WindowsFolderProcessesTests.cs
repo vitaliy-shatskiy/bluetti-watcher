@@ -11,7 +11,7 @@ public sealed class WindowsFolderProcessesTests
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(10);
 
     [Fact]
-    public void The_processes_of_a_folder_are_those_whose_exe_lies_in_it()
+    public void List_Folder_ProcessesWhoseExeLiesInIt()
     {
         string exe = Environment.ProcessPath!;   // this test run is a process of its own
         var processes = new WindowsFolderProcesses();
@@ -20,7 +20,7 @@ public sealed class WindowsFolderProcessesTests
     }
 
     [Fact]
-    public void A_process_is_ended_only_while_its_exe_lies_in_the_folder_and_never_the_callers_own()
+    public void End_ExeOutsideTheFolderOrOwnProcess_NotEnded()
     {
         string folder = Path.Combine(Pm.Tmp, "bluetti-kill-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);

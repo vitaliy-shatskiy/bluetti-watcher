@@ -23,7 +23,7 @@ public sealed class UninstallModesTests
     }
 
     [Fact]
-    public async Task The_service_is_asked_for_normal_and_waited_for()
+    public async Task ServiceToNormal_ChangePending_WaitedFor()
     {
         Assert.Null(await ToNormalAsync(n => n < 3 ? new(202, Changing) : new(200, Normal)));
         Assert.Equal(["""18999 api/modes/select {"mode":"normal"}""", "18999 api/modes ", "18999 api/modes "], _asked);
@@ -36,11 +36,11 @@ public sealed class UninstallModesTests
     [InlineData(200, "<html>", "another program answers on its port")]
     [InlineData(200, "{}", "another program answers on its port")]
     [InlineData(200, """{"pending":false,"activeModeId":"eco"}""", "the mode eco is on")]
-    public async Task Any_other_answer_is_not_normal(int status, string body, string why) =>
+    public async Task ServiceToNormal_AnyOtherAnswer_SaysWhy(int status, string body, string why) =>
         Assert.Equal(why, await ToNormalAsync(_ => new(status, body)));
 
     [Fact]
-    public async Task A_change_that_never_ends_is_waited_for_a_minute_at_most()
+    public async Task ServiceToNormal_ChangeNeverEnds_GivenUpAfterAMinute()
     {
         Assert.Equal("the change did not end within a minute", await ToNormalAsync(_ => new(202, Changing)));
         Assert.Equal(1 + UninstallModes.Looks, _asked.Count);
@@ -51,7 +51,7 @@ public sealed class UninstallModesTests
     [InlineData(0, "warn: the Balanced plan could not be set (x): it stays owed in the flag, run off again", false, "warn: the Balanced plan could not be set (x): it stays owed in the flag, run off again")]
     [InlineData(2, "power mode: COULD NOT RUN: busy", false, "power mode: COULD NOT RUN: busy")]
     [InlineData(-1, "", true, "power-mode off gave no answer in 60 s")]
-    public async Task The_command_is_done_only_when_nothing_is_owed(int exit, string line, bool timedOut, string? why)
+    public async Task Off_SomethingOwed_NotDone(int exit, string line, bool timedOut, string? why)
     {
         var command = new Command(new(exit, [line], timedOut));
         var config = new StationConfig { FlagPath = @"C:\flags\power-mode.json" };
@@ -74,7 +74,7 @@ public sealed class UninstallModesTests
     [InlineData("eco", "restored", "", false)]
     [InlineData("eco", "relinquished", "", false)]
     [InlineData("normal", "applied", "", false)]
-    public void Only_what_another_mode_still_holds_counts_as_changed(string mode, string last, string more, bool changed)
+    public void StillChanged_Journal_OnlyWhatAnotherModeStillHolds(string mode, string last, string more, bool changed)
     {
         string dir = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
         try
@@ -88,7 +88,7 @@ public sealed class UninstallModesTests
     }
 
     [Fact]
-    public async Task The_services_own_api_takes_the_question_and_its_answer_is_read_as_normal()
+    public async Task ServiceToNormal_TheServicesOwnApi_TakesTheQuestion()
     {
         string dir = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
         try
@@ -117,7 +117,7 @@ public sealed class UninstallModesTests
     /// <summary>The seam: the arguments and the environment the real command takes. Its flag owes no plan, so nothing but the flag is touched.</summary>
     [Fact]
     [Trait("Category", "Integration")]
-    public async Task The_real_command_ends_an_emergency_in_the_flag_and_makes_no_flag_where_there_is_none()
+    public async Task Off_TheRealCommand_EndsAnEmergencyAndMakesNoFlag()
     {
         string dir = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
         try

@@ -10,7 +10,7 @@ public sealed partial class ExeNameTests
     private static partial Regex AssemblyName();
 
     [Fact]
-    public void Installer_and_build_scripts_name_the_exe_the_project_builds()
+    public void InstallerAndScripts_ExeTheProjectBuilds_Named()
     {
         string repo = HookPowerModeTests.FindRepo();
         Assert.Equal(InstallPaths.ExeName, AssemblyName().Match(File.ReadAllText(Path.Combine(repo, "src", "BluettiWatcher", "BluettiWatcher.csproj"))).Groups[1].Value + ".exe");

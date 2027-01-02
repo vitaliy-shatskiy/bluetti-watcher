@@ -14,7 +14,7 @@ public sealed class UninstallTaskTests
     [InlineData(@"C:\u\bluetti-watcher-copy\x.exe", @"C:\u\bluetti-watcher.zip", false, false)]
     [InlineData(@"C:\u\bluetti-watcher\..\other\x.exe", "", false, false)]
     [InlineData("BluettiWatcher.exe", "", false, false)]
-    public void A_task_is_ours_by_what_it_runs(string command, string arguments, bool runsFrom, bool runsFileOf)
+    public void Task_ByWhatItRuns_OursOrNot(string command, string arguments, bool runsFrom, bool runsFileOf)
     {
         var task = UninstallTask.Parse(UninstallTestWorld.TaskOf(command, arguments).Xml);
         Assert.Equal((runsFrom, runsFileOf), (task.RunsFrom(Data), task.RunsFileOf(Data)));
@@ -24,7 +24,7 @@ public sealed class UninstallTaskTests
     [InlineData("")]
     [InlineData("not xml")]
     [InlineData("<Task><Actions><ComHandler/></Actions></Task>")]
-    public void A_task_without_a_program_is_not_ours(string xml) => Assert.False(UninstallTask.Parse(xml).RunsFileOf(Data));
+    public void Task_WithoutAProgram_NotOurs(string xml) => Assert.False(UninstallTask.Parse(xml).RunsFileOf(Data));
 
     [Theory]
     [InlineData("--port 18999", 18999)]
@@ -34,5 +34,5 @@ public sealed class UninstallTaskTests
     [InlineData("--port 65536", null)]
     [InlineData("--port x", null)]
     [InlineData("--import 5", null)]
-    public void The_port_is_read_from_the_command_line(string arguments, int? port) => Assert.Equal(port, new UninstallTask("x", arguments).Port);
+    public void Port_CommandLine_Read(string arguments, int? port) => Assert.Equal(port, new UninstallTask("x", arguments).Port);
 }

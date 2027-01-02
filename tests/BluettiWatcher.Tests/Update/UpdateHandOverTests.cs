@@ -62,7 +62,7 @@ public sealed class UpdateHandOverTests(StandInRelease release) : IClassFixture<
         var ports = new UpdateRunPorts(task.Tasks, (_, _) => throw new InvalidOperationException("no installer expected"), () => TimeSpan.Zero, TimeProvider.System, user.User!.Value, () => TestTask.Sddl) { TemporaryTask = task.Name };
         Assert.True(new UpdateSupervisor(paths, ports, said).Register() == UpdateSupervisor.Done, said.ToString());
 
-        Assert.True(UpdateInstaller.HasFullControl(task.Tasks.Read(task.Name)!.Sddl, new HashSet<string> { user.User.Value }));   // as Windows writes the list
+        Assert.True(TaskAccess.HasFullControl(task.Tasks.Read(task.Name)!.Sddl, new HashSet<string> { user.User.Value }));   // as Windows writes the list
         string file = StandInRelease.SaidIn(paths.Package);
         for (int left = 200; left > 0 && !File.Exists(file); left--) await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal("--update-run window=False", await File.ReadAllTextAsync(file, TestContext.Current.CancellationToken));

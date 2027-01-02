@@ -46,7 +46,7 @@ internal static class Cli
           --wake-only            remove only the task that wakes the PC during a power cut; the program stays
 
         Exit codes: 0 stopped, printed, token saved or hook run - 1 the login failed, or the broker refused - 2 could not run (bad arguments, port taken) - 3 Windows' SQLite older than 3.24.0.
-        --install: 0 installed - 1 a step failed - 2 could not run - 3 the new version did not answer, 4 a later step failed (both with --unattended) - 5 a newer version is installed.
+        --install: 0 installed - 1 not installed - 2 could not run - 3 the new version did not answer, 4 a later step failed (both with --unattended) - 5 a newer version is installed - 6 installed, a later step failed.
         --uninstall: 0 removed - 1 something stayed - 2 nothing was changed.
         """;
 

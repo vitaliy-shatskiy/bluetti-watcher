@@ -22,7 +22,7 @@ public sealed class InstallerTests
         Assert.True(world.UserFilesAreAsTheyWere);
         Assert.Equal("# v2", InstallWorld.Read(Path.Combine(world.Paths.PowerMode, "power-mode.ps1")));
         // the shortcuts before the service stops, all the rest only after the new version answered
-        Assert.Equal(["shortcuts 18940", "disable", "health 18940", "write power-mode.ps1", "wake BluettiWatcherWake", "grant", "apps 2.0.0"],
+        Assert.Equal(["shortcuts 18940", "disable", "health 18940", "write power-mode.ps1", "wake BluettiWatcherWake", "grant", "apps 2.0.0 v2"],
             world.Trace.Where(s => s.Split(' ')[0] is "shortcuts" or "disable" or "health" or "wake" or "grant" or "apps" || s == "write power-mode.ps1"));
     }
 
@@ -172,6 +172,50 @@ public sealed class InstallerTests
         Assert.Empty(world.Trace);
     }
 
+    [Theory]
+    [InlineData(false, false, InstallExit.CouldNotRun)]
+    [InlineData(true, false, InstallExit.CouldNotRun)]   // it may not even be read
+    [InlineData(false, true, InstallExit.Failed)]
+    public async Task TaskRegisteredElevated_NothingChanged_AdministratorAsked(bool unreadable, bool dryRun, int exit)
+    {
+        using var world = InstallWorld.Upgrade();
+        world.PutTask(accessList: InstallWorld.ElevatedList);
+        string before = world.Everything;
+        if (unreadable) world.Tasks.OnRead = () => throw new Win32Exception(5);
+        Assert.Equal(exit, await world.RunAsync(new InstallOptions(DryRun: dryRun)));
+        world.Tasks.OnRead = null;
+        File.Delete(world.Paths.LockFile);
+        Assert.Equal(before, world.Everything);
+        Assert.Empty(world.Trace);
+        Assert.Equal("[needs-admin] The scheduled task of Bluetti Watcher was made with administrator rights. Run Setup once as administrator", world.LastError);
+    }
+
+    [Fact]
+    public async Task TaskRegisteredElevated_ElevatedRun_InstallsAndGivesTheUserTheTask()
+    {
+        using var world = InstallWorld.Upgrade();
+        world.PutTask(accessList: InstallWorld.ElevatedList);
+        world.Accounts.Add("S-1-5-32-544");   // Administrators
+        Assert.Equal((InstallExit.Done, "v2"), (await world.RunAsync(), Version(world)));
+        Assert.Equal(InstallWorld.AccessList, world.Tasks.Read(InstallWorld.Task)?.Sddl);
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-1002", false, InstallExit.CouldNotRun)]
+    [InlineData("S-1-5-21-1-2-3-1002", true, InstallExit.Failed)]
+    [InlineData(null, false, InstallExit.Done)]   // a service, a CI runner
+    public async Task StartedAsAnotherAccountThanTheSignedInOne_NothingChanged(string? signedIn, bool dryRun, int exit)
+    {
+        using var world = InstallWorld.Upgrade();
+        world.SessionUser = signedIn;
+        string before = world.Everything;
+        Assert.Equal(exit, await world.RunAsync(new InstallOptions(DryRun: dryRun)));
+        if (signedIn is null) return;
+        Assert.Equal(before, world.Everything);
+        Assert.Empty(world.Trace);
+        Assert.StartsWith("[other-user] ", world.LastError, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task PortTaken_ProgramNamed()
     {
@@ -225,7 +269,7 @@ public sealed class InstallerTests
         // the older exe keeps its own scripts, and the user still gets the rights on the task
         Assert.False(Directory.Exists(world.Paths.PowerMode));
         Assert.Contains("grant", world.Trace);
-        Assert.DoesNotContain("apps 2.0.0", world.Trace);
+        Assert.DoesNotContain(world.Trace, s => s.StartsWith("apps", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -255,6 +299,23 @@ public sealed class InstallerTests
         Assert.Equal("[file-held] A file of Bluetti Watcher is in use: BluettiWatcherService (pid 7)", world.LastError);
     }
 
+    // no entry in Windows Settings would remove it
+    [Theory]
+    [InlineData(false, false, InstallExit.Failed, "[no-answer] The program did not answer, so it was removed again")]
+    [InlineData(true, false, InstallExit.NoHealthAnswer, "[no-answer] The program did not answer, so it was removed again")]
+    [InlineData(false, true, InstallExit.Failed, "[task-refused] Windows refused the scheduled task of Bluetti Watcher")]
+    public async Task FirstInstallFails_RemovedAgain_ConfigStays(bool unattended, bool registrationFails, int exit, string lastLine)
+    {
+        using var world = new InstallWorld();
+        world.PutRelease(2);
+        if (registrationFails) world.Before = step => { if (step == "register") throw new Win32Exception(5); };
+        else world.Healthy = () => { world.Processes.Running.Add(new FolderProcess(7, world.Paths.ServiceExe)); return false; };
+        Assert.Equal((exit, lastLine), (await world.RunAsync(unattended ? Unattended : null), world.LastError));
+        Assert.Equal(("", null, 0), (world.Folders, world.TaskState, world.Processes.Running.Count));
+        Assert.Equal(["config.json", "install.lock"], Directory.EnumerateFileSystemEntries(world.Paths.Data).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal("no shortcuts", world.Trace[^1]);
+    }
+
     // "the previous version is back" would be a lie
     [Theory]
     [InlineData(true)]
@@ -264,8 +325,9 @@ public sealed class InstallerTests
         using var world = first ? new InstallWorld() : InstallWorld.Upgrade();
         world.PutRelease(2);
         world.Healthy = () => false;
-        world.Before = step => { if (step == "move bin bin.failed") throw new IOException("refused"); };
+        world.Before = step => { if (step is "move bin bin.failed" or "delete bin") throw new IOException("refused"); };
         Assert.Equal(InstallExit.NoHealthAnswer, await world.RunAsync(Unattended));
+        Assert.Equal("v2 unverified", Version(world));
         Assert.StartsWith("[failed] the new version did not answer the health check; ", world.LastError, StringComparison.Ordinal);
     }
 
@@ -273,18 +335,22 @@ public sealed class InstallerTests
     [InlineData("wake")]
     [InlineData("grant")]
     [InlineData("write power-mode.ps1")]
+    [InlineData("apps")]
     public async Task StepAfterTheHealthCheckFails_NewVersionStays_OthersDone(string step)
     {
         using var world = InstallWorld.Upgrade();
         if (step == "wake") world.WakeProblem = "foreign";
         else if (step == "grant") world.GrantProblem = "denied";
+        else if (step == "apps") world.AppsProblem = "held: the exe";
         else world.Before = s => { if (s == step) throw new IOException("held"); };
-        Assert.Equal(InstallExit.Failed, await world.RunAsync(Unattended));
+        Assert.Equal(InstallExit.InstalledWithWarning, await world.RunAsync(Unattended));
         Assert.Equal("v2", Version(world));
-        Assert.StartsWith("[failed] Bluetti Watcher is installed and runs, but ", world.LastError, StringComparison.Ordinal);
+        // the wizard shows what follows the last ": ", and that is the whole detail
+        Assert.StartsWith("[warning] Bluetti Watcher is installed and runs, but a later step failed: ", world.LastError, StringComparison.Ordinal);
+        Assert.Equal(2, world.LastError.Split(": ").Length);
         Assert.Contains("wake BluettiWatcherWake", world.Trace);
         Assert.Contains("grant", world.Trace);
-        Assert.Contains("apps 2.0.0", world.Trace);
+        Assert.Contains("apps 2.0.0 v2", world.Trace);
     }
 
     // ---- repair
@@ -311,7 +377,7 @@ public sealed class InstallerTests
         InstallWorld.Put(world.Paths.Previous, 1);
         Assert.Equal(InstallExit.Done, await world.RunAsync(Repair));
         Assert.Equal(("v2", "bin"), (Version(world), world.Folders));
-        Assert.Equal(["write power-mode.ps1", "wake BluettiWatcherWake", "grant", "apps 2.0.0"], world.Trace.SkipWhile(s => s != "write power-mode.ps1"));
+        Assert.Equal(["write power-mode.ps1", "wake BluettiWatcherWake", "grant", "apps 2.0.0 v2"], world.Trace.SkipWhile(s => s != "write power-mode.ps1"));
     }
 
     [Theory]
@@ -324,6 +390,18 @@ public sealed class InstallerTests
         InstallWorld.Put(world.Paths.Bin, 2, unverified: true);
         world.Healthy = () => healthy;
         Assert.Equal((exit, ends), (await world.RunAsync(Repair), Version(world)));
+    }
+
+    // a refusal here would meet the update's every next run
+    [Fact]
+    public async Task Repair_TaskRegisteredElevated_TheRestIsStillRepaired()
+    {
+        using var world = InstallWorld.Upgrade();
+        world.PutTask(accessList: InstallWorld.ElevatedList);
+        InstallWorld.Put(world.Paths.Bin, 2);
+        world.GrantProblem = "denied";
+        Assert.Equal(InstallExit.InstalledWithWarning, await world.RunAsync(Repair));
+        Assert.Contains("wake BluettiWatcherWake", world.Trace);
     }
 
     [Fact]

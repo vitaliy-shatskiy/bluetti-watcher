@@ -29,7 +29,7 @@ public sealed class WakeTaskOperationsTests
     }
 
     [Fact]
-    public async Task Arm_and_disarm_set_the_time_turn_the_task_on_and_off_and_say_so_in_the_log()
+    public async Task ArmAndDisarm_TaskThere_TimeSetOnOffAndLogged()
     {
         Register();
         var wake = Wake();
@@ -44,7 +44,7 @@ public sealed class WakeTaskOperationsTests
     [InlineData("2027-03-28T04:30:00+03:00", 2, 0, true)]      // the clock changed between the arm and the read: another text, the same instant
     [InlineData("2026-10-08T01:30:00.9+03:00", 3, 0, true)]    // the scheduler keeps whole seconds
     [InlineData("2027-03-28T04:30:00+03:00", 3, 60, false)]
-    public async Task An_arm_is_good_when_the_task_reads_back_at_the_same_instant(string at, int offsetHours, int wrongMinutes, bool ok)
+    public async Task Arm_ReadBack_GoodAtTheSameInstant(string at, int offsetHours, int wrongMinutes, bool ok)
     {
         Register();
         (_tasks.Offset, _tasks.Error) = (TimeSpan.FromHours(offsetHours), TimeSpan.FromMinutes(wrongMinutes));
@@ -52,7 +52,7 @@ public sealed class WakeTaskOperationsTests
     }
 
     [Fact]
-    public async Task A_task_that_does_not_wake_the_computer_is_never_armed()
+    public async Task Arm_TaskDoesNotWakeTheComputer_NeverArmed()
     {
         _tasks.Inner.Put(Name, new ScheduledTaskInfo(WakeTask.Xml(Sid).Replace("<WakeToRun>true", "<WakeToRun>false", StringComparison.Ordinal), "D:", ScheduledTaskState.Disabled, Enabled: false));
         Assert.Equal(new WakeTaskResult(false, "the task does not wake the computer: install Bluetti Watcher again"), await Wake().ArmAsync(At, Ct));
@@ -60,7 +60,7 @@ public sealed class WakeTaskOperationsTests
     }
 
     [Fact]
-    public async Task Without_the_task_an_arm_fails_and_a_disarm_has_nothing_to_do()
+    public async Task ArmAndDisarm_NoTask_ArmFailsDisarmHasNothingToDo()
     {
         Assert.Equal(new WakeTaskResult(false, "there is no task 'BluettiWatcherWake': install Bluetti Watcher again"), await Wake().ArmAsync(At, Ct));
         Assert.Equal(new WakeTaskResult(true, "not registered: nothing to turn off"), await Wake().DisarmAsync(Ct));
@@ -69,7 +69,7 @@ public sealed class WakeTaskOperationsTests
     [Theory]
     [InlineData(5, "refused: the task was created with administrator rights. Delete 'BluettiWatcherWake' in Windows' Task Scheduler, opened as administrator, then install Bluetti Watcher again")]
     [InlineData(1722, "refused")]   // the scheduler's service is stopped
-    public async Task A_refused_call_fails_with_its_reason(int error, string detail)
+    public async Task Arm_CallRefused_FailsWithItsReason(int error, string detail)
     {
         Register();
         _tasks.Inner.Before = _ => throw new Win32Exception(error, "refused");
@@ -77,7 +77,7 @@ public sealed class WakeTaskOperationsTests
     }
 
     [Fact]
-    public async Task A_dry_run_calls_nothing()
+    public async Task Arm_DryRun_CallsNothing()
     {
         _tasks.OnRead = () => throw new InvalidOperationException("a dry run asked the scheduler");
         Assert.Equal(new WakeTaskResult(true, "dry run"), await Wake(new StationConfig { DryRun = true }).ArmAsync(At, Ct));
@@ -89,7 +89,7 @@ public sealed class WakeTaskOperationsTests
     [InlineData("arm", 5, 5)]
     [InlineData("disarm", 60, 60)]
     [InlineData("disarm before hibernate", 60, 15)]
-    public async Task A_scheduler_that_does_not_answer_is_given_up_in_time(string command, int configuredSec, int limitSec)
+    public async Task ArmAndDisarm_SchedulerDoesNotAnswer_GivenUpInTime(string command, int configuredSec, int limitSec)
     {
         using var answer = new ManualResetEventSlim();
         _tasks.OnRead = () => answer.Wait(HangGuard, Ct);
@@ -107,15 +107,18 @@ public sealed class WakeTaskOperationsTests
         await wake.DisarmAsync(Ct).WaitAsync(HangGuard, Ct);
     }
 
-    [Fact]
-    public async Task An_arm_given_up_never_turns_the_wake_on_behind_a_later_disarm()
+    // given up in its last call, the arm still turns the wake on once that returns: only a disarm that waited for it ends with it off
+    [Theory]
+    [InlineData("time", "time")]
+    [InlineData("enable", "time,enable,disable")]
+    public async Task Arm_GivenUp_NeverOnBehindALaterDisarm(string hangsIn, string calls)
     {
         Register();
         using var answer = new ManualResetEventSlim();
         var hangs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _tasks.Inner.Before = call =>
         {
-            if (!call.StartsWith("time ", StringComparison.Ordinal)) return;
+            if (!call.StartsWith(hangsIn, StringComparison.Ordinal)) return;
             hangs.SetResult();
             answer.Wait(HangGuard, Ct);
         };
@@ -131,6 +134,6 @@ public sealed class WakeTaskOperationsTests
         answer.Set();
         Assert.True((await disarm.WaitAsync(HangGuard, Ct)).Ok);
         Assert.False(_tasks.Read(Name)!.Enabled);   // registered above
-        Assert.DoesNotContain("enable BluettiWatcherWake", _tasks.Inner.Calls);
+        Assert.Equal(calls, string.Join(',', _tasks.Inner.Calls.Select(c => c.Split(' ')[0])));
     }
 }

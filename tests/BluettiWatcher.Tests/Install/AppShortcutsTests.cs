@@ -19,7 +19,7 @@ public sealed class AppShortcutsTests
     private IReadOnlyList<(string Path, string Why)> Remove(AppShortcutPlaces? places = null) => AppShortcuts.Remove(_shortcuts, places ?? Places, path => _shortcuts.Files.Remove(path));
 
     [Fact]
-    public void Both_open_the_page_in_an_app_window_and_the_start_menu_one_carries_the_app_id()
+    public void Write_BrowserThere_BothOpenAnAppWindowAndStartMenuCarriesTheAppId()
     {
         Assert.Empty(Write());
         var page = new Shortcut(@"C:\chrome.exe", "--app=http://127.0.0.1:18941/", "Bluetti Watcher dashboard");
@@ -28,14 +28,14 @@ public sealed class AppShortcutsTests
     }
 
     [Fact]
-    public void Without_chrome_and_edge_the_page_opens_in_the_default_browser()
+    public void Write_NoChromeNoEdge_OpensInTheDefaultBrowser()
     {
         Assert.Empty(Write(places: Places with { Browser = null }));
         Assert.Equal(new Shortcut(@"C:\Windows\explorer.exe", "\"http://127.0.0.1:18941/\"", "Bluetti Watcher dashboard", AppId: "BluettiWatcher"), _shortcuts.Files[MenuLink]);
     }
 
     [Fact]
-    public void Only_existing_ones_are_written_when_asked()
+    public void Write_OnlyExisting_MakesNoNewOne()
     {
         _shortcuts.Files[DesktopLink] = new Shortcut(@"C:\old.exe");
         Assert.Empty(Write(onlyExisting: true));
@@ -43,7 +43,7 @@ public sealed class AppShortcutsTests
     }
 
     [Fact]
-    public void One_that_cannot_be_written_is_named_and_the_other_is_written()
+    public void Write_OneRefused_NamedAndTheOtherWritten()
     {
         _shortcuts.Before = path => { if (path == MenuLink) throw new Win32Exception(5, "denied"); };
         Assert.Equal("the shortcut in the Start menu could not be written (denied); the notifications stay tray balloons until an install that writes it", Assert.Single(Write()));
@@ -63,7 +63,7 @@ public sealed class AppShortcutsTests
     [InlineData("--app=http://127.0.0.1.example.org/", false)]
     [InlineData("--app=http://127.0.0.1:3000/grafana", false)]
     [InlineData("", false)]
-    public void Only_a_shortcut_that_opens_the_page_is_removed(string arguments, bool ours)
+    public void Remove_ShortcutOfTheSameName_GoesOnlyWhenItOpensThePage(string arguments, bool ours)
     {
         _shortcuts.Files[DesktopLink] = new Shortcut(@"C:\chrome.exe", arguments);
         Assert.Empty(Remove());
@@ -71,7 +71,7 @@ public sealed class AppShortcutsTests
     }
 
     [Fact]
-    public void What_was_written_is_removed_and_a_second_time_has_nothing_to_do()
+    public void Remove_Twice_SecondHasNothingToDo()
     {
         Write();
         Assert.Empty(Remove());
@@ -80,7 +80,7 @@ public sealed class AppShortcutsTests
     }
 
     [Fact]
-    public void One_that_cannot_be_deleted_is_named()
+    public void Remove_OneRefused_Named()
     {
         Write();
         Assert.Equal([(DesktopLink, "held"), (MenuLink, "held")],
@@ -92,7 +92,7 @@ public sealed class AppShortcutsTests
     [InlineData(@"D:\Local\Google\Chrome\Application\chrome.exe", @"D:\Pf86\Microsoft\Edge\Application\msedge.exe")]
     [InlineData(@"D:\Pf86\Microsoft\Edge\Application\msedge.exe", null)]
     [InlineData(null, null)]
-    public void The_folders_are_the_shells_and_chrome_goes_before_edge(string? first, string? other)
+    public void Places_FromTheShell_ChromeBeforeEdge(string? first, string? other)
     {
         var places = AppShortcutPlaces.Of(f => f switch
         {

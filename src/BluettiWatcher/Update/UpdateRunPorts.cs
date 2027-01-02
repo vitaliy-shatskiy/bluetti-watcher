@@ -1,3 +1,4 @@
+using BluettiWatcher.Install;
 using BluettiWatcher.Install.Windows;
 using BluettiWatcher.Io;
 
@@ -12,7 +13,8 @@ namespace BluettiWatcher.Update;
 /// <param name="Access">The access list of the temporary task.</param>
 internal sealed record UpdateRunPorts(IScheduledTasks Tasks, Func<IReadOnlyList<string>, Action<string>, Task<int?>> Install, Func<TimeSpan> Uptime, TimeProvider Time, string UserSid, Func<string> Access)
 {
-    private static readonly TimeSpan InstallLimit = TimeSpan.FromMinutes(4);
+    /// <summary>The last resort: the installer ends itself before (<see cref="InstallOptions.Limit"/>).</summary>
+    internal static readonly TimeSpan InstallLimit = TimeSpan.FromMinutes(4);
 
     public string TemporaryTask { get; init; } = UpdateInstaller.TemporaryTask;
 

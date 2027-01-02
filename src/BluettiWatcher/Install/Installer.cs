@@ -24,6 +24,7 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
             try { return DryRun(); }
             catch (Exception e) when (e is not OperationCanceledException) { return Refuse(InstallExit.Failed, InstallProblem.Of(e), FailureText.Of(e)); }
         }
+        if (IsOtherUser()) return Refuse(InstallExit.CouldNotRun, InstallProblem.OtherUser);
         using var held = Hold(out InstallProblem refused);
         if (held is null) return Refuse(InstallExit.CouldNotRun, refused);
         try { return await ApplyAsync(); }
@@ -48,6 +49,8 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
 
     private async Task<int> ApplyAsync()
     {
+        // A repair stages nothing, and the update's next run would meet the same refusal for ever.
+        if (options.Mode != InstallMode.Repair && IsLocked()) return Refuse(InstallExit.CouldNotRun, InstallProblem.NeedsAdmin);
         var swap = new BinarySwap(_paths, target.Task, seams, Say);
         try { await swap.RepairAsync(); }
         catch (Exception e) when (e is not OperationCanceledException) { return Stop(InstallExit.Failed, InstallProblem.Of(e), $"what an interrupted installation left could not be repaired: {FailureText.Of(e)}"); }
@@ -63,12 +66,16 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
             seams.Files.WriteFile(_paths.Config, InstallConfig.Template.ToArray());
             Say($"wrote {_paths.Config}");
         }
-        bool isFirst = !File.Exists(_paths.Exe);
+        bool isFirst = !File.Exists(_paths.Exe), hadBin = Directory.Exists(_paths.Bin);
         if (Stage() is { } notStaged) return Stop(InstallExit.Failed, notStaged.Problem, notStaged.Message);
         // Before the swap: the new service's first notices are toasts only when the Start-menu shortcut names the app id already.
         // An update leaves out the ones the user deleted; a first installation, a silent one too, makes both.
         foreach (string line in seams.WriteShortcuts(_port, options.Mode != InstallMode.Attended && !isFirst)) Say(line);
-        if (await swap.InstallAsync(Register, HealthyAsync) is { } failure) return Stop(ExitOf(failure.Fault), failure.Problem, failure.Text);
+        if (await swap.InstallAsync(Register, HealthyAsync) is { } failure)
+        {
+            if (!hadBin && !Directory.Exists(_paths.Bin)) RemoveShortcuts();
+            return Stop(ExitOf(failure.Fault), failure.Problem, failure.Text);
+        }
         Say($"the new version answers on port {_port}");
         return Finish(swap, config);
     }
@@ -91,7 +98,7 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         if (!IsThisRelease())
         {
             swap.DeleteLeftovers();
-            return Grant() is { } denied ? Refuse(InstallExit.Failed, InstallProblem.Failed(denied)) : InstallExit.Done;
+            return Grant() is { } denied ? Warn(denied) : InstallExit.Done;
         }
         if (config.Problems.Count > 0) return Stop(InstallExit.Failed, InstallProblem.Failed(string.Join("; ", config.Problems)));
         return Finish(swap, config);
@@ -109,10 +116,9 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         if (File.Exists(Path.Combine(_paths.Data, "no-hibernate"))) Say("hibernation is off (no-hibernate is there)");
         if (seams.RegisterWake(config.WakeTask, target.UserSid) is { } noWake) failed.Add($"the wake task '{config.WakeTask}' was not registered ({noWake})");
         if (Grant() is { } denied) failed.Add(denied);
-        if (seams.VersionOf(_paths.Exe) is { } version && seams.SetAppsVersion(version) is { } notSet) Say($"the version in Windows Settings > Apps was not updated ({notSet})");
-        if (failed.Count > 0) return Refuse(InstallExit.Failed, InstallProblem.Failed($"Bluetti Watcher is installed and runs, but {string.Join("; ", failed)}"));
+        if (seams.VersionOf(_paths.Exe) is { } version && seams.UpdateAppsEntry(version, _paths.Exe) is { } notSet) failed.Add($"the entry in Windows Settings > Apps was not updated ({notSet})");
         Say($"done: http://127.0.0.1:{_port}/");
-        return InstallExit.Done;
+        return failed.Count > 0 ? Warn(string.Join("; ", failed)) : InstallExit.Done;
     }
 
     // ---- what is there
@@ -142,6 +148,16 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         return own.Any(f => WindowsFolderProcesses.IsUnder(exe, RealPath.Of(f)) || WindowsFolderProcesses.IsUnder(exe, Path.Combine(data, Path.GetFileName(f))))
             ? InstallProblem.InPlace
             : null;
+    }
+
+    /// <summary>"Run as administrator" with another account's password: it would install for that account, whose desktop this is not.</summary>
+    private bool IsOtherUser() => seams.SessionUser() is { } user && !string.Equals(user, target.UserSid, StringComparison.Ordinal);
+
+    /// <summary>The logon task is there and this process may not change it: the swap could not stop the service.</summary>
+    private bool IsLocked()
+    {
+        try { return seams.Tasks.Read(target.Task) is { } task && !seams.MayChange(task.Sddl); }
+        catch (System.ComponentModel.Win32Exception e) when (TaskAccess.IsAccessDenied(e)) { return true; }
     }
 
     private InstallProblem? Downgrade()
@@ -232,6 +248,11 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
 
     private Task<bool> HealthyAsync() => BoundedWait.UntilAsync(seams.Time, HealthLimit, HealthPoll, () => seams.Answers(_port));
 
+    private void RemoveShortcuts()
+    {
+        foreach (var (path, why) in seams.RemoveShortcuts()) Say($"{path} could not be deleted ({why})");
+    }
+
     private void CopyPowerMode()
     {
         Directory.CreateDirectory(_paths.PowerMode);
@@ -274,7 +295,9 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         Say(state);
         foreach (string step in options.Mode == InstallMode.Repair ? RepairSteps(config) : Steps(config)) Say($"would {step}");
         Say("dry run: nothing was changed");
+        if (IsOtherUser()) return Refuse(InstallExit.Failed, InstallProblem.OtherUser);
         if (options.Mode == InstallMode.Repair) return InstallExit.Done;
+        if (IsLocked()) return Refuse(InstallExit.Failed, InstallProblem.NeedsAdmin);
         if (Downgrade() is { } older) return Refuse(InstallExit.DowngradeRefused, older, "nothing was changed; --allow-downgrade installs this version all the same");
         var problems = Problems(config);
         return problems.Count > 0 ? Refuse(InstallExit.Failed, OneOf(problems)) : InstallExit.Done;
@@ -311,6 +334,13 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
         else if (text is not null) error.WriteLine($"{Cli.ErrorPrefix}{text}");
         error.WriteLine(problem);
         return exit;
+    }
+
+    /// <summary>It is installed and runs; what did not work is named, and nothing is undone.</summary>
+    private int Warn(string what)
+    {
+        error.WriteLine(InstallProblem.Warning(what));
+        return InstallExit.InstalledWithWarning;
     }
 
     /// <summary>A failure past the checks: the user still gets the rights on the task.</summary>

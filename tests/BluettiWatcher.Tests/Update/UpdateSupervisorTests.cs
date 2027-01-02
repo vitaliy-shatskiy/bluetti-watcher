@@ -60,6 +60,7 @@ public sealed class UpdateSupervisorTests : IDisposable
 
     [Theory]
     [InlineData(InstallExit.Failed)]
+    [InlineData(InstallExit.InstalledWithWarning)]
     [InlineData(InstallExit.NoHealthAnswer)]   // whatever it says: the new version is in and passed
     public async Task Run_LaterStepFails_IsUpdatedWithAWarning(int code)
     {
@@ -75,11 +76,17 @@ public sealed class UpdateSupervisorTests : IDisposable
         Assert.Equal(new UpdateInstaller.Result(Ux.V221, null, Warning: true), AsTheServiceReadsIt());
     }
 
-    [Fact]
-    public async Task Run_InstallerHangs_TheNextRunRepairsAndSaysSo()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // at its own limit, and the last words say so
+    public async Task Run_InstallerHangs_TheNextRunRepairsAndSaysSo(bool stopsItself)
     {
         var swap = _world.Install;
-        Answers(null);
+        _world.Install = (_, say) =>
+        {
+            if (stopsItself) say(InstallProblem.TimedOut(new InstallOptions(InstallMode.Unattended).Limit).ToString());
+            return Task.FromResult<int?>(stopsItself ? InstallExit.Failed : null);
+        };
         Assert.Equal(UpdateSupervisor.NotYet, await _world.RunAsync());
         Assert.Equal((true, null), (_world.TaskThere, _world.Result));
         _world.Install = swap;
@@ -102,6 +109,20 @@ public sealed class UpdateSupervisorTests : IDisposable
         Assert.Equal(UpdateSupervisor.Done, await _world.RunAsync());
         Assert.Equal(["--install --repair --port 18977"], _world.Arguments);
         Assert.Equal((UpdateRunWorld.Old, true), (_world.Exe, _world.IsOver));
+        Assert.Equal(Verdict("unchanged", "interrupted"), _world.Result);
+        Assert.Equal(new UpdateInstaller.Result(Ux.V221, "interrupted", Begun: false), AsTheServiceReadsIt());
+    }
+
+    // another install run holds the lock: the run after it must not call the version one that failed
+    [Fact]
+    public async Task Run_StaleRequestAndRepairThatDidNotRun_StillSaysItNeverBegan()
+    {
+        var swap = _world.Install;
+        _world.Request(minutesAgo: 20);
+        Answers(InstallExit.CouldNotRun);
+        Assert.Equal(UpdateSupervisor.NotYet, await _world.RunAsync());
+        _world.Install = swap;
+        Assert.Equal(UpdateSupervisor.Done, await _world.RunAsync());
         Assert.Equal(Verdict("unchanged", "interrupted"), _world.Result);
         Assert.Equal(new UpdateInstaller.Result(Ux.V221, "interrupted", Begun: false), AsTheServiceReadsIt());
     }

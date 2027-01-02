@@ -15,7 +15,7 @@ public sealed class WindowsPortOwnerTests
     [InlineData("127.0.0.1")]
     [InlineData("0.0.0.0")]
     [InlineData("::")]
-    public void The_process_that_listens_is_found_with_its_exe(string address)
+    public void Find_ListeningProcess_WithItsExe(string address)
     {
         using var listener = new TcpListener(IPAddress.Parse(address), 0);
         if (address == "::") listener.Server.DualMode = true;
@@ -24,7 +24,7 @@ public sealed class WindowsPortOwnerTests
     }
 
     [Fact]
-    public void The_listener_on_the_loopback_itself_wins_and_other_addresses_and_ports_do_not_count()
+    public void Find_SeveralListeners_TheLoopbackOneWins()
     {
         byte[] none = Table();
         byte[] table = Table(Row([192, 168, 0, 2], Port, 1), Row([127, 0, 0, 1], Port + 1, 2), Row([0, 0, 0, 0], Port, 3), Row([127, 0, 0, 1], Port, 4));

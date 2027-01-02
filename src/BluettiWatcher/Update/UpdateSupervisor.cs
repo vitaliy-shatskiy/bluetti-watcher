@@ -14,7 +14,8 @@ namespace BluettiWatcher.Update;
 /// it only repairs: it puts the last version that passed back, or finishes the steps after the health check. A request older
 /// than 10 minutes, or than the start of Windows, installs nothing: an update needs the mains, and after a power loss this
 /// run cannot ask the station for it.</item>
-/// <item>The installer is a child process: after 4 minutes it is ended with every process it started, and the next run repairs.</item>
+/// <item>The installer is a child process. It ends itself at its limit; one that does not is ended after 4 minutes with every
+/// process it started. The next run repairs.</item>
 /// <item>Once the logon task is enabled and bin holds an exe that passed the health check: result.json, then the temporary
 /// task goes. Until then it stays and runs again.</item>
 /// </list>
@@ -106,10 +107,16 @@ internal sealed class UpdateSupervisor(UpdateRunPaths paths, UpdateRunPorts port
             var (installing, run) = Take();
             List<string> arguments = ["--install", installing ? "--unattended" : "--repair"];
             if (run is not null) arguments.AddRange(["--port", run.Port.ToString(CultureInfo.InvariantCulture)]);
-            int? code = await ports.Install(arguments, Limited());
-            if (code is null)
+            bool stoppedItself = false;
+            var log = Limited();
+            int? code = await ports.Install(arguments, line =>
             {
-                Say("the installer did not end in time and was ended; the next run repairs");
+                if (line.StartsWith($"[{InstallProblem.TimedOutCode}] ", StringComparison.Ordinal)) stoppedItself = true;
+                log(line);
+            });
+            if (code is null || stoppedItself)
+            {
+                Say("the installer did not end in time; the next run repairs");
                 if (run is { Outcome: null }) Save(run with { Reason = UpdateInstaller.Hung });
                 return NotYet;
             }
@@ -169,8 +176,10 @@ internal sealed class UpdateSupervisor(UpdateRunPaths paths, UpdateRunPorts port
         if (sawNothing || !HasPassed() || ports.Tasks.Read(UpdateInstaller.MainTask) is not { Enabled: true })
         {
             Say("no version that passed the health check runs yet, or another install run is at work; the next run goes on");
-            // The reason is kept for the run that ends it; the outcome is that run's.
-            if (run is not null) Save(run with { Outcome = null, Warning = null });
+            // The reason is kept for the run that ends it; the outcome is that run's. Only "never begun" stays as it is: nothing
+            // a later run finds makes that version one that failed.
+            bool neverBegan = run is { Outcome: Unchanged, Reason: UpdateInstaller.Interrupted };
+            if (run is not null) Save(neverBegan ? run : run with { Outcome = null, Warning = null });
             return NotYet;
         }
         if (run is not null)

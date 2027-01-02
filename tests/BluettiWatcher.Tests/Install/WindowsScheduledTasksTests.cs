@@ -17,7 +17,7 @@ public sealed class WindowsScheduledTasksTests
     private static string StartBoundary(ScheduledTaskInfo task) => task.Xml.Split("<StartBoundary>")[1].Split("</StartBoundary>")[0];
 
     [Fact]
-    public void A_task_is_registered_read_back_changed_and_deleted()
+    public void Tasks_Registered_ReadBackChangedAndDeleted()
     {
         using var test = new TestTask();
         var tasks = test.Tasks;
@@ -52,7 +52,7 @@ public sealed class WindowsScheduledTasksTests
     }
 
     [Fact]
-    public async Task A_task_is_started_and_stopped()
+    public async Task Tasks_StartAndStop_StateFollows()
     {
         using var me = Process.GetCurrentProcess();
         Assert.SkipWhen(me.SessionId == 0, "an interactive task starts only in a signed-in user's session");
@@ -78,7 +78,7 @@ public sealed class WindowsScheduledTasksTests
     }
 
     [Fact]
-    public void A_time_is_set_only_on_a_task_with_one_time_trigger()
+    public void SetTriggerTime_NotOneTimeTrigger_Refused()
     {
         using var test = new TestTask();
         test.Tasks.Register(test.Name, TestTask.Xml(triggers: 2), TestTask.Sddl);
@@ -86,7 +86,7 @@ public sealed class WindowsScheduledTasksTests
     }
 
     [Fact]
-    public void A_refused_call_carries_the_windows_error()
+    public void Tasks_RefusedCall_CarriesTheWindowsError()
     {
         using var test = new TestTask();
         Assert.Equal(NotFound, Assert.Throws<Win32Exception>(() => test.Tasks.SetEnabled(test.Name, true)).NativeErrorCode);

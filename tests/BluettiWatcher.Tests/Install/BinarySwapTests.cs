@@ -360,13 +360,31 @@ public sealed class BinarySwapTests : IDisposable
         Assert.Equal(("v1", "bin", ScheduledTaskState.Running), (InstallWorld.In(Paths.Bin), _world.Folders, _world.TaskState));
     }
 
+    // one call the scheduler's service does not answer
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task NoHealthAnswer_AReadOfTheTaskFails_PreviousBackAllTheSame(int failing)
+    {
+        Given();
+        int reads = 0;
+        _world.Healthy = () =>
+        {
+            _world.Tasks.OnRead = () => { if (++reads == failing) throw new System.ComponentModel.Win32Exception(1722); };
+            return false;
+        };
+        Assert.Equal(InstallProblem.NoAnswer, (await SwapAsync())?.Problem);
+        Assert.Equal(("v1", "bin", ScheduledTaskState.Running), (InstallWorld.In(Paths.Bin), _world.Folders, _world.TaskState));
+        Assert.True(reads >= failing);
+    }
+
     [Fact]
-    public async Task FirstInstall_NoHealthAnswer_NewVersionStays()
+    public async Task FirstInstall_NoHealthAnswer_RemovedAgain()
     {
         Given(bin: false, task: null);
         _world.Healthy = () => false;
-        Assert.Contains("no previous version to put back", (await SwapAsync())?.Text, StringComparison.Ordinal);
-        Assert.Equal(("v2 unverified", "register|start|health|start"), (InstallWorld.In(Paths.Bin), _world.ServiceSteps));
+        Assert.Equal(new SwapFailure(SwapFault.NoHealthAnswer, InstallProblem.NoAnswerRemoved, "the new version did not answer the health check; it was removed again, nothing is installed"), await SwapAsync());
+        Assert.Equal(("", null), (_world.Folders, _world.TaskState));
     }
 
     [Theory]
