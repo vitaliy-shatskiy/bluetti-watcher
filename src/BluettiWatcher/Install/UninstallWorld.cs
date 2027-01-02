@@ -32,7 +32,7 @@ internal sealed record UninstallWorld
     public required Func<StationConfig, CancellationToken, Task<string?>> PowerModeOff { get; init; }
     /// <summary>Removes the wake task of that name; null = gone, else why not.</summary>
     public required Func<string, string?> RemoveWake { get; init; }
-    /// <summary>Removes the shortcuts; a line for each that stays.</summary>
+    /// <summary>Removes the shortcuts; a line for each that stays, ours or not.</summary>
     public required Func<IReadOnlyList<string>> RemoveShortcuts { get; init; }
     public required Func<TimeSpan, CancellationToken, Task> Delay { get; init; }
 

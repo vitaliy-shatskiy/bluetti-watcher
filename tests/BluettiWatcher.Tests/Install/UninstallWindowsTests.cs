@@ -15,27 +15,62 @@ public sealed class UninstallWindowsTests : IDisposable
     public void Dispose() => _w.Dispose();
 
     [Fact]
-    public async Task A_real_logon_task_and_its_files_are_removed()
+    public async Task A_real_logon_task_that_runs_is_ended_and_removed_with_its_files()
     {
+        using var me = Process.GetCurrentProcess();
+        Assert.SkipWhen(me.SessionId == 0, "an interactive task starts only in a signed-in user's session");
         using var test = new TestTask();
         _w.Installed();
         string conhost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
-        test.Tasks.Register(test.Name, TestTask.Xml().Replace(conhost, _w.Paths.ServiceExe, StringComparison.Ordinal), TestTask.Sddl);
+        File.Copy(conhost, _w.Paths.ServiceExe, overwrite: true);   // a program without a window that waits for its child
+        test.Tasks.Register(test.Name, TestTask.Xml(seconds: 30).Replace(conhost, _w.Paths.ServiceExe, StringComparison.Ordinal), TestTask.Sddl);
         test.Tasks.SetEnabled(test.Name, true);
+        test.Tasks.Start(test.Name);
+        using var service = await ServiceAsync();
         _w.World = _w.World with
         {
             Tasks = test.Tasks,
-            Processes = new WindowsFolderProcesses(),
+            Processes = new EndedProcesses(),
             LogonTask = test.Name,
             UpdateTask = test.Name + "-update",
             BrokerTask = test.Name + "-broker",
+            Delay = Task.Delay,
         };
 
         Assert.Equal(0, await _w.RunAsync(deleteData: true));
 
+        Assert.True(service.HasExited);
         Assert.Null(test.Tasks.Read(test.Name));
         Assert.Equal(["home", "shared"], _w.Tree());
-        Assert.Equal(["power-mode off", "wake BluettiWatcherTestWake", "shortcuts, bin there"], _w.Calls);   // nothing ran from bin: no service to ask
+        Assert.Equal(["normal on 18940", "power-mode off", "shortcuts, bin there"], _w.Calls);
+    }
+
+    /// <summary>The program of the task, once the scheduler has started it; fails after 10 seconds.</summary>
+    private async Task<Process> ServiceAsync()
+    {
+        for (int left = 200; ; left--)
+        {
+            if (new WindowsFolderProcesses().List(_w.Paths.Bin) is [var found, ..]) return Process.GetProcessById(found.Id);
+            Assert.True(left > 0, "the task did not start its program");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>The real list; the end is the test's own, as the one of the product is tested in its own class.</summary>
+    private sealed class EndedProcesses : IFolderProcesses
+    {
+        private readonly WindowsFolderProcesses _real = new();
+
+        public IReadOnlyList<FolderProcess> List(string folder) => _real.List(folder);
+
+        public void Kill(string folder)
+        {
+            foreach (var found in List(folder))
+            {
+                try { using var process = Process.GetProcessById(found.Id); process.Kill(); }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { continue; }   // gone by now
+            }
+        }
     }
 
     [Fact]

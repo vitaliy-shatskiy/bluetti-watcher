@@ -12,6 +12,7 @@ internal sealed class UninstallTestWorld : IDisposable
     public const string UpdateTask = "BluettiWatcherTest-update";
     public const string BrokerTask = "BluettiWatcherTest-broker";
     public const string EndTask = "BluettiWatcherTestEnd";
+    public const string WakeTaskName = "BluettiWatcherTestWake";
 
     public string Root { get; } = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
     public InstallPaths Paths { get; }
@@ -26,6 +27,11 @@ internal sealed class UninstallTestWorld : IDisposable
     public Func<string?> Service { get; set; } = () => null;
     /// <summary>What power-mode off answers; null = done.</summary>
     public string? Off { get; set; }
+
+    /// <summary>What the removal of the wake task answers; null = removed.</summary>
+    public string? Wake { get; set; }
+    /// <summary>A line for each shortcut that stays.</summary>
+    public IReadOnlyList<string> Shortcuts { get; set; } = [];
 
     public string FlagFolder => Path.Combine(Root, "shared", "BluettiWatcher");
 
@@ -49,8 +55,8 @@ internal sealed class UninstallTestWorld : IDisposable
             Processes = new SaidProcesses(Processes, Calls),
             ServiceToNormal = (port, _) => Say($"normal on {port.ToString(CultureInfo.InvariantCulture)}", Service()),
             PowerModeOff = (_, _) => Say("power-mode off", Off),
-            RemoveWake = name => { Calls.Add($"wake {name}"); return null; },
-            RemoveShortcuts = () => { Calls.Add($"shortcuts, bin {(Directory.Exists(Paths.Bin) ? "there" : "gone")}"); return []; },
+            RemoveWake = name => { Calls.Add($"wake {name}"); if (Wake is null) Tasks.Delete(name); return Wake; },
+            RemoveShortcuts = () => { Calls.Add($"shortcuts, bin {(Directory.Exists(Paths.Bin) ? "there" : "gone")}"); return Shortcuts; },
             Delay = (_, _) => Task.CompletedTask,
         };
     }
@@ -64,12 +70,14 @@ internal sealed class UninstallTestWorld : IDisposable
     /// <summary>A whole installation with its service running: the files of the program and of the user, and the tasks.</summary>
     public UninstallTestWorld Installed(string config = """{"wakeTaskName":"BluettiWatcherTestWake","powerMode":{"taskPrefix":"BluettiWatcherTest"}}""")
     {
-        foreach (string file in new[] { Paths.Exe, Paths.ServiceExe, Path.Combine(Paths.Previous, "x.exe"), Path.Combine(Paths.Staging, "sub", "y.exe"), Path.Combine(Paths.PowerMode, "power-mode.ps1"), Paths.DisabledTaskMarker, Paths.LockFile })
+        foreach (string file in new[] { Paths.Exe, Paths.ServiceExe, Path.Combine(Paths.Previous, "x.exe"), Path.Combine(Paths.Staging, "sub", "y.exe"), Path.Combine(Paths.PowerMode, "power-mode.ps1"), Paths.DisabledTaskMarker, Paths.LockFile, Path.Combine(Paths.Data, "update", "2.3.0", "x.zip"), Path.Combine(Paths.Data, "update.log") })
             Put(file, "program");
         foreach (string name in new[] { "modes.json", "station.db", "cloud-token.json", "service.log" }) Put(Path.Combine(Paths.Data, name), $"the user's {name}");
         Put(Paths.Config, config);
         Put(Path.Combine(FlagFolder, "power-mode.json"), "{}");
         Tasks.Put(LogonTask, TaskOf(Paths.ServiceExe, "--port 18999", ScheduledTaskState.Running));
+        string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        Tasks.Put(WakeTaskName, TaskOf($@"{system}\conhost.exe", $@"--headless ""{system}\cmd.exe"" /d /c exit 0", ScheduledTaskState.Disabled));
         Processes.Running.Add(new FolderProcess(7, Paths.ServiceExe));
         return this;
     }

@@ -27,7 +27,7 @@ public sealed class UninstallerTests : IDisposable
         Assert.Equal(0, await _w.RunAsync());
 
         Assert.Equal([$"stop {UpdateTask}", $"delete {UpdateTask}", "end update", "normal on 18999", $"disable {LogonTask}", $"stop {LogonTask}", "end bin", "power-mode off",
-            $"delete {LogonTask}", $"delete {EndTask}", "wake BluettiWatcherTestWake", "shortcuts, bin there"], _w.Calls);
+            $"delete {LogonTask}", $"delete {EndTask}", $"wake {WakeTaskName}", $"delete {WakeTaskName}", "shortcuts, bin there"], _w.Calls);
         Assert.Equal(["cloud-token.json", "config.json", "modes.json", "service.log", "station.db"],
             Directory.EnumerateFileSystemEntries(_w.Paths.Data).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.Equal("", _w.Error.ToString());
@@ -44,7 +44,7 @@ public sealed class UninstallerTests : IDisposable
 
         Assert.Equal(tree, _w.Tree());
         // each of these looks by itself whether there is anything to do
-        Assert.Equal(["power-mode off", "wake BluettiWatcherTestWake", "shortcuts, bin gone"], _w.Calls);
+        Assert.Equal(["power-mode off", "shortcuts, bin gone"], _w.Calls);
     }
 
     [Theory]
@@ -99,7 +99,7 @@ public sealed class UninstallerTests : IDisposable
         _w.Installed().Service = () => throw new InvalidOperationException("broken");
         _w.Off = "the lock is held";
         Assert.Equal(1, await _w.RunAsync());
-        Assert.Equal("Bluetti Watcher: not everything was removed: what the power mode changed was not put back: the lock is held", LastError);
+        Assert.Equal("[failed] What the power mode changed was not put back: the lock is held", LastError);
         Assert.False(Directory.Exists(_w.Paths.Bin));
         Assert.Null(_w.Tasks.Read(LogonTask));
     }
@@ -110,7 +110,7 @@ public sealed class UninstallerTests : IDisposable
         _w.Installed();
         Put(Data("modes-journal.jsonl"), """{"seq":1,"kind":"applied","modeId":"eco","typeId":"display.brightness","key":"display:1"}""" + "\n");
         Assert.Equal(1, await _w.RunAsync());
-        Assert.Contains("some changes of the power mode may still be on (display.brightness)", LastError, StringComparison.Ordinal);
+        Assert.Contains("[failed] Some changes of the power mode may still be on (display.brightness)", LastError, StringComparison.Ordinal);
         Assert.Equal(0, await _w.RunAsync());
     }
 
@@ -123,7 +123,7 @@ public sealed class UninstallerTests : IDisposable
             Assert.Equal(2, await _w.RunAsync(deleteData: true));
         Assert.Equal(tree, _w.Tree());
         Assert.Empty(_w.Calls);
-        Assert.Equal("Bluetti Watcher: COULD NOT RUN: an install or an update is at work; try again in a few minutes", LastError);
+        Assert.Equal("[busy] An install or an update is at work. Try again in a few minutes.", LastError);
     }
 
     [Theory]
@@ -136,8 +136,7 @@ public sealed class UninstallerTests : IDisposable
         Put(held, "x");
         using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
             Assert.Equal(1, await _w.RunAsync(deleteData));
-        Assert.StartsWith($"Bluetti Watcher: not everything was removed: {held} could not be deleted: ", LastError, StringComparison.Ordinal);
-        Assert.DoesNotContain("more)", LastError, StringComparison.Ordinal);
+        Assert.Equal($"[file-held] A file could not be deleted, another program may be using it: {held}", LastError);
         Assert.Equal([held], Directory.EnumerateFileSystemEntries(_w.Paths.Bin));
         Assert.Equal(!deleteData, File.Exists(Data("station.db")));
         Assert.Equal(0, await _w.RunAsync(deleteData));
@@ -149,18 +148,18 @@ public sealed class UninstallerTests : IDisposable
     {
         _w.Installed().Processes.Immortal.Add(7);
         Assert.Equal(1, await _w.RunAsync());
-        Assert.Contains($"still running: {_w.Paths.ServiceExe} (pid 7)", LastError, StringComparison.Ordinal);
+        Assert.Equal($"[file-held] A program could not be ended: {_w.Paths.ServiceExe} (pid 7)", LastError);
     }
 
     [Fact]
     public async Task Tasks_of_the_same_names_that_are_not_ours_stay()
     {
         _w.Installed();
-        foreach (string name in new[] { LogonTask, UpdateTask, EndTask }) _w.Tasks.Put(name, TaskOf(@"C:\Tools\backup.exe", "--port 5"));
+        foreach (string name in new[] { LogonTask, UpdateTask, EndTask, WakeTaskName }) _w.Tasks.Put(name, TaskOf(@"C:\Tools\backup.exe", "--port 5"));
         _w.Processes.Running.Clear();
         Assert.Equal(0, await _w.RunAsync());
-        Assert.DoesNotContain(_w.Calls, c => c.Contains("BluettiWatcherTest-", StringComparison.Ordinal) || c.Contains(EndTask, StringComparison.Ordinal));
-        foreach (string name in new[] { LogonTask, UpdateTask, EndTask })
+        Assert.Equal(["power-mode off", "shortcuts, bin there"], _w.Calls);
+        foreach (string name in new[] { LogonTask, UpdateTask, EndTask, WakeTaskName })
             Assert.Contains($"The task '{name}' is not one of Bluetti Watcher; it was left as it is.", _w.Output.ToString(), StringComparison.Ordinal);
     }
 
@@ -169,8 +168,21 @@ public sealed class UninstallerTests : IDisposable
     {
         _w.Installed().Tasks.Before = call => { if (call.EndsWith(LogonTask, StringComparison.Ordinal)) throw new Win32Exception(5, $"could not {call}"); };
         Assert.Equal(1, await _w.RunAsync());
-        Assert.Equal($"Bluetti Watcher: not everything was removed: could not delete {LogonTask}", LastError);
+        Assert.Equal($"[task-refused] could not delete {LogonTask}", LastError);
         Assert.False(Directory.Exists(_w.Paths.Bin));
+    }
+
+    [Fact]
+    public async Task A_wake_task_of_ours_that_stays_is_a_failure_and_a_shortcut_that_stays_is_only_said()
+    {
+        _w.Installed().Shortcuts = ["a shortcut stays"];
+        Assert.Equal(0, await _w.RunAsync());
+        Assert.Contains("a shortcut stays", _w.Output.ToString(), StringComparison.Ordinal);
+        Assert.Equal("", _w.Error.ToString());
+
+        _w.Installed().Wake = "the wake task stays";
+        Assert.Equal(1, await _w.RunAsync());
+        Assert.Equal("[task-refused] the wake task stays", LastError);
     }
 
     [Fact]

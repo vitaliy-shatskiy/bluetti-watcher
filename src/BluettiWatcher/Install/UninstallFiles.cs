@@ -4,17 +4,17 @@ namespace BluettiWatcher.Install;
 internal static class UninstallFiles
 {
     /// <summary>
-    /// Deletes the file, or the folder with all in it, and returns a line for each that stayed: one that is held never
+    /// Deletes the file, or the folder with all in it, and returns each that stayed, with the reason: one that is held never
     /// keeps the rest. A junction or a symbolic link is removed itself; what it points at is never opened.
     /// </summary>
-    public static IReadOnlyList<string> Delete(string path)
+    public static IReadOnlyList<(string Path, string Why)> Delete(string path)
     {
-        var left = new List<string>();
+        var left = new List<(string Path, string Why)>();
         Delete(path, left);
         return left;
     }
 
-    private static void Delete(string path, List<string> left)
+    private static void Delete(string path, List<(string Path, string Why)> left)
     {
         try
         {
@@ -32,7 +32,7 @@ internal static class UninstallFiles
             else File.Delete(path);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }   // gone already
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{path} could not be deleted: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add((path, e.Message)); }
     }
 
     /// <summary>Whether the folder is there and is a junction or a symbolic link.</summary>
