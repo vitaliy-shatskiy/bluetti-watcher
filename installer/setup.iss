@@ -70,6 +70,9 @@ WizardStyle=modern {#Appearance}
 SetupIconFile=app.ico
 WizardImageFile=side-*.png
 WizardSmallImageFile=small-*.png
+; Without these two a dark Windows gets Inno Setup's own pictures.
+WizardImageFileDynamicDark=side-*.png
+WizardSmallImageFileDynamicDark=small-*.png
 WizardSmallImageBackColor=none
 Compression=lzma2/max
 SolidCompression=yes
