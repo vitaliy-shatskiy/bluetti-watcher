@@ -45,7 +45,11 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
             await held.DisposeAsync();
             if (!(linkGoes && lockWasThere)) Try(() => File.Delete(_paths.LockFile));
         }
-        if (options.DeleteData) Try(() => DeleteDataFolder(linkGoes));
+        if (options.DeleteData)
+        {
+            if (linkGoes) await output.WriteLineAsync($"{_paths.Data} was a link; only the link was removed, its files stay in {new DirectoryInfo(_paths.Data).LinkTarget}.");
+            await DeleteAsync(() => DeleteDataFolder(linkGoes), ct);
+        }
         NameElevated(config);
         string kept = !options.DeleteData && Directory.Exists(_paths.Data) ? $" Your settings and history stay in {_paths.Data}." : "";
         return await EndAsync($"Bluetti Watcher is removed.{kept}");
@@ -261,12 +265,18 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
         }
     }
 
-    /// <summary>Never with what is in it: a file that stayed is named already, and an install may have begun by now.</summary>
-    private void DeleteDataFolder(bool linkGoes)
+    /// <summary>
+    /// Never with what is in it: a file that stayed is named already, and an install may have begun by now. Returns the folder
+    /// when it is held: a program the service had started outlives it by a moment with this as its working folder.
+    /// </summary>
+    private IEnumerable<(string Path, string Why)> DeleteDataFolder(bool linkGoes)
     {
-        if (!Directory.Exists(_paths.Data)) return;
-        if (linkGoes) output.WriteLine($"{_paths.Data} was a link; only the link was removed, its files stay in {new DirectoryInfo(_paths.Data).LinkTarget}.");
-        if (linkGoes || !Directory.EnumerateFileSystemEntries(_paths.Data).Any()) Directory.Delete(_paths.Data);
+        try
+        {
+            if (Directory.Exists(_paths.Data) && (linkGoes || !Directory.EnumerateFileSystemEntries(_paths.Data).Any())) Directory.Delete(_paths.Data);
+            return [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return [(_paths.Data, FailureText.Of(e))]; }
     }
 
     // ---- what is said

@@ -143,6 +143,24 @@ public sealed class UninstallerTests : IDisposable
         Assert.Equal(!deleteData, Directory.Exists(_w.Paths.Data));
     }
 
+    /// <summary>A program the service had started (schtasks) outlives it by a moment, and its working folder is the data folder.</summary>
+    [Theory]
+    [InlineData(3, 0)]
+    [InlineData(int.MaxValue, 1)]
+    public async Task The_data_folder_that_is_held_is_tried_again(int freeAfter, int exit)
+    {
+        _w.Installed();
+        int waits = 0;
+        var folder = new DirectoryInfo(_w.Paths.Data);
+        folder.Attributes |= FileAttributes.ReadOnly;   // refuses its own removal, not that of the files in it
+        _w.World = _w.World with { Delay = (_, _) => { if (++waits == freeAfter) folder.Attributes = FileAttributes.Directory; return Task.CompletedTask; } };
+        int ended = await _w.RunAsync(deleteData: true);
+        bool stayed = folder.Exists && Directory.Exists(_w.Paths.Data);
+        if (stayed) folder.Attributes = FileAttributes.Directory;   // for the cleanup of the test
+        Assert.Equal((exit, exit == 1), (ended, stayed));
+        Assert.Equal(exit == 0 ? "" : $"[file-held] A file of Bluetti Watcher is in use: {_w.Paths.Data}", LastError);
+    }
+
     [Fact]
     public async Task A_process_that_cannot_be_ended_is_named()
     {
