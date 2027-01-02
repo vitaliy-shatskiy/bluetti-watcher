@@ -176,12 +176,12 @@ public sealed class PageUpdateTests
     [Fact]
     public void Blocked_ShowsTheReasonAndTheLink()
     {
-        var r = Run("view({ ...NEW, state: 'blocked', canInstall: false, problem: problem('no-pwsh') })", """
+        var r = Run("view({ ...NEW, state: 'blocked', canInstall: false, problem: problem('task-rights') })", """
             out.msg = line('updMsg'); out.go = state('updGo'); out.notes = state('updNotes');
-            answer = view({ ...NEW, state: 'blocked', canInstall: false, problem: problem('no-pwsh'), notesUrl: 'javascript:alert(1)' }); await after(60000);
+            answer = view({ ...NEW, state: 'blocked', canInstall: false, problem: problem('task-rights'), notesUrl: 'javascript:alert(1)' }); await after(60000);
             out.foreign = [$('updNotes').hidden, $('updNotes').href ?? null];
             """);
-        Assert.Equal("""["The update needs PowerShell 7, and this PC does not have it. Install it first","msg warn"]""", r.GetProperty("msg").GetRawText());
+        Assert.Equal("""["The program may not change its own scheduled task. Install the release by hand once, later updates will work from here","msg warn"]""", r.GetProperty("msg").GetRawText());
         Assert.False(Shown(r, "go"));
         Assert.Equal("""{"shown":true,"text":"Open the release page","enabled":true}""", r.GetProperty("notes").GetRawText());
         Assert.Equal("[true,null]", r.GetProperty("foreign").GetRawText());

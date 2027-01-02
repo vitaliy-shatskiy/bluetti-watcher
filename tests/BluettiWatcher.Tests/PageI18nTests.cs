@@ -75,7 +75,7 @@ public sealed partial class PageI18nTests
 
     // the codes of GET /api/update's problems; a name or a number the page fills in stands in both languages
     [Theory]
-    [InlineData("needs-mains,no-pwsh,policy-refuses,task-rights,other-folder,download-failed,bad-signature,bad-file,withdrawn,disk,busy,broker-declined,broker-refused,broker-failed,broker-manual", false)]
+    [InlineData("needs-mains,task-rights,other-folder,download-failed,bad-signature,bad-file,withdrawn,disk,busy,broker-declined,broker-refused,broker-failed,broker-manual", false)]
     [InlineData("health,installer-failed,interrupted,hung,step-failed", true)]
     public void Every_update_problem_has_its_words_in_both_languages(string codes, bool namesTheVersion)
     {

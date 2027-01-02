@@ -18,7 +18,7 @@ internal sealed class UpdateService : IDisposable
     private static readonly TimeSpan ResultEvery = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TaskEvery = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan CleanEvery = TimeSpan.FromHours(1);
-    /// <summary>Whether this installation can update itself starts a pwsh: once a day, sooner while something is in the way.</summary>
+    /// <summary>Whether this installation can update itself is asked once a day, sooner while something is in the way.</summary>
     private static readonly TimeSpan CheckEvery = TimeSpan.FromHours(24);
     private static readonly TimeSpan BlockedEvery = TimeSpan.FromHours(1);
 
@@ -437,7 +437,7 @@ internal sealed class UpdateService : IDisposable
                 if (UpdatePolicy.Button(s, w) is (false, var why)) return why;
             }
         }
-        return await HandOverAsync(version, automatic, stop);
+        return await HandOverAsync(release.Manifest, automatic, stop);
     }
 
     /// <summary>A press replaces a task that nobody waits for and that does not run: one that cannot run would be in the way for good.</summary>
@@ -449,8 +449,9 @@ internal sealed class UpdateService : IDisposable
         _ => Busy(),
     };
 
-    private async Task<PageNote?> HandOverAsync(Version version, bool automatic, CancellationToken stop)
+    private async Task<PageNote?> HandOverAsync(ReleaseManifest release, bool automatic, CancellationToken stop)
     {
+        var version = release.Version;
         try { _installer.WriteRequest(_running, version, automatic, _time.GetUtcNow()); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Disk(); }
         var w = World();
@@ -464,7 +465,7 @@ internal sealed class UpdateService : IDisposable
             _phase = Phase.Installing;
             _warning = null;
         }
-        bool? started = await _installer.StartAsync(version, stop);
+        bool? started = await _installer.StartAsync(release, stop);
         if (started == false) Ended(new UpdateInstaller.Result(version, UpdateInstaller.InstallerFailed), version);
         else if (started == true) _log($"UPDATE - {version} was handed to its installer");
         return null;

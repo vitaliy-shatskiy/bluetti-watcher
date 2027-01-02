@@ -37,7 +37,7 @@ internal sealed record ReleaseManifest(Version Version, string File, long Size, 
     }
 
     /// <summary>X.Y.Z exactly as the tags have it; null for any other spelling.</summary>
-    private static Version? ReadVersion(string? text) =>
+    internal static Version? ReadVersion(string? text) =>
         Version.TryParse(text, out var v) && v is { Build: >= 0, Revision: < 0 } && string.Equals(v.ToString(), text, StringComparison.Ordinal) ? v : null;
 
 
