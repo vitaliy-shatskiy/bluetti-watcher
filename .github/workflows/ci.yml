@@ -33,8 +33,92 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Two jobs in parallel: the run takes as long as the slowest one, not the sum.
+# The jobs run in parallel: the run takes as long as the slowest one, not the sum.
 jobs:
+  # Whether this pull request changes anything that Setup.exe or the zip is made of, or the scripts that make and test
+  # them: a minute of Linux instead of a quarter of an hour of Windows for the others. A run by hand always tests them.
+  changes:
+    name: Files of the installation
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      setup: ${{ steps.files.outputs.setup }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # A pull request is checked out merged: its first parent is the branch it goes into.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Changed files
+        id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          $match = '^(src/|installer/|power-mode/.+\.ps1$|integrations/claude-code/.+\.rules\.md$|install\.ps1$|tools/(publish|package|build-setup|test-setup|swap|wake-task|broker-task|shortcut|update-run)\.ps1$|Directory\.(Build|Packages)\.props$|global\.json$|nuget\.config$|\.github/workflows/(ci|release)\.yml$)'
+          $changed = @()
+          if ($env:EVENT -eq 'pull_request') {
+            $changed = @(git diff --name-only HEAD^1 HEAD)
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $hits = @($changed | Where-Object { $_ -cmatch $match })
+          $run = $env:EVENT -ne 'pull_request' -or $hits.Count -gt 0
+          Write-Output "$($changed.Count) changed, $($hits.Count) of the installation: $($hits | Select-Object -First 10)"
+          "setup=$("$run".ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+  # The steps of release.yml, without the release: a runner image, an Inno Setup or a change that breaks the installation
+  # is found here and not on the day of a release.
+  setup:
+    name: Setup.exe and the zip, installed
+    needs: changes
+    if: needs.changes.outputs.setup == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Publish NativeAOT (win-x64)
+        run: |
+          pwsh -NoProfile -NonInteractive -File tools/publish.ps1 -Out dist/pkg/bin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Package and Setup.exe
+        id: made
+        env:
+          SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $version = [regex]::Match([IO.File]::ReadAllText("$PWD/src/BluettiWatcher/BluettiWatcher.csproj"), '<Version>(\d+\.\d+\.\d+)</Version>').Groups[1].Value
+          $out = pwsh -NoProfile -NonInteractive -File tools/package.ps1 -Pkg dist/pkg -Version $version -Ref $env:SHA -Repository $env:REPOSITORY
+          $out | Write-Output
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "zip=$($out | Select-Object -Last 1)" >> $env:GITHUB_OUTPUT
+          $out = pwsh -NoProfile -NonInteractive -File tools/build-setup.ps1 -Pkg dist/pkg -Version $version -Out dist
+          $out | Write-Output
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "setup=$($out | Select-Object -Last 1)" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Test Setup.exe and the zip on this machine
+        env:
+          ZIP: ${{ steps.made.outputs.zip }}
+          SETUP: ${{ steps.made.outputs.setup }}
+          VERSION: ${{ steps.made.outputs.version }}
+        run: |
+          pwsh -NoProfile -NonInteractive -File tools/test-setup.ps1 -Setup $env:SETUP -Zip $env:ZIP -Version $env:VERSION
+          # 0 passed, 1 failed, 2 a case did not run: only 0 is a pass.
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
   dotnet:
     name: .NET tests
     runs-on: windows-latest
@@ -73,11 +157,11 @@ jobs:
         with:
           global-json-file: global.json
 
-
+      # test-setup.ps1 installs for real: the job "Setup.exe and the zip, installed" runs it.
       - name: PowerShell tool tests
         run: |
           $failed = @()
-          foreach ($t in Get-ChildItem tools -Filter 'test-*.ps1' | Sort-Object Name) {
+          foreach ($t in Get-ChildItem tools -Filter 'test-*.ps1' | Where-Object Name -ne 'test-setup.ps1' | Sort-Object Name) {
             Write-Output "== $($t.Name)"
             pwsh -NoProfile -NonInteractive -File $t.FullName
             # 0 passed, 1 failed, 2 did not run: only 0 is a pass.

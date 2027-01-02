@@ -1,6 +1,7 @@
 <#
 publish.ps1 - publish BluettiWatcher.exe: NativeAOT (needs the MSVC linker), or with -Fallback a trimmed self-contained
-single-file build. The log goes next to the output as publish.log.
+single-file build. The log goes next to the output as publish.log. Beside it BluettiWatcherService.exe, the same exe with the
+Windows GUI subsystem, what the logon task starts: made here, so a release carries it and it can be signed.
 
   pwsh -NoProfile -File tools/publish.ps1 -Out <dir> [-Fallback]
 
@@ -25,14 +26,20 @@ $Out = [IO.Path]::GetFullPath($Out)
 $null = New-Item -ItemType Directory -Force -Path $Out
 $log = Join-Path $Out 'publish.log'
 $extra = if ($Fallback) { @('-p:PublishAot=false', '-p:SelfContained=true', '-p:PublishSingleFile=true', '-p:PublishTrimmed=true', '-p:IncludeNativeLibrariesForSelfExtract=true') } else { @() }
+$exe = Join-Path $Out 'BluettiWatcher.exe'
+$twin = Join-Path $Out 'BluettiWatcherService.exe'
+# New-WatcherServiceExe keeps a twin that is there: one of an earlier publish would go with the new exe.
+if (Test-Path -LiteralPath $twin) { Remove-Item -LiteralPath $twin -Force }
 & dotnet publish $proj -c Release -r win-x64 -o $Out -nologo @extra *> $log
 $code = $LASTEXITCODE
-$exe = Join-Path $Out 'BluettiWatcher.exe'
 if ($code -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
     Write-Output "publish: FAILED (dotnet exit $code), log $log"
     Get-Content -LiteralPath $log -Tail 25 | Write-Output
     exit 1
 }
+. (Join-Path $PSScriptRoot 'swap.ps1')
+try { $null = New-WatcherServiceExe -Dir $Out }
+catch { Write-Output "publish: FAILED: $($_.Exception.Message)"; exit 1 }
 Write-Output "publish: $(if ($Fallback) { 'trimmed self-contained single file' } else { 'NativeAOT' }) -> $Out"
 Get-ChildItem -LiteralPath $Out -File | Where-Object { $_.Extension -in '.exe', '.dll' } | ForEach-Object { '{0,-28} {1,10:N0} bytes' -f $_.Name, $_.Length } | Write-Output
 exit 0

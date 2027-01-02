@@ -11,12 +11,14 @@ fetch, the version in src/BluettiWatcher/BluettiWatcher.csproj has its "## [X.Y.
 
 -Push, only when every check passed: the annotated tag vX.Y.Z on HEAD, pushed to origin (that starts release.yml); the
 release.yml run for HEAD watched to its end (gh run watch); then the release is verified and signed:
-  1. its zip and .sha256 downloaded (gh release download), the hash compared;
-  2. the zip's GitHub build attestation: made in this repository by release.yml from the tagged commit;
+  1. its zip, its Setup.exe and the .sha256 of each downloaded (gh release download), the hashes compared;
+  2. the GitHub build attestation of both: made in this repository by release.yml from the tagged commit; the file version
+     of Setup.exe is the tag's. Setup.exe is never started here;
   3. the zip unpacked into a temp folder, its scripts compared with the tagged commit's;
-  4. its install.ps1 run as a dry run (it reads this PC's install and changes nothing); nothing of the zip runs earlier;
-  5. update.json written, signed (tools/update-sign.ps1) and uploaded to the release. A release without it is offered by
-     no installed service.
+  4. its exe run as bin\BluettiWatcher.exe --install --dry-run (it reads this PC's install and changes nothing); nothing of
+     the release runs earlier;
+  5. update.json written for the zip, signed (tools/update-sign.ps1) and uploaded to the release. A release without it is
+     offered by no installed service.
 -SignOnly does those five steps for the tag of the csproj's version, when the run or a step after it failed. It wants a
 clean tree at the tagged commit (git switch --detach vX.Y.Z). Safe to repeat: an update.json that this key signed for
 this zip stays, with its date.
@@ -123,8 +125,8 @@ else {
 if (-not $acts) {
     Write-Output "would tag $tag (annotated) on $head and push it to ${Remote}: release.yml builds and publishes the release"
     Write-Output 'would watch the release.yml run for that commit to its end (gh run watch)'
-    Write-Output "would download bluetti-watcher-$version-win-x64.zip and its .sha256 (gh release download $tag), compare the hash and check the zip's build attestation"
-    Write-Output "would unpack it, compare its scripts with that commit's and run its install.ps1 as a dry run"
+    Write-Output "would download bluetti-watcher-$version-win-x64.zip, bluetti-watcher-$version-setup.exe and the .sha256 of each (gh release download $tag), compare the hashes, check both build attestations and the file version of Setup.exe"
+    Write-Output "would unpack the zip, compare its scripts with that commit's and run its bin\BluettiWatcher.exe --install --dry-run"
     Write-Output "would sign update.json and upload it to the release$(if (-not $keyName) { ' (-Push needs the private key in BLUETTI_UPDATE_KEY; none is set)' })"
     Write-Output "dry run: nothing changed.$(if (-not $script:failed) { ' Run with -Push to release.' })"
     exit $(if ($script:failed) { 1 } else { 0 })
@@ -161,24 +163,38 @@ function Start-ReleaseRun {
     Write-Output "ok    the release.yml run $runId passed"
 }
 
-# The release's zip into $work, proven to be the build of the tagged commit; $zip is its file.
-function Test-ReleaseZip {
-    # update.json is there after an earlier signing only: gh fails when no pattern matches, not when one does not.
-    $got = Invoke-Gh release download $tag --repo $GitHubRepo --pattern '*.zip' --pattern '*.zip.sha256' --pattern update.json --dir $work
-    if ($got.Code -ne 0) { Stop-Release 1 "gh release download $tag failed: $($got.Text) $repeat" }
-    $zips = @(Get-ChildItem -LiteralPath $work -Filter '*.zip' -File)
-    $sum = @(Get-ChildItem -LiteralPath $work -Filter '*.zip.sha256' -File)
-    if ($zips.Count -ne 1 -or $sum.Count -ne 1) { Stop-Release 1 "the release $tag must carry one zip and one .sha256; it has $($zips.Count) and $($sum.Count)" }
-    $script:zip = $zips[0]
-    if ($zip.Name -cne "bluetti-watcher-$version-win-x64.zip") { Stop-Release 1 "the zip of $tag is named $($zip.Name), not bluetti-watcher-$version-win-x64.zip" }
-    $want = ([IO.File]::ReadAllText($sum[0].FullName).Trim() -split '\s+')[0].ToLowerInvariant()
-    $have = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($want -ne $have) { Stop-Release 1 "the hash of $($zip.Name) is $have, its .sha256 says $want" }
-    Write-Output "ok    $($zip.Name) matches its .sha256 ($have)"
+# One downloaded file of the release, the only one that matches $Pattern: its name, its .sha256, its build attestation.
+function Test-ReleaseFile([string] $Pattern, [string] $Name) {
+    $files = @(Get-ChildItem -LiteralPath $work -File | Where-Object { $_.Name -like $Pattern })
+    $sums = @(Get-ChildItem -LiteralPath $work -File | Where-Object { $_.Name -like "$Pattern.sha256" })
+    if ($files.Count -ne 1 -or $sums.Count -ne 1) { Stop-Release 1 "the release $tag must carry one $Name and its .sha256; it has $($files.Count) and $($sums.Count)" }
+    $file = $files[0]
+    if ($file.Name -cne $Name) { Stop-Release 1 "$tag carries $($file.Name), not $Name" }
+    $want = ([IO.File]::ReadAllText($sums[0].FullName).Trim() -split '\s+')[0].ToLowerInvariant()
+    $have = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($want -ne $have) { Stop-Release 1 "the hash of $Name is $have, its .sha256 says $want" }
+    Write-Output "ok    $Name matches its .sha256 ($have)"
 
-    $vouched = Invoke-Gh attestation verify $zip.FullName --repo $GitHubRepo --signer-workflow "$GitHubRepo/.github/workflows/release.yml" --source-digest $head --source-ref "refs/tags/$tag" --deny-self-hosted-runners
-    if ($vouched.Code -ne 0) { Stop-Release 1 "no valid build attestation of $($zip.Name) by release.yml of $GitHubRepo for ${head}: $($vouched.Text)" }
-    Write-Output "ok    the build attestation names $GitHubRepo, release.yml and $head"
+    $vouched = Invoke-Gh attestation verify $file.FullName --repo $GitHubRepo --signer-workflow "$GitHubRepo/.github/workflows/release.yml" --source-digest $head --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+    if ($vouched.Code -ne 0) { Stop-Release 1 "no valid build attestation of $Name by release.yml of $GitHubRepo for ${head}: $($vouched.Text)" }
+    Write-Output "ok    the build attestation of $Name names $GitHubRepo, release.yml and $head"
+}
+
+# The release's zip ($zip is its file) and Setup.exe into $work, both proven to be the build of the tagged commit.
+function Test-ReleaseDownload {
+    # update.json is there after an earlier signing only: gh fails when no pattern matches, not when one does not.
+    $got = Invoke-Gh release download $tag --repo $GitHubRepo --pattern '*.zip' --pattern '*.zip.sha256' --pattern '*-setup.exe' --pattern '*-setup.exe.sha256' --pattern update.json --dir $work
+    if ($got.Code -ne 0) { Stop-Release 1 "gh release download $tag failed: $($got.Text) $repeat" }
+    $zipName = "bluetti-watcher-$version-win-x64.zip"
+    $setupName = "bluetti-watcher-$version-setup.exe"
+    Test-ReleaseFile '*.zip' $zipName
+    Test-ReleaseFile '*-setup.exe' $setupName
+    $script:zip = Get-Item -LiteralPath (Join-Path $work $zipName)
+    # The numbers, not the text beside them: Inno Setup pads that one.
+    $v = (Get-Item -LiteralPath (Join-Path $work $setupName)).VersionInfo
+    $said = "$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)"
+    if ($said -cne "$version.0") { Stop-Release 1 "the file version of $setupName is $said, not $version" }
+    Write-Output "ok    the file version of $setupName is $said"
 }
 
 # The unpacked release: the commit's own scripts, and an installer that runs.
@@ -191,13 +207,13 @@ function Test-ReleaseScripts {
     $foreign = @(Get-ForeignReleaseFile $pkg $Repo $head)
     if ($foreign) { Stop-Release 1 "$($zip.Name) holds files that are not those of ${tag}: $($foreign -join ', '); nothing of it was run" }
     Write-Output "ok    the scripts of $($zip.Name) are those of $tag"
-    $installer = Join-Path $pkg 'install.ps1'
-    if (-not (Test-Path -LiteralPath $installer)) { Stop-Release 1 "no install.ps1 in $($zip.Name)" }
+    $installer = Join-Path $pkg 'bin\BluettiWatcher.exe'
+    if (-not (Test-Path -LiteralPath $installer)) { Stop-Release 1 "no bin\BluettiWatcher.exe in $($zip.Name)" }
     $PSNativeCommandUseErrorActionPreference = $false
-    $dry = @(& pwsh -NoProfile -NonInteractive -File $installer 2>&1 | ForEach-Object { "$_" })
+    $dry = @(& $installer --install --dry-run 2>&1 | ForEach-Object { "$_" })
     $dryCode = $LASTEXITCODE
     $dry | ForEach-Object { Write-Output "      install: $_" }
-    if ($dryCode -ne 0) { Stop-Release 1 "the release's install.ps1 dry run exited $dryCode" }
+    if ($dryCode -ne 0) { Stop-Release 1 "the release's bin\BluettiWatcher.exe --install --dry-run exited $dryCode" }
 }
 
 # update.json signed and uploaded, unless the release has the one this key signed for this zip.
@@ -218,7 +234,7 @@ try {
     if ($Push) { Start-ReleaseRun }
     $script:tagged = $true
     $null = New-Item -ItemType Directory -Path $work
-    Test-ReleaseZip
+    Test-ReleaseDownload
     Test-ReleaseScripts
     Add-ReleaseSignature
     Write-Output "release: $tag is out, verified and signed (gh release view $tag)"
