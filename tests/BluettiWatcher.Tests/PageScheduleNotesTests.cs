@@ -47,7 +47,7 @@ public sealed partial class PageI18nTests
     public static TheoryData<string> UpdateProblems() =>
     [
         .. typeof(UpdateCodes).GetFields().Select(f => (string)f.GetRawConstantValue()!),
-        UpdateInstaller.NoPwsh, UpdateInstaller.PolicyRefuses, UpdateInstaller.TaskRights, UpdateInstaller.OtherFolder,
+        UpdateInstaller.TaskRights, UpdateInstaller.OtherFolder,
         UpdateInstaller.Health, UpdateInstaller.InstallerFailed, UpdateInstaller.Interrupted, UpdateInstaller.Hung, UpdateInstaller.StepFailed,
         BrokerRefresh.Declined, BrokerRefresh.Refused, BrokerRefresh.Failed, BrokerRefresh.ByHand,
         "off", "no-offer",
@@ -76,8 +76,6 @@ public sealed partial class PageI18nTests
     {
         string page = Page().Replace("\r\n", "\n", StringComparison.Ordinal);
         var (start, _, end) = Blocks(page);
-        // These two may say PowerShell: the reader has to install it by that name, or to type a command into it
-        Assert.Empty(DictEntry().Matches(page[start..end]).Where(m => m.Groups[2].Value.Contains(word, StringComparison.Ordinal)
-            && (word, m.Groups[1].Value) is not ("PowerShell", "up_no_pwsh" or "up_policy_refuses")).Select(m => m.Groups[1].Value));
+        Assert.Empty(DictEntry().Matches(page[start..end]).Where(m => m.Groups[2].Value.Contains(word, StringComparison.Ordinal)).Select(m => m.Groups[1].Value));
     }
 }

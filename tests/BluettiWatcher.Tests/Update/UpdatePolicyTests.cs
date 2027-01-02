@@ -87,7 +87,7 @@ public sealed class UpdatePolicyTests
     [Fact]
     public void Button_CannotAct_SaysWhy()
     {
-        var blocked = new PageNote("no-pwsh", "PowerShell 7 is missing");
+        var blocked = new PageNote("other-folder", "another folder");
         Assert.Equal((false, blocked), UpdatePolicy.Button(Offered(), World() with { Blocked = blocked }));
         Assert.Equal("busy", UpdatePolicy.Button(UpdatePolicy.Started(Offered(), World(), V221, automatic: true), World()).Problem!.Code);
         Assert.Equal((false, null), UpdatePolicy.Button(new UpdateState(), World()));
@@ -158,7 +158,7 @@ public sealed class UpdatePolicyTests
             "outage in 31 min" => (Offered(), w with { OutageStart = Noon + 31 * Minute }),
             "outage on" => (Offered(), w with { OutageStart = Noon - 30 * Minute }),
             "no station, outage in 30 min" => (Offered(), w with { SourcesOff = true, OutageStart = Noon + 30 * Minute }),
-            "blocked" => (Offered(), w with { Blocked = new PageNote("no-pwsh", "") }),
+            "blocked" => (Offered(), w with { Blocked = new PageNote("other-folder", "") }),
             "running already" => (UpdatePolicy.Started(Offered(), w, V221, automatic: false), w),
             "update check off" => (Offered(), w with { Enabled = false }),
             _ => throw new ArgumentOutOfRangeException(nameof(what)),

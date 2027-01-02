@@ -20,7 +20,7 @@ internal sealed record UpdateWorld
     public bool SourcesOff { get; init; }
     /// <summary>The start of the planned outage that is on or comes next; null when none is known.</summary>
     public DateTimeOffset? OutageStart { get; init; }
-    /// <summary>Why this installation cannot update itself at all (no PowerShell 7, another folder, ...).</summary>
+    /// <summary>Why this installation cannot update itself at all (another folder, no right over its own task).</summary>
     public PageNote? Blocked { get; init; }
     /// <summary>The state's latest release is this pass's own signed answer, not a saved one.</summary>
     public bool JustAsked { get; init; }

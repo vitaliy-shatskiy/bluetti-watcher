@@ -2,13 +2,15 @@ using System.ComponentModel;
 using System.Net;
 using System.Text.Json;
 using BluettiWatcher.Decision;
+using BluettiWatcher.Install.Windows;
 using BluettiWatcher.Io;
+using BluettiWatcher.Tests.Install;
 using BluettiWatcher.Update;
 using static BluettiWatcher.Tests.Update.Ux;
 
 namespace BluettiWatcher.Tests.Update;
 
-/// <summary>An installed service in a temp folder: GitHub, pwsh, the clock and the elevation are the test's.</summary>
+/// <summary>An installed service in a temp folder: GitHub, the scheduler, the release, the clock and the elevation are the test's.</summary>
 internal sealed class UpdateDesk : IDisposable
 {
     public static readonly byte[] Release = Zip(("install.ps1", "exit 0"), ("tools/update-run.ps1", "exit 0"), ("bin/BluettiWatcher.exe", "MZ"));
@@ -20,13 +22,21 @@ internal sealed class UpdateDesk : IDisposable
     {
         Config = new StationConfig { DataDir = Path.Combine(Path.GetTempPath(), "bluetti-watcher-upd-" + Guid.NewGuid().ToString("N")) };
         Directory.CreateDirectory(Config.DataDir);
-        Pwsh = new FakePwsh(this);
+        Installer = new FakeRelease(this);
         _gitHub = new FakeGitHub(uri => uri.AbsolutePath.EndsWith(".json", StringComparison.Ordinal) ? Latest() : ZipAnswer());
     }
 
     public StationConfig Config { get; }
     public SteppingClock Clock { get; } = new(Noon);
-    public FakePwsh Pwsh { get; }
+    public FakeRelease Installer { get; }
+    /// <summary>The access list of the logon task; null = there is no such task.</summary>
+    public string? MainAccess { get; set; } = TestTask.Sddl;
+    /// <summary>The temporary task; null = there is none.</summary>
+    public ScheduledTaskState? UpdateTask { get; set; }
+    /// <summary>What asking the scheduler throws.</summary>
+    public Exception? NoTasks { get; set; }
+    /// <summary>Called whenever the service looks at the station.</summary>
+    public Action? Looked { get; set; }
     public List<(string Kind, string Text)> Events { get; } = [];
     public List<string> Log { get; } = [];
     public Func<HttpResponseMessage> Latest { get; set; } = () => Bytes(UpdateJson(TextFor(Release)));
@@ -43,6 +53,20 @@ internal sealed class UpdateDesk : IDisposable
     public static void Put(string path, string text) => File.WriteAllText(path, text);
     public static string Text(string path) => File.ReadAllText(path);
 
+    private ScheduledTaskInfo? ReadTask(string name)
+    {
+        if (NoTasks is not null) throw NoTasks;
+        if (string.Equals(name, "BluettiWatcherUpdate", StringComparison.Ordinal)) return UpdateTask is { } state ? new ScheduledTaskInfo("", "", state, true) : null;
+        Assert.Equal("BluettiWatcher", name);
+        return MainAccess is { } access ? new ScheduledTaskInfo("", access, ScheduledTaskState.Running, true) : null;
+    }
+
+    private (Reading?, DateTimeOffset?, DateTimeOffset?) Station()
+    {
+        Looked?.Invoke();
+        return Fault is null ? (Reading, Clock.GetUtcNow(), null) : throw Fault;
+    }
+
     private void Say(string text)
     {
         Log.Add(text);
@@ -58,8 +82,8 @@ internal sealed class UpdateDesk : IDisposable
     {
         var version = new Version(running + ".0");   // as an assembly has it
         var feed = new UpdateFeed(Clock, Keys, _gitHub);
-        var service = new UpdateService(Config, version, () => Fault is null ? (Reading, Clock.GetUtcNow(), null) : throw Fault, feed,
-            new UpdateInstaller(Config, Pwsh, Log.Add, Config.DataDir, ProcessFolder ?? Path.Combine(Config.DataDir, "bin")),
+        var service = new UpdateService(Config, version, Station, feed,
+            new UpdateInstaller(Config, Installer, Log.Add, Config.DataDir, ProcessFolder ?? Path.Combine(Config.DataDir, "bin"), new ReadOnlyTasks(ReadTask)),
             new BrokerRefresh(version, () => Broker, (exe, _) => Elevate(exe), Clock, Log.Add),
             (kind, text) => Events.Add((kind, text)), Clock, Say);
         _made.Add(service);
@@ -76,7 +100,7 @@ internal sealed class UpdateDesk : IDisposable
         return service;
     }
 
-    /// <summary>What update-run.ps1 leaves.</summary>
+    /// <summary>What the update run leaves.</summary>
     public void Result(string outcome, string? reason = null, string? warning = null, string to = "2.2.1") => File.WriteAllText(InUpdate("result.json"),
         $$"""{ "outcome": "{{outcome}}", "from": "2.2.0", "to": "{{to}}", "reason": {{Quoted(reason)}}, "warning": {{Quoted(warning)}} }""");
 
@@ -90,41 +114,53 @@ internal sealed class UpdateDesk : IDisposable
     }
 }
 
-/// <summary>pwsh as the update uses it: the two questions to the scheduler and the release's own script.</summary>
-internal sealed class FakePwsh(UpdateDesk desk) : IProcessRunner
+/// <summary>The unpacked release's exe as the service starts it: <c>--update-register</c>.</summary>
+internal sealed class FakeRelease(UpdateDesk desk) : IProcessRunner
 {
-    public bool Missing { get; set; }
-    public string[] Findings { get; set; } = ["version 7", "policy RemoteSigned", "rights full"];
-    public string Task { get; set; } = "none";
     public int RegisterExit { get; set; }
-    /// <summary>The task is quick: it has the request before the script ends.</summary>
+    /// <summary>The task is quick: it has the request before the command ends.</summary>
     public bool TakesRequest { get; set; } = true;
-    public List<string> Scripts { get; } = [];
+    public List<string> Started { get; } = [];
     public JsonElement Request { get; private set; }
     public UpdateAttempt? SavedAttempt { get; private set; }
 
     public Task<ProcessResult> RunAsync(string exe, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct, IReadOnlyDictionary<string, string>? env = null)
     {
-        if (Missing) throw new Win32Exception(2);
-        Assert.Equal(["-NoProfile", "-NonInteractive"], args.Take(2));
-        if (string.Equals(args[2], "-Command", StringComparison.Ordinal))
-            return Answer(0, args[3].Contains("'BluettiWatcherUpdate'", StringComparison.Ordinal) ? [$"task {Task}"] : Findings);
-        Assert.Equal(["-File", "-Register"], [args[2], args[4]]);
-        Assert.True(File.Exists(args[3]));
-        Scripts.Add(args[3]);
+        Assert.Equal(["--update-register"], args);
+        // What was checked is what runs: nobody puts another file in its place now.
+        Assert.Throws<IOException>(() => File.WriteAllText(exe, "other"));
+        Assert.Throws<IOException>(() => File.Delete(exe));
+        Assert.Equal("MZ", UpdateDesk.Text(exe));
+        Started.Add(exe);
         Request = JsonElement.Parse(UpdateDesk.Text(desk.InUpdate("request.json")));
         SavedAttempt = desk.State.Attempt;
         if (TakesRequest) File.Move(desk.InUpdate("request.json"), desk.InUpdate("running.json"), overwrite: true);
-        return Answer(RegisterExit, ["update-run"]);
+        return Task.FromResult(new ProcessResult(RegisterExit, ["update-run"], false));
     }
+}
 
-    private static Task<ProcessResult> Answer(int exit, string[] lines) => System.Threading.Tasks.Task.FromResult(new ProcessResult(exit, lines, false));
+/// <summary>The scheduler as the service uses it: it only reads.</summary>
+internal sealed class ReadOnlyTasks(Func<string, ScheduledTaskInfo?> read) : IScheduledTasks
+{
+    public ScheduledTaskInfo? Read(string name) => read(name);
+    public void Register(string name, string xml, string sddl) => throw Changed();
+    public void SetSecurity(string name, string sddl) => throw Changed();
+    public void SetEnabled(string name, bool enabled) => throw Changed();
+    public void SetTriggerTime(string name, DateTimeOffset at) => throw Changed();
+    public void Start(string name) => throw Changed();
+    public void Stop(string name) => throw Changed();
+    public bool Delete(string name) => throw Changed();
+
+    private static NotSupportedException Changed() => new("the service changes no task");
 }
 
 public sealed class UpdateServiceTests : IDisposable
 {
     /// <summary>How long a test waits for the loop's own thread before it fails.</summary>
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+
+    /// <summary>What a task registered from an elevated shell gives the user.</summary>
+    private const string ReadOnly = "D:(A;;FA;;;SY)(A;;FR;;;WD)";
 
     private readonly UpdateDesk _desk = new();
 
@@ -158,7 +194,7 @@ public sealed class UpdateServiceTests : IDisposable
         var (kind, text) = Assert.Single(_desk.Events);
         Assert.Equal("update-available", kind);
         Assert.Contains("2.2.1", text, StringComparison.Ordinal);
-        Assert.Empty(_desk.Pwsh.Scripts);   // the switch is off
+        Assert.Empty(_desk.Installer.Started);   // the switch is off
     }
 
     [Fact]
@@ -203,13 +239,13 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal(("installing", null, false), Seen(service));
         Assert.Equal("busy", service.PressInstall()?.Code);
 
-        Assert.Equal(_desk.InUpdate("2.2.1", "pkg", "tools", "update-run.ps1"), Assert.Single(_desk.Pwsh.Scripts));
-        var request = _desk.Pwsh.Request;
+        Assert.Equal(_desk.InUpdate("2.2.1", "pkg", "bin", "BluettiWatcher.exe"), Assert.Single(_desk.Installer.Started));
+        var request = _desk.Installer.Request;
         Assert.Equal(("2.2.1", "2.2.0", 18977, false),
             (request.GetProperty("version").GetString(), request.GetProperty("from").GetString(), request.GetProperty("port").GetInt32(), request.GetProperty("auto").GetBoolean()));
         Assert.Equal(_desk.Clock.GetUtcNow(), request.GetProperty("requestedAt").GetDateTimeOffset());
         Assert.EndsWith("Z", request.GetProperty("requestedAt").GetString(), StringComparison.Ordinal);
-        Assert.Equal((V220, V221), (_desk.Pwsh.SavedAttempt?.From, _desk.Pwsh.SavedAttempt?.To));   // saved before the installer started
+        Assert.Equal((V220, V221), (_desk.Installer.SavedAttempt?.From, _desk.Installer.SavedAttempt?.To));   // saved before the installer started
 
         var next = _desk.Start(runs);
         await Pass(next);
@@ -237,7 +273,7 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal("needs-mains", service.PressInstall()?.Code);
         _desk.Reading = Fx.Grid(60);
         await Pass(service);
-        Assert.Empty(_desk.Pwsh.Scripts);
+        Assert.Empty(_desk.Installer.Started);
         Assert.Equal(("available", null, true), Seen(service));
 
         // the mains goes while the zip comes
@@ -248,7 +284,7 @@ public sealed class UpdateServiceTests : IDisposable
         };
         Assert.Null(service.PressInstall());
         await Pass(service);
-        Assert.Empty(_desk.Pwsh.Scripts);
+        Assert.Empty(_desk.Installer.Started);
         Assert.Null(_desk.State.Attempt);
         Assert.Equal(("available", "needs-mains", false), Seen(service));
         _desk.Reading = Fx.Grid(60);
@@ -303,12 +339,12 @@ public sealed class UpdateServiceTests : IDisposable
             case "other signature": _desk.Latest = () => Bytes(UpdateJson(TextFor(UpdateDesk.Release), over: "{}")); break;
             case "other zip": _desk.ZipAnswer = () => Bytes([.. UpdateDesk.Release, 0]); break;
             case "no answer": _desk.Latest = () => throw new HttpRequestException("no such host"); break;
-            default: _desk.Pwsh.Task = "running"; break;
+            default: _desk.UpdateTask = ScheduledTaskState.Running; break;
         }
         Assert.Null(service.PressInstall());
         await Pass(service);
         Assert.Equal((state, problem), (service.Now().State, service.Now().Problem?.Code));
-        Assert.Empty(_desk.Pwsh.Scripts);
+        Assert.Empty(_desk.Installer.Started);
         Assert.Equal((null, null), (_desk.State.Attempt, _desk.State.Failed));   // not an attempt, marks no version failed
         Assert.False(Directory.Exists(_desk.InUpdate("2.2.1")));
         if (!string.Equals(problem, "busy", StringComparison.Ordinal)) return;
@@ -322,7 +358,7 @@ public sealed class UpdateServiceTests : IDisposable
         var service = await _desk.Offering();
         Assert.Null(service.PressInstall());
         await Pass(service);
-        _desk.Pwsh.Task = "idle";
+        _desk.UpdateTask = ScheduledTaskState.Ready;
         _desk.Clock.Advance(TimeSpan.FromMinutes(55));
         await Pass(service);
         Assert.Equal("installing", service.Now().State);
@@ -333,14 +369,14 @@ public sealed class UpdateServiceTests : IDisposable
 
         Assert.Null(service.PressInstall());
         await Pass(service);
-        Assert.Equal(("installing", 2), (service.Now().State, _desk.Pwsh.Scripts.Count));
+        Assert.Equal(("installing", 2), (service.Now().State, _desk.Installer.Started.Count));
     }
 
     [Fact]
-    public async Task Install_ScriptRefused_IsAFailureAndTheRequestIsTakenBack()
+    public async Task Install_RegistrationRefused_IsAFailureAndTheRequestIsTakenBack()
     {
         var service = await _desk.Offering();
-        (_desk.Pwsh.RegisterExit, _desk.Pwsh.TakesRequest) = (1, false);
+        (_desk.Installer.RegisterExit, _desk.Installer.TakesRequest) = (1, false);
         Assert.Null(service.PressInstall());
         await Pass(service);
         Assert.Equal(("failed", "installer-failed", true), Seen(service));
@@ -348,10 +384,41 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Empty(Directory.GetFiles(_desk.InUpdate()));
 
         // no clear answer, and the task has the request: it runs until it says otherwise
-        (_desk.Pwsh.RegisterExit, _desk.Pwsh.TakesRequest) = (2, true);
+        (_desk.Installer.RegisterExit, _desk.Installer.TakesRequest) = (2, true);
         Assert.Null(service.PressInstall());
         await Pass(service);
         Assert.Equal("installing", service.Now().State);
+    }
+
+    // between the check of the download and the start something wrote into the unpacked release
+    [Theory]
+    [InlineData("the exe", "bin/BluettiWatcher.exe of the unpacked release is not the signed one")]
+    [InlineData("a library beside it", "bin/version.dll of the unpacked release is not the signed one")]
+    [InlineData("a file gone", "the unpacked release has no install.ps1")]
+    [InlineData("no exe", "")]
+    [InlineData("the zip", "the zip's hash is not the signed one")]
+    public async Task Install_UnpackedReleaseChanged_StartsNothing(string what, string why)
+    {
+        var service = await _desk.Offering();
+        string pkg = _desk.InUpdate("2.2.1", "pkg"), exe = Path.Combine(pkg, "bin", "BluettiWatcher.exe");
+        _desk.Looked = () =>
+        {
+            if (!File.Exists(exe)) return;
+            switch (what)
+            {
+                case "the exe": UpdateDesk.Put(exe, "ZM"); break;
+                case "a library beside it": UpdateDesk.Put(Path.Combine(pkg, "bin", "version.dll"), "MZ"); break;
+                case "a file gone": File.Delete(Path.Combine(pkg, "install.ps1")); break;
+                case "no exe": File.Delete(exe); break;
+                default: File.WriteAllBytes(_desk.InUpdate("2.2.1", "bw.zip"), [.. UpdateDesk.Release[..^1], 1]); break;
+            }
+        };
+        Assert.Null(service.PressInstall());
+        await Pass(service);
+        Assert.Empty(_desk.Installer.Started);
+        Assert.Equal(("failed", "installer-failed"), (service.Now().State, service.Now().Problem?.Code));
+        Assert.Contains(_desk.Log, l => l.Contains($"the installer of 2.2.1 was not started: {why}", StringComparison.Ordinal));
+        Assert.False(File.Exists(_desk.InUpdate("request.json")));
     }
 
     [Theory]
@@ -360,7 +427,7 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("2.2.1", true, "current", null)]
     public async Task Install_NoResultAndNoTaskAfter15Minutes_IsOver(string runs, bool taken, string state, string? problem)
     {
-        _desk.Pwsh.TakesRequest = taken;
+        _desk.Installer.TakesRequest = taken;
         var service = await _desk.Offering();
         Assert.Null(service.PressInstall());
         await Pass(service);
@@ -368,11 +435,11 @@ public sealed class UpdateServiceTests : IDisposable
         _desk.Clock.Advance(TimeSpan.FromMinutes(14));
         await Pass(next);
         Assert.Equal("installing", next.Now().State);
-        _desk.Pwsh.Task = "idle";
+        _desk.UpdateTask = ScheduledTaskState.Ready;
         _desk.Clock.Advance(TimeSpan.FromMinutes(1));
         await Pass(next);
         Assert.Equal("installing", next.Now().State);
-        _desk.Pwsh.Task = "none";
+        _desk.UpdateTask = null;
         _desk.Clock.Advance(TimeSpan.FromMinutes(5));
         await Pass(next);
         Assert.Equal((state, problem), (next.Now().State, next.Now().Problem?.Code));
@@ -410,23 +477,25 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal(("off", null, false), Seen(service));
         Assert.Null(service.Now().Latest);
         Assert.Equal(("off", "off"), (service.PressInstall()?.Code, service.PressBroker()?.Code));
-        Assert.Equal((0, 0), (_desk.Requests, _desk.Pwsh.Scripts.Count));
+        Assert.Equal((0, 0), (_desk.Requests, _desk.Installer.Started.Count));
     }
 
     [Theory]
-    [InlineData("no-pwsh", "missing")]
-    [InlineData("no-pwsh", "version 5", "policy RemoteSigned", "rights full")]
-    [InlineData("policy-refuses", "version 7", "policy Restricted")]
-    [InlineData("policy-refuses", "version 7", "policy AllSigned")]
-    [InlineData("task-rights", "version 7", "policy RemoteSigned", "rights no")]
+    [InlineData("task-rights", "read only")]
+    [InlineData("task-rights", "not even read")]
     [InlineData("other-folder", "elsewhere")]
-    [InlineData(null, "version 7", "policy RemoteSigned", "rights none")]   // no task yet: the installer registers it
-    [InlineData(null, "access denied")]   // the check gave no answer: the script itself will refuse
-    public async Task CannotInstall_NamesTheReason(string? code, params string[] findings)
+    [InlineData(null, "no task")]     // the installer registers it
+    [InlineData(null, "no answer")]   // the registration itself will refuse
+    public async Task CannotInstall_NamesTheReason(string? code, string what)
     {
-        _desk.Pwsh.Findings = findings;
-        _desk.Pwsh.Missing = findings is ["missing"];
-        if (findings is ["elsewhere"]) _desk.ProcessFolder = Path.Combine(_desk.Config.DataDir, "src");
+        switch (what)
+        {
+            case "read only": _desk.MainAccess = ReadOnly; break;
+            case "not even read": _desk.NoTasks = new Win32Exception(5); break;
+            case "elsewhere": _desk.ProcessFolder = Path.Combine(_desk.Config.DataDir, "src"); break;
+            case "no task": _desk.MainAccess = null; break;
+            default: _desk.NoTasks = new Win32Exception(1722); break;   // RPC_S_SERVER_UNAVAILABLE
+        }
         var service = await _desk.Offering();
         Assert.Equal((code is null ? "available" : "blocked", code, code is null), Seen(service));
         Assert.Equal("2.2.1", service.Now().Latest);
@@ -434,12 +503,24 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Equal(code, service.PressInstall()?.Code);
     }
 
+    [Theory]
+    [InlineData("D:(A;;FA;;;S-1-5-21-1-2-3-1001)", true)]
+    [InlineData("D:(A;;GA;;;S-1-5-21-1-2-3-1001)", true)]
+    [InlineData("D:(A;;0x1f01ff;;;S-1-5-32-545)", true)]   // through a group of this process
+    [InlineData("D:(A;;FR;;;S-1-5-21-1-2-3-1001)(A;;0x1e0196;;;S-1-5-32-545)(A;;FX;;;S-1-5-32-545)(A;;0x40;;;S-1-5-32-545)", true)]   // piece by piece
+    [InlineData("D:(A;;FRFX;;;S-1-5-21-1-2-3-1001)", false)]
+    [InlineData("D:(A;;FA;;;S-1-5-32-544)", false)]        // the administrators, whom this process is not one of
+    [InlineData("D:(D;;FA;;;S-1-5-21-1-2-3-1001)", false)]
+    [InlineData("O:S-1-5-21-1-2-3-1001", false)]
+    public void FullControl_IsReadFromTheAccessList(string sddl, bool full) =>
+        Assert.Equal(full, UpdateInstaller.HasFullControl(sddl, new HashSet<string>(["S-1-5-21-1-2-3-1001", "S-1-5-32-545"], StringComparer.Ordinal)));
+
     [Fact]
     public async Task CannotInstall_PutRight_IsSeenWithinTheHour()
     {
-        _desk.Pwsh.Missing = true;
+        _desk.MainAccess = ReadOnly;
         var service = await _desk.Offering();
-        _desk.Pwsh.Missing = false;
+        _desk.MainAccess = TestTask.Sddl;
         await Pass(service);
         Assert.Equal("blocked", service.Now().State);
         _desk.Clock.Advance(TimeSpan.FromHours(1));
@@ -456,8 +537,8 @@ public sealed class UpdateServiceTests : IDisposable
         _desk.Clock.Advance(TimeSpan.FromMinutes(10));
         await Pass(service);
         Assert.Equal("installing", service.Now().State);
-        Assert.Single(_desk.Pwsh.Scripts);
-        Assert.True(_desk.Pwsh.Request.GetProperty("auto").GetBoolean());
+        Assert.Single(_desk.Installer.Started);
+        Assert.True(_desk.Installer.Request.GetProperty("auto").GetBoolean());
         Assert.Equal(V221, _desk.State.AutoRun);
     }
 
@@ -473,7 +554,7 @@ public sealed class UpdateServiceTests : IDisposable
         };
         _desk.Clock.Advance(TimeSpan.FromMinutes(10));
         await Pass(service);
-        Assert.Empty(_desk.Pwsh.Scripts);
+        Assert.Empty(_desk.Installer.Started);
         Assert.Equal(("available", null, true), Seen(service));
         Assert.Equal((null, null, null), (_desk.State.Attempt, _desk.State.AutoRun, _desk.State.Failed));
         Assert.Contains(_desk.Log, l => l.Contains("the automatic update was turned off", StringComparison.Ordinal));   // at once, not after the whole download
@@ -491,7 +572,7 @@ public sealed class UpdateServiceTests : IDisposable
         };
         _desk.Clock.Advance(TimeSpan.FromMinutes(10));
         await Pass(service);
-        Assert.Empty(_desk.Pwsh.Scripts);
+        Assert.Empty(_desk.Installer.Started);
         Assert.Equal((null, null, null), (_desk.State.Attempt, _desk.State.AutoRun, _desk.State.Failed));
     }
 
@@ -501,10 +582,10 @@ public sealed class UpdateServiceTests : IDisposable
     {
         foreach (string folder in new[] { @"2.2.0\pkg", "2.1.0", "keep", "2.1", "02.1.0", "2.1.0.0" }) Directory.CreateDirectory(_desk.InUpdate(folder));
         _desk.Broker = new Version(2, 1, 9);
-        _desk.Pwsh.Task = "idle";
+        _desk.UpdateTask = ScheduledTaskState.Ready;
         var service = await _desk.Offering();
         Assert.Equal(6, Directory.GetDirectories(_desk.InUpdate()).Length);
-        _desk.Pwsh.Task = "none";
+        _desk.UpdateTask = null;
         _desk.Clock.Advance(TimeSpan.FromHours(1));
         await Pass(service);
         Assert.Equal(["02.1.0", "2.1", "2.1.0.0", "2.2.0", "keep"], Directory.GetDirectories(_desk.InUpdate()).Select(Path.GetFileName).Order(StringComparer.Ordinal));
@@ -551,7 +632,7 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Null(service.PressInstall());
         await service.RunAsync(stop.Token).WaitAsync(Bound, TestContext.Current.CancellationToken);
         Assert.True(stop.IsCancellationRequested);
-        Assert.Empty(_desk.Pwsh.Scripts);
+        Assert.Empty(_desk.Installer.Started);
         Assert.Null(_desk.State.Attempt);
         Assert.False(Directory.Exists(_desk.InUpdate("2.2.1")));
     }
