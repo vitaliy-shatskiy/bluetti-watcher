@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using BluettiWatcher.Io;
 using BluettiWatcher.Update;
 
 namespace BluettiWatcher.Modes.Broker;
@@ -34,9 +34,6 @@ internal static class BrokerVersion
     public static Version? Read(BrokerPaths paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        string exe = BrokerUpdate.ExeOf(paths);
-        if (!File.Exists(exe)) return null;
-        var v = FileVersionInfo.GetVersionInfo(exe);
-        return v.FileMajorPart + v.FileMinorPart + v.FileBuildPart == 0 ? null : new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart);
+        return ExeVersion.Of(BrokerUpdate.ExeOf(paths));
     }
 }

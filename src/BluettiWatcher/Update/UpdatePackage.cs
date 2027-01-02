@@ -105,12 +105,10 @@ internal static class UpdatePackage
         try
         {
             Remove(folder);
-            var file = new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, useAsync: true);
+            var file = OpenRead(zip);
             await using (file)
             {
-                if (file.Length != manifest.Size) return BadFile("the zip has not the signed size");
-                if (!Matches(await SHA256.HashDataAsync(file, ct), manifest)) return BadFile("the zip's hash is not the signed one");
-                file.Position = 0;
+                if (await NotSignedAsync(file, manifest, ct) is { } other) return BadFile(other);
                 using var archive = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
                 if (Refusal(archive.Entries) is { } why) return BadFile(why);
                 Directory.CreateDirectory(folder);
@@ -126,6 +124,58 @@ internal static class UpdatePackage
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return DiskProblem(e); }
         finally { if (!done) TryRemove(folder); }
     }
+
+    /// <summary>
+    /// Compares every file of an unpacked release with its signed zip; null = they are the same and there is no other file (a
+    /// library beside the exe would be loaded by it), else the difference. Throws IOException, UnauthorizedAccessException and
+    /// <see cref="InvalidDataException"/>.
+    /// </summary>
+    public static async Task<string?> DifferenceAsync(string zip, ReleaseManifest manifest, string folder, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        var file = OpenRead(zip);
+        await using (file)
+        {
+            if (await NotSignedAsync(file, manifest, ct) is { } other) return other;
+            using var archive = new ZipArchive(file, ZipArchiveMode.Read, leaveOpen: true);
+            var signed = archive.Entries.Select(e => (Name: e.FullName.Replace('\\', '/'), Entry: e)).Where(e => !e.Name.EndsWith('/'))
+                .ToDictionary(e => e.Name, e => e.Entry, StringComparer.OrdinalIgnoreCase);
+            foreach (string path in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            {
+                string name = Path.GetRelativePath(folder, path).Replace('\\', '/');
+                if (!signed.Remove(name, out var entry) || !await HoldsAsync(path, entry, ct)) return $"{name} of the unpacked release is not the signed one";
+            }
+            return signed.Count > 0 ? $"the unpacked release has no {signed.Keys.First()}" : null;
+        }
+    }
+
+    private static async Task<bool> HoldsAsync(string path, ZipArchiveEntry entry, CancellationToken ct)
+    {
+        var file = OpenRead(path);
+        await using (file)
+        {
+            if (file.Length != entry.Length) return false;
+            byte[] hash = await SHA256.HashDataAsync(file, ct);
+            var source = await entry.OpenAsync(ct);
+            await using (source)
+            {
+                byte[] signed = await SHA256.HashDataAsync(source, ct);
+                return hash.AsSpan().SequenceEqual(signed);
+            }
+        }
+    }
+
+    /// <summary>Why the open zip is not the signed one; null = it is, and it stands at its start.</summary>
+    private static async Task<string?> NotSignedAsync(FileStream zip, ReleaseManifest manifest, CancellationToken ct)
+    {
+        if (zip.Length != manifest.Size) return "the zip has not the signed size";
+        if (!Matches(await SHA256.HashDataAsync(zip, ct), manifest)) return "the zip's hash is not the signed one";
+        zip.Position = 0;
+        return null;
+    }
+
+    /// <summary>A handle that lets nobody write.</summary>
+    private static FileStream OpenRead(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, useAsync: true);
 
     internal static PageNote DownloadFailed(string why) => new(UpdateCodes.DownloadFailed, $"the download failed: {why}");
 

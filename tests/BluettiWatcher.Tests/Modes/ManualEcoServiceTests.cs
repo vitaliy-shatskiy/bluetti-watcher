@@ -512,7 +512,7 @@ public sealed class ManualEcoServiceTests
                     client.LingerState = new LingerOption(true, 0);
                 }
             }
-            catch (Exception e) when (e is SocketException or ObjectDisposedException) { Assert.NotNull(e); }   // the port was stopped
+            catch (Exception e) when (e is SocketException or InvalidOperationException) { Assert.NotNull(e); }   // the port was stopped, during an accept or between two (InvalidOperationException, the base of ObjectDisposedException)
         }
 
         public async ValueTask DisposeAsync()

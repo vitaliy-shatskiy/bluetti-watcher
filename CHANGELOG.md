@@ -6,6 +6,37 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.3.0] - 2027-01-02
+
+### Added
+
+- Setup: download `bluetti-watcher-<version>-setup.exe`, open it, press Install. No terminal and no PowerShell, in English or
+  Ukrainian, for your Windows account only.
+- Bluetti Watcher is listed in Windows Settings > Apps and is uninstalled there. What a power mode changed is put back first,
+  and you choose whether your settings and the history go too. After an update by the button run Setup once to get the entry.
+  The uninstall works also when the program's own files are damaged or gone.
+- When Setup cannot install, it says why and what to do; an installation that hangs ends by itself after 4 minutes, an uninstall
+  after 5. When only a last step failed, the program is installed and the last page names that step.
+- `BluettiWatcher.exe --install` and `--uninstall`: the same from a terminal; `--help` lists their options.
+
+### Changed
+
+- PowerShell 7 is no longer needed to install, to run, to wake the PC or to update. The Update button of 2.2.0 itself still
+  needs it once; without it, run Setup.
+- An older version no longer installs over a newer one unasked: Setup asks first, `--install` wants `--allow-downgrade`.
+- `install.ps1` still works and hands the installation to the exe; the admin broker is still set up by it. Without `-Port` it
+  keeps the port of the installed version, and when a step of the installation fails it leaves the broker step out.
+
+### Fixed
+
+- The PC is woken during a cut also for a user signed in as Windows' built-in Administrator: the installation took its own wake
+  task for a wrong one and removed it.
+
+### Removed
+
+- `tools/swap.ps1`, `tools/wake-task.ps1` and `tools/shortcut.ps1`: the exe does their work.
+- The update problem codes `no-pwsh` and `policy-refuses` of `/api/update`.
+
 ## [2.2.0] - 2027-01-02
 
 ### Added

@@ -154,7 +154,7 @@ internal sealed class StationConfig
     /// the station. Not set: hibernateAt - 5, at least 0.
     /// </summary>
     public double? WakeFloorPercent { get; set; }
-    /// <summary>The wake task install.ps1 registers (disabled, WakeToRun, a no-op as the current user).</summary>
+    /// <summary>The wake task the installation registers (disabled, WakeToRun, a no-op as the current user).</summary>
     public string WakeTaskName { get; set; } = "BluettiWatcherWake";
 
     /// <summary>
@@ -529,7 +529,10 @@ internal sealed class StationConfig
     private static readonly HashSet<string> ValueFlags = new(["config", "data-dir", "port", "reader", "flag", "power-mode"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Flags to values; a switch maps to "1". An unknown flag, a stray word or a value that is itself a flag is refused.</summary>
-    internal static Dictionary<string, string> ParseArgs(string[] args)
+    internal static Dictionary<string, string> ParseArgs(string[] args) => ParseArgs(args, SwitchFlags, ValueFlags);
+
+    /// <summary>The same for a command with flags of its own, named without their dashes.</summary>
+    internal static Dictionary<string, string> ParseArgs(string[] args, IReadOnlySet<string> switchFlags, IReadOnlySet<string> valueFlags)
     {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         int i = 0;
@@ -539,8 +542,8 @@ internal sealed class StationConfig
             if (arg is "-h" or "/?") { d["help"] = "1"; continue; }
             if (!arg.StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"unknown argument '{arg}'");
             string key = arg[2..];
-            if (SwitchFlags.Contains(key)) { d[key] = "1"; continue; }
-            if (!ValueFlags.Contains(key)) throw new ArgumentException($"unknown flag '{arg}'");
+            if (switchFlags.Contains(key)) { d[key] = "1"; continue; }
+            if (!valueFlags.Contains(key)) throw new ArgumentException($"unknown flag '{arg}'");
             if (i >= args.Length || args[i].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"--{key} needs a value");
             d[key] = args[i++];
         }

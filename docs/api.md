@@ -384,8 +384,6 @@ Problem codes:
 |---|---|
 | `needs-mains` | The mains is off. |
 | `busy` | An update is under way already. |
-| `no-pwsh` | PowerShell 7 was not found (`blocked`). |
-| `policy-refuses` | The execution policy is `Restricted` or `AllSigned` (`blocked`). |
 | `task-rights` | The user may not change the task `BluettiWatcher` (`blocked`). |
 | `other-folder` | The process does not run from the installed `bin` with its data directory (`blocked`). |
 | `download-failed` | GitHub did not answer, or the download broke off. |
@@ -396,7 +394,7 @@ Problem codes:
 | `health` | The new version did not answer its health check; the previous one runs again. |
 | `installer-failed` | The installer failed or did not start; the previous version runs. |
 | `interrupted` | The installation was cut half-way; the previous version runs. |
-| `hung` | The installer was ended after 4 minutes; the previous version runs. |
+| `hung` | The installer did not end within 4 minutes; the previous version runs. |
 | `step-failed` | The new version runs (`state` `current`), a later step of its installer failed: see `update.log`. Said until the next start of the service. |
 | `broker-declined` | The Windows prompt was declined; for 30 seconds the next press is refused with this code. |
 | `broker-refused` | The broker refused the update file and changed nothing; the next press downloads the file anew. In a 409 also: there is no older broker to refresh. |

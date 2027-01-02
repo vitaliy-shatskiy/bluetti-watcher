@@ -13,7 +13,7 @@ using BluettiWatcher.Tray;
 // into the terminal it was started from.
 // Exit: 0 stopped (or token saved, help, version) · 1 the login failed, or the broker refused · 2 could not run (bad arguments, another instance past lockWaitSec, the port taken) · 3 Windows' SQLite missing or older than 3.24.0.
 using var console = ConsoleOut.Attach();
-var outcome = await Cli.ExecuteAsync(args, Console.Out, Console.Error, async cfg =>
+var outcome = await Cli.ExecuteAsync(args, Console.Out, Console.Error, BluettiWatcher.Install.SetupCommands.Real, async cfg =>
 {
     using var loginHttp = new SocketsHttpHandler();
     var login = new CloudLogin(cfg, loginHttp, TimeProvider.System, Console.WriteLine, ConsoleOut.OpenBrowser);
@@ -31,7 +31,7 @@ using var single = InstanceLock.Take(config.Port, TimeSpan.FromSeconds(lockWait)
 if (single is null) { Log($"DID NOT RUN - another instance still holds this port's lock after {lockWait} s"); return 2; }
 
 // The flag's mutex is Local\: the service must share the user's interactive session, never session 0.
-if (System.Diagnostics.Process.GetCurrentProcess().SessionId == 0) { Log("DID NOT RUN - session 0: the service runs in the user's interactive session (install.ps1)"); return 2; }
+if (System.Diagnostics.Process.GetCurrentProcess().SessionId == 0) { Log("DID NOT RUN - session 0: the service runs in the user's interactive session (the task BluettiWatcher starts it there)"); return 2; }
 
 // The page's reading-source choice, saved in the data directory, wins over the config key (design.md §4 Reading source).
 (config.PageSource, config.PageEnabled) = ReadingSourceFile.ReadChoice(config.DataDir, Log);
@@ -62,7 +62,7 @@ using (var endTaskSwitch = new BluettiWatcher.PowerMode.PowerModeSwitch([.. Blue
     if (!config.DryRun && endTaskSwitch.RepointEndTask() is { } repointed) Log(repointed);
 }
 // The wake of a PC hibernated in a cut: armed only with wakeEveryMinutes > 0; turned off at the first reading on mains whatever it says.
-var wake = new WakeKeeper(config, new ScheduledWakeTask(config, runner, Log), store, Log);
+var wake = new WakeKeeper(config, new ScheduledWakeTask(config, new BluettiWatcher.Install.Windows.WindowsScheduledTasks(), Log), store, Log);
 // Under the auto source: Bluetooth first; when it misses, the BLUETTI cloud (design.md §4 Cloud fallback), on whenever its token file exists (read at each poll, so a token made while running counts) unless cloudEnabled is false.
 // The source is read at each poll: bluetooth never calls the cloud, cloud never opens Bluetooth.
 using var cloudHttp = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };

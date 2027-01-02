@@ -129,7 +129,7 @@ A fuller file. Every value shown is the default except `mac`, `capacityWh`, `act
 | `powerMode.taskPrefix` | string | `BluettiWatcherEco` | Prefix of the switch's scheduled tasks (`<prefix>End`, `<prefix>GpuCap`, `<prefix>GpuRestore`; `POWER_MODE_TASK_PREFIX`). |
 | `powerMode.extraReaders` | string[] | `[]` | Local accounts allowed to read the flag folder besides the user, SYSTEM and Administrators (`POWER_MODE_EXTRA_READERS`, comma-joined). Each name: ASCII letters, digits, `_ . -` and space, 1-64 characters. One invalid name = none passed, and `/api/health` `problem` names it. |
 | `flagPath` | string | not set | Alias of `powerMode.flagPath`; `powerMode.flagPath` wins when both are set. |
-| `pwshPath` | string | `pwsh.exe` | PowerShell 7, used for the wake-task commands, a configured `powerMode.script` and the update. |
+| `pwshPath` | string | `pwsh.exe` | PowerShell 7, used only for a configured `powerMode.script`. |
 | `powerModeTimeoutSec` | int | 60 | Clamped to 1-600. Time limit of each power-mode command and wake-task command; a command over it is killed and counts as failed. |
 | `actionTimeoutSec` | int | 30 | Clamped to 1-600. Time limit of each `actions` entry. |
 | `actions` | object | none | Commands run on a state or alert, below. |
@@ -173,7 +173,7 @@ See [design.md](design.md#8-wake-during-a-cut).
 | `wakeEveryMinutes` | int | 0 | A hibernation during a cut arms the wake task this many minutes ahead; clamped to 10-1440. 0 = off. |
 | `wakeReadSec` | int | 300 | After a timer wake with no accepted reading for this long, the PC hibernates again; clamped to 60-3600 (0 or less = 300). |
 | `wakeFloorPercent` | number or null | null | At or under this battery percent no wake is armed. null = `hibernateAt` - 5, at least 0; kept within 0..`hibernateAt`; 0 = no floor. |
-| `wakeTaskName` | string | `BluettiWatcherWake` | The wake task `install.ps1` registers. |
+| `wakeTaskName` | string | `BluettiWatcherWake` | The wake task the installation registers. |
 
 ### Cloud fallback
 
@@ -261,9 +261,9 @@ Not configuration files; listed so they are not edited by hand by mistake.
 | `cloud-token.json` | the cloud sign-in | The BLUETTI cloud token (default `cloudTokenPath`). |
 | `no-hibernate` | you | An empty file: no hibernation. `legacy` engine: read on every poll; `v2`: carried into `autoHibernate` false at start and renamed `no-hibernate.migrated`. |
 | `update-state.json` | the service | The automatic update switch, the last check, the release on offer, an installation under way and the last one that failed. Missing = the switch is off. One that does not parse is kept as `update-state.json.bad` and counts as missing. |
-| `update\` | the service, `tools/update-run.ps1` | One folder per version: the downloaded zip, its `update.json` and, during an update, the unpacked release. Beside them the request to the installer and its result. Old folders are removed by the service. |
-| `update.log` | `tools/update-run.ps1` | The output of the installer in an update; begun anew past 1 MB. |
-| `install.lock` | `install.ps1 -Apply` | Held open during a run, so two never install at once. The file stays; without a run it means nothing. |
+| `update\` | the service, `--update-run` | One folder per version: the downloaded zip, its `update.json` and, during an update, the unpacked release. Beside them the request to the installer and its result. Old folders are removed by the service. |
+| `update.log` | `--update-run` | The output of the installer in an update; begun anew past 1 MB. |
+| `install.lock` | `--install`, `--uninstall` | Held open during a run, so only one of them is at work. The file stays; without a run it means nothing. |
 | `station.db`, `service.log` | the service | Readings, events and state; the log. |
 
 `power-mode.service.json` beside the flag file is the running service's port, process id and start time for the power-mode command (`v2`); the
@@ -277,6 +277,8 @@ BluettiWatcher.exe [--config <file>] [--data-dir <dir>] [--port <n>] [--flag <fi
 BluettiWatcher.exe --cloud-login [--data-dir <dir>]
 BluettiWatcher.exe power-mode <args>
 BluettiWatcher.exe hook
+BluettiWatcher.exe --install [--dry-run] [--port <n>] [--allow-downgrade] [--unattended | --repair]
+BluettiWatcher.exe --uninstall [--delete-data | --wake-only]
 BluettiWatcher.exe --broker
 BluettiWatcher.exe --broker-update
 BluettiWatcher.exe --broker-allow service|task|profile|inspector <name>
@@ -299,13 +301,47 @@ BluettiWatcher.exe --help | -h | /? | --version
   admin broker's run (started by the SYSTEM task `BluettiWatcherBroker`); `--broker-update` replaces the broker's exe by
   the downloaded signed release's, elevated and only from that exe itself (the page's button starts it);
   `--broker-allow` adds a target to the broker policy and needs an elevated shell.
+- `--install` installs or updates the program for the current user from the release folder the exe lies in, `--uninstall`
+  removes it ([design.md](design.md#17-installation-upgrade-and-swap)):
+
+| Flag | Does |
+|---|---|
+| `--install --dry-run` | Prints every step and what is in the way, and changes nothing. |
+| `--install --port <n>` | The port of the page; without it the installed one stays, else 18940. |
+| `--install --allow-downgrade` | Replaces a newer version by this one. |
+| `--install --unattended` | What the update runs: only the shortcuts that exist are written again. |
+| `--install --repair` | Puts a cut installation right and swaps nothing in. |
+| `--uninstall --delete-data` | The settings and the history go too. |
+| `--uninstall --wake-only` | Removes the wake task alone. |
+
+  `--install` exits 0 installed, 1 not installed, 2 could not run, 3 the new version did not answer, 4 another step failed
+  after the swap (both with `--unattended` only), 5 a newer version is installed, 6 installed and running, but a later step
+  failed. `--uninstall` exits 0 removed, 1 something stayed, 2 nothing was changed. Both end by themselves, after 4 and 5
+  minutes. With any code but 0 the last line on standard error is `[code] sentence`:
+
+| Code | Means |
+|---|---|
+| `busy` | Another installation, update or removal is running. |
+| `port-taken` | Another program, named, listens on the port. |
+| `disk-full` | No room on the disk. |
+| `no-answer` | The new version did not answer. |
+| `file-held` | Another program holds a file, which is named. |
+| `task-refused` | Windows refused the scheduled task. |
+| `needs-admin` | The logon task was made by an administrator's shell: run Setup or `--install` once as administrator. |
+| `other-user` | Started under another account than the one signed in to Windows. |
+| `in-place` | The installed exe itself was started, not the one of a release. |
+| `downgrade` | A newer version is installed. |
+| `timed-out` | It took too long and was stopped. |
+| `warning` | Exit 6: the step that failed. |
+| `failed` | Anything else; the sentence says what. |
+
 - `--help` and `--version` print and exit 0, and win over every other word on the line.
 - A flag that takes a value refuses a missing value or one that starts with `--`; an unknown flag or word exits 2.
 - Exit codes: 0 stopped, printed or token saved; 1 the cloud login failed, or the broker refused; 2 could not run (bad
   arguments, a config that does not parse, another instance past `lockWaitSec`, the port taken); 3 Windows' SQLite missing or older than
   3.24.0.
-- The exe has no console of its own: it prints into the terminal it was started from. PowerShell does not wait for it,
-  so pipe it to read the exit code: `& .\BluettiWatcher.exe --help | Out-Host`.
+- The exe is a console program: a terminal waits for it and gets its exit code. The logon task starts
+  `BluettiWatcherService.exe`, the same exe without a console window.
 
 ## Environment of the power-mode scripts
 

@@ -68,5 +68,5 @@ body:
     id: dryrun
     attributes:
       label: Installer dry run (for install or upgrade problems)
-      description: "The output of `pwsh -NoProfile -File install.ps1` (no `-Apply`) from the release folder."
+      description: "The output of `.\\bin\\BluettiWatcher.exe --install --dry-run` in the folder of the extracted zip, or the details Setup showed."
       render: text

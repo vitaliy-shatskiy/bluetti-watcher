@@ -1,3 +1,4 @@
+using System.Diagnostics;
 namespace BluettiWatcher.Tests;
 
 /// <summary>The command line: help, version, argument errors, and which line starts the cloud login.</summary>
@@ -80,7 +81,7 @@ public sealed class CliTests
     [Fact]
     public void The_version_line_names_the_product_and_the_project_version()
     {
-        Assert.Equal("Bluetti Watcher 2.2.0", Cli.VersionText());
+        Assert.Equal("Bluetti Watcher 2.3.0", Cli.VersionText());
     }
 
     [Fact]
@@ -103,7 +104,7 @@ public sealed class CliTests
 
         public async Task<Run> Execute(params string[] args)
         {
-            Outcome = await Cli.ExecuteAsync(args, Out, Err, cfg => { Logins++; LoginConfig = cfg; return Task.FromResult(0); });
+            Outcome = await Cli.ExecuteAsync(args, Out, Err, Install.NoSetup.Commands, cfg => { Logins++; LoginConfig = cfg; return Task.FromResult(0); });
             return this;
         }
     }
@@ -145,7 +146,7 @@ public sealed class CliTests
     {
         using var run = await new Run().Execute("--version");
         Assert.Equal(0, run.Outcome!.Exit);
-        Assert.Equal("Bluetti Watcher 2.2.0" + Environment.NewLine, run.Out.ToString());
+        Assert.Equal("Bluetti Watcher 2.3.0" + Environment.NewLine, run.Out.ToString());
         Assert.Equal(0, run.Logins);
     }
 
@@ -202,6 +203,23 @@ public sealed class CliTests
         string exe = Path.Combine(AppContext.BaseDirectory, "BluettiWatcher.exe");
         Assert.True(File.Exists(exe), $"no apphost at {exe}");
         Assert.Equal(3, Subsystem(exe));
+    }
+
+    // the seam: the bytes a parent reads from the started exe; the console it has is one of the code page 866
+    [WindowsFact]
+    [Trait("Category", "Integration")]
+    public async Task Output_Redirected_IsUtf8WhateverTheCodePage()
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "BluettiWatcher.exe");
+        var start = new ProcessStartInfo("cmd.exe", $"/d /s /c \"chcp 866 >nul & \"{exe}\" --Віталій\"")
+        {
+            CreateNoWindow = true, RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        using var cmd = Process.Start(start)!;   // without the shell a start gives a process or throws
+        string said = await cmd.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await cmd.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.StartsWith("Bluetti Watcher: unknown flag '--Віталій'", said, StringComparison.Ordinal);
+        Assert.Equal(2, cmd.ExitCode);
     }
 
     [Fact]

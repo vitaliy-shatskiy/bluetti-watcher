@@ -5,16 +5,17 @@ on:
     tags:
       - 'v*'
 
-# contents: the release itself; id-token and attestations: the zip's build attestation.
+# Only the job "release" may publish, and it runs nothing of this repository: no checkout, no test, no built exe.
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
-  release:
+  build:
+    name: Build and test
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      files: ${{ steps.files.outputs.files }}
     defaults:
       run:
         shell: pwsh
@@ -36,7 +37,6 @@ jobs:
 
       # The release notes: the tag's section of CHANGELOG.md (Keep a Changelog), heading excluded. No section, no release.
       - name: Release notes
-        id: notes
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
@@ -55,9 +55,7 @@ jobs:
           $text = ($body -join "`n").Trim()
           if (-not $text) { Write-Output "the '## [$version]' section of CHANGELOG.md is empty"; exit 1 }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $file = 'dist/release-notes.md'
-          [IO.File]::WriteAllText((Join-Path $PWD $file), $text + "`n")
-          "file=$file" >> $env:GITHUB_OUTPUT
+          [IO.File]::WriteAllText((Join-Path $PWD 'dist/release-notes.md'), $text + "`n")
 
       # The zip: what a user needs to run and set up the service (tools/package.ps1 lists it); the other documents and
       # the images stay on GitHub, their links rewritten to this tag.
@@ -73,18 +71,104 @@ jobs:
           $zip = 'dist/' + (Split-Path ($out | Select-Object -Last 1) -Leaf)
           "zip=$zip" >> $env:GITHUB_OUTPUT
 
-      # Before the release: tools/release.ps1 signs update.json only for a zip attested by this workflow at the tagged commit.
-      - name: Attest the zip
+      # Setup.exe from the folder the zip was made of: both carry the same files. The runner image brings Inno Setup.
+      - name: Setup.exe
+        id: setup
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $out = pwsh -NoProfile -NonInteractive -File tools/build-setup.ps1 -Pkg dist/pkg -Version $env:REF_NAME.TrimStart('v') -Out dist
+          $out | Write-Output
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $setup = 'dist/' + (Split-Path ($out | Select-Object -Last 1) -Leaf)
+          "setup=$setup" >> $env:GITHUB_OUTPUT
+
+      # Before the test below runs what was built. The hashes go to the next job beside the artifact, as an output of this one.
+      - name: Files of the release
+        id: files
+        env:
+          ZIP: ${{ steps.package.outputs.zip }}
+          SETUP: ${{ steps.setup.outputs.setup }}
+        run: |
+          $files = [ordered]@{}
+          foreach ($file in $env:ZIP, "$($env:ZIP).sha256", $env:SETUP, "$($env:SETUP).sha256", 'dist/release-notes.md') {
+            $files[(Split-Path $file -Leaf)] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          }
+          "files=$($files | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.zip }}.sha256
+            ${{ steps.setup.outputs.setup }}
+            ${{ steps.setup.outputs.setup }}.sha256
+            dist/release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+      # Installs, updates, repairs and removes the two files of this release here, and compares what is installed with the
+      # zip. A case that could not run (exit 2) stops the release as a failed one does.
+      - name: Test Setup.exe and the zip on this machine
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          SETUP: ${{ steps.setup.outputs.setup }}
+        run: |
+          pwsh -NoProfile -NonInteractive -File tools/test-setup.ps1 -Setup $env:SETUP -Zip $env:ZIP -Version $env:REF_NAME.TrimStart('v')
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  release:
+    name: Attest and publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # contents: the release itself; id-token and attestations: the build attestation of the zip and of Setup.exe.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+
+      # Exactly the files the build named, byte for byte. tools/test-release.ps1 runs this script.
+      - name: The files are those of the build
+        id: files
+        env:
+          FILES: ${{ needs.build.outputs.files }}
+        run: |
+          $want = if ($env:FILES) { $env:FILES | ConvertFrom-Json -AsHashtable } else { @{} }
+          $have = @{}
+          foreach ($file in Get-ChildItem -LiteralPath dist -File -Recurse) { $have[$file.Name] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
+          $wrong = @(@($want.Keys) + @($have.Keys) | Sort-Object -Unique | Where-Object { $want[$_] -cne $have[$_] })
+          if ($want.Count -ne 5 -or $wrong) { Write-Output "not the files of the build: $($wrong -join ', ')"; exit 1 }
+          "zip=dist/$(@($want.Keys) -like '*.zip')" >> $env:GITHUB_OUTPUT
+          "setup=dist/$(@($want.Keys) -like '*-setup.exe')" >> $env:GITHUB_OUTPUT
+
+      # Before the release: tools/release.ps1 signs update.json only when this workflow attested both at the tagged commit.
+      - name: Attest the zip and Setup.exe
         uses: actions/attest@v4
         with:
-          subject-path: ${{ steps.package.outputs.zip }}
+          subject-path: |
+            ${{ steps.files.outputs.zip }}
+            ${{ steps.files.outputs.setup }}
 
+      # All four files or no release: gh publishes it only once every file is uploaded.
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
-          ZIP: ${{ steps.package.outputs.zip }}
-          NOTES: ${{ steps.notes.outputs.file }}
+          ZIP: ${{ steps.files.outputs.zip }}
+          SETUP: ${{ steps.files.outputs.setup }}
         run: |
-          gh release create $env:REF_NAME $env:ZIP "$($env:ZIP).sha256" --title "Bluetti Watcher $env:REF_NAME" --notes-file $env:NOTES --verify-tag
+          $files = $env:ZIP, "$($env:ZIP).sha256", $env:SETUP, "$($env:SETUP).sha256"
+          gh release create $env:REF_NAME @files --title "Bluetti Watcher $env:REF_NAME" --notes-file dist/release-notes.md --verify-tag
           if ($LASTEXITCODE -ne 0) { exit 1 }

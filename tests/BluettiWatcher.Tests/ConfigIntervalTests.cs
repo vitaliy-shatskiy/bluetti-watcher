@@ -72,7 +72,7 @@ public sealed class ConfigIntervalTests : IDisposable
         string file = Path.Combine(_dir, "config.json");
         await File.WriteAllTextAsync(file, """{"pollSec":0}""", TestContext.Current.CancellationToken);
         using var err = new StringWriter();
-        var outcome = await Cli.ExecuteAsync(["--config", file, "--data-dir", _dir], TextWriter.Null, err, _ => Task.FromResult(0));
+        var outcome = await Cli.ExecuteAsync(["--config", file, "--data-dir", _dir], TextWriter.Null, err, Install.NoSetup.Commands, _ => Task.FromResult(0));
         Assert.Equal(2, outcome.Exit);
         Assert.Contains("COULD NOT RUN", err.ToString(), StringComparison.Ordinal);
     }

@@ -36,8 +36,6 @@ BluettiWatcher.exe power-mode <command> [options] | Write-Output
 powershell -NoProfile -File power-mode.ps1 <command> [options]
 ```
 
-The exe is a windowless app: PowerShell waits for it and sets `$LASTEXITCODE` only when its output is piped.
-
 | Command | What it does |
 |---|---|
 | `status` | One line, `power mode: normal`, `power mode: EMERGENCY since ...` or `power mode: ECO since ... until ...`, then the plan it returns to, the end task, the GPU cap and the last battery reading when there are any. An eco the service applied names who returns the plan and the GPU limit; `service not running`: it does when it starts. |

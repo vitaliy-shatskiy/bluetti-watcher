@@ -46,7 +46,7 @@ internal sealed partial class PowerModeSwitch : IDisposable
     /// <summary>POWER_MODE_TEST_HOLD_MS as the command was started with it · null = no hold.</summary>
     private readonly int? _testHoldMs;
 
-    /// <summary>The service twin's file name: the same exe with the GUI subsystem, written by install.ps1 beside BluettiWatcher.exe.</summary>
+    /// <summary>The service twin's file name: the same exe with the GUI subsystem, written by the installation beside BluettiWatcher.exe.</summary>
     internal const string ServiceExeName = "BluettiWatcherService.exe";
 
     /// <summary>

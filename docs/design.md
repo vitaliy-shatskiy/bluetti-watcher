@@ -362,13 +362,14 @@ A PC hibernated in a cut stays asleep after mains returns. The service can wake 
   without a reading. The kill switch and dry run hold both.
 - f. The first reading on mains after a start turns the wake off whatever was saved (meta `wake`).
 - g. A failed turn-off is retried with the action backoff (`wake-disarm-failed`); `/api/now` `wake` shows it.
-- h. Operations: pwsh `Set-ScheduledTask` (a task without WakeToRun is refused) and `Disable-ScheduledTask`, under
-  `powerModeTimeoutSec`.
-- i. `tools/wake-task.ps1` registers the task from XML through COM: disabled, WakeToRun, a no-op action (System32
+- h. Operations: the service sets the trigger's time and turns the task on or off through the Task Scheduler's COM API, and
+  reads it back, under `powerModeTimeoutSec`. A task without WakeToRun is refused.
+- i. The installation registers the task (`Install/Windows/WakeTask.cs`): disabled, WakeToRun, a no-op action (System32
   `conhost --headless cmd /d /c exit 0`) as the user, least privilege, full control for Administrators, SYSTEM and the
   user so the unelevated service may set it. It reads the task back and checks every DACL entry against a whitelist;
-  anything else refuses the task. An existing task of the name is replaced only when it reads back as one of ours.
-  `install.ps1 -RemoveWake -Apply` removes it.
+  anything else refuses the task. An existing task of the name is replaced or removed only when it reads back as one of ours.
+  `BluettiWatcher.exe --uninstall --wake-only` removes it alone.
+
 
 ## 9. Actions
 
@@ -711,9 +712,14 @@ started on demand (`schtasks /run`), and wait up to 10 s for the answer.
   with `frame-ancestors 'none'`. The page is served with an ETag.
 - There is no authentication: the guards protect against browsers, not against other software on the PC.
 
-## 17. Upgrade and swap
+## 17. Installation, upgrade and swap
 
-`install.ps1` is a dry run unless `-Apply`. The swap is `tools/swap.ps1` (tested by `tools/test-swap.ps1`).
+`BluettiWatcher.exe --install` does it all, from the release folder it lies in (`Install/Installer.cs`). Three things start
+it: Setup.exe (`installer/setup.iss`, Inno Setup, per user, never elevated), which unpacks the same files into a temporary
+folder and runs it; the update (section 18); `install.ps1`, which passes its switches on, publishes the exe first in a
+checkout, and is the only way to the admin broker (section 13). Setup shows its own sentence for the code on the last line of
+standard error, `[code] sentence` (`Install/InstallProblem.cs`); the page's address is on standard output. Redirected output is
+UTF-8, which is what Inno Setup reads; a console keeps its code page.
 
 - The new exe and its service twin go to `<data dir>\bin.new` while the service runs; the live `bin` is never a build
   output. A failure there changes nothing.
@@ -721,27 +727,45 @@ started on demand (`schtasks /run`), and wait up to 10 s for the answer.
 - **Swap**, the only downtime: the task is disabled, then stopped (its restart triggers would start the old exe),
   a bounded wait (30 s) until nothing runs from or holds `bin`, then `bin` -> `bin.old`, `bin.new` -> `bin`. The task
   is registered and started; `/api/health` must answer within 30 s, then `bin.old` is removed. On failure `bin.old`
-  comes back, the task is enabled and started, exit 1.
+  comes back, the task is enabled and started, exit 1. A first installation that fails here has nothing to go back to: the
+  task, `bin` and the shortcuts are removed again, `config.json` stays.
 - A `bin` that has not passed the health check carries `.unverified`; the next run puts `bin.old` back first. A task
   the installer disabled carries the marker `installer-disabled-task`, so a run after a power loss enables it first.
-- Only after the new exe answered are the `power-mode\*.ps1` scripts copied. Then the wake task and, elevated, the
-  broker; not elevated, the broker step is named.
+- Only after the new exe answered are the `power-mode\*.ps1` scripts copied and the wake task registered. A step that fails
+  here is named, exit 6 and the code `warning`; the new version stays.
+- An older version over a newer one is refused, exit 5, unless `--allow-downgrade` says so.
 - Once past its checks, every run, a failed one included, gives the user full control of the logon task (the wake task's
   access list). A task registered from an elevated shell lets the user only read and start it, and the service could not disable
   or register it for its own update. The task runs with the user's own rights, so the user gains nothing by it.
-- One run at a time: `-Apply` holds `install.lock` open and unshared from before the repair to its end. The handle goes
+- A run that may not change such a task stops before it changes anything (`needs-admin`, exit 2), and so does the uninstall: one
+  elevated `--install` gives the rights. Full control has one rule, `TaskAccess.HasFullControl`, which the update asks too.
+- A run as another account than the one signed in to the desktop session (Setup started as administrator with another
+  account's password) changes nothing: `other-user`, exit 2. With nobody signed in, a CI runner, there is nothing to compare.
+- A run ends after 4 minutes, after 3.5 with `--unattended` or `--repair`, the uninstall after 5: a call to the Task Scheduler
+  can hang for good and cannot be cancelled. It says `timed-out`, exit 1; the state is that of a power loss, and the next run
+  repairs.
+- One run at a time, the uninstall included: each holds `install.lock` open and unshared from before the repair to its end. The handle goes
   with the process, so a power loss leaves no lock. A second run says so and exits 2.
 - The staged files are flushed to disk before the first rename, the marker before the task is disabled.
-- `config.json` is written only when there is none (`-Mac` and `-CapacityWh` optional).
+- `config.json` is written only when there is none (`-Mac` and `-CapacityWh` of `install.ps1` put their values into it).
 
-Installer exit codes: 0 done; 1 a step failed or the dry run found a blocker; 2 could not run. With `-Unattended`
-(section 18) also 3 the new version did not answer the health check, 4 another step failed after the swap.
+Exit codes: 0 done; 1 not installed, or the dry run found a blocker; 2 could not run, nothing changed; 5 a newer version is
+installed; 6 installed, a later step failed. With `--unattended` (section 18) also 3 the new version did not answer the
+health check, 4 another step failed after the swap. The codes on the last line: `busy`, `port-taken`, `disk-full`,
+`no-answer`, `file-held`, `task-refused`, `in-place`, `downgrade`, `needs-admin`, `other-user`, `timed-out`, `warning`, `failed`.
+
+**Uninstall** (`Install/Uninstaller.cs`): `--uninstall`, which the entry in Windows Settings > Apps starts by an exe in Setup's
+own program folder, so a damaged `bin` keeps nobody from uninstalling. Setup writes that entry and that exe; an update by the
+page changes the entry's version and refreshes the exe (`Install/AppsEntry.cs`). A user who never ran Setup has neither. In this
+order: the update task, the modes back to Normal, the logon task, the processes that run from the data directory, the
+update task once more (the service may have handed an update over until it ended), the other tasks, the shortcuts, `bin`, `bin.new`, `bin.old` and the scripts; with `--delete-data` everything else
+too. A task or shortcut of the same name that is not ours stays. What could not be removed is named, exit 1, and the entry in
+Settings stays for another try. The admin broker needs an administrator: its commands are printed.
 
 ## 18. Self-update
 
 The service offers a newer release of this repository, and installs it by a press on the page or, with the automatic
-switch on, by itself. The rules are in `Update/`; the installer's side is `tools/update-run.ps1` (tested by
-`tools/test-update-run.ps1`), the signing side `tools/update-sign.ps1` ([CONTRIBUTING.md](../CONTRIBUTING.md#releasing)).
+switch on, by itself. The rules are in `Update/`; the installer's side is `Update/UpdateSupervisor.cs`, the signing side `tools/update-sign.ps1` ([CONTRIBUTING.md](../CONTRIBUTING.md#releasing)).
 
 **The signed file.** A release carries `update.json`: `{ "signed", "signature" }`, both base64. `signed` is the JSON
 `{ "version", "file", "size", "sha256", "signedAt" }`, `signature` is ECDSA P-256 with SHA-256 over its bytes (IEEE
@@ -775,26 +799,28 @@ within 30 minutes, and a version that has not failed and was never started by it
 began is offered again and waits for a press. The 24 hours leave time to
 withdraw a bad release; after 90 days an old one offered again does not install itself. A press has neither limit.
 
-**The temporary task.** `install.ps1` stops the service, so it cannot be the service's child. The service writes
-`update\request.json` and runs the unpacked release's `tools\update-run.ps1 -Register`. That flushes the release to disk
-and registers the task `BluettiWatcherUpdate`: the user, Limited, no window, at logon and every 5 minutes, on battery too.
+**The temporary task.** The installation stops the service, so it cannot be the service's child. The service writes
+`update\request.json` and runs the unpacked release's `BluettiWatcher.exe --update-register`. That flushes the release to disk
+and registers the task `BluettiWatcherUpdate`, which runs the same exe with `--update-run`: the user, Limited, no window, at
+logon and every 5 minutes, on battery too. A running 2.2.0 starts `tools\update-run.ps1 -Register` instead, which passes on to
+the exe; it stays in the release for that.
 Each run of the task is a supervisor:
 
-- It renames a request to `running.json`, so it is used once, and starts `install.ps1 -Unattended -Apply` as a child: no
-  broker, no shortcut that was deleted, no need for a browser. A request older than 10 minutes, or than the start of
-  Windows, installs nothing: an update needs the mains, and the script cannot ask the station for it.
-- Any other run starts `install.ps1 -Repair -Apply`, which swaps nothing in: the last version that passed is put back and
+- It renames a request to `running.json`, so it is used once, and starts `--install --unattended` as a child: no
+  broker, no shortcut that was deleted. A request older than 10 minutes, or than the start of
+  Windows, installs nothing: an update needs the mains, and this run cannot ask the station for it.
+- Any other run starts `--install --repair`, which swaps nothing in: the last version that passed is put back and
   runs, or, when the new one is in and passed, the steps after the health check are done again.
-- The child is ended with its process tree after 4 minutes, and the next run repairs. The task's own time limit would end
-  only the window host.
+- The child ends itself after 3.5 minutes; one that does not is ended with its process tree after 4. The next run repairs. The
+  task's own time limit would end only the window host.
 - What lies on the disk decides the outcome: `updated` (with a warning when a step after the health check failed),
-  `rolled-back`, `unchanged` or `repaired`. `update\result.json` is written last. The task removes itself once the logon
+  `rolled-back`, `unchanged` or `repaired`. A request that was never begun stays `unchanged`, whatever a later run
+  repairs: it is not a version that failed. `update\result.json` is written last. The task removes itself once the logon
   task is enabled and `bin` holds an exe that passed the health check; until then it runs again.
 
 The service that runs afterwards reads the result, writes the event `updated` or `update-failed` and removes the file. A
 run that left no result for 15 minutes and has no task any more counts as interrupted, and so does one whose task is still
-there after an hour: it cannot run, and the next press replaces it. For the same reason the task starts the Store's
-PowerShell through its alias, never from the folder of its version. The unpacked release goes after the update; the zip
+there after an hour: it cannot run, and the next press replaces it. The unpacked release goes after the update; the zip
 stays until the broker's copy is current or missing. After an install by hand there is no zip, and one that the broker
 refused is removed: the broker's button downloads it first, which works only while the running version is the latest
 release. A version that was installed once never installs itself again, so a way back by hand lasts.
