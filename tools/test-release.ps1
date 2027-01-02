@@ -2,7 +2,8 @@
 test-release.ps1 - tools/release.ps1 against throwaway git repositories in a temp folder (a bare one stands in for
 origin) and a fake gh first on PATH: the checks (dirty tree, wrong branch, behind origin, no CHANGELOG section, an
 existing tag, no usable key), -Push end to end (tag pushed, run watched, the hash and the attestation of the zip and of
-Setup.exe, scripts, install dry run, update.json signed and uploaded) and -SignOnly; then what tools/package.ps1 refuses.
+Setup.exe, scripts, install dry run, update.json signed and uploaded) and -SignOnly; then what tools/package.ps1 refuses,
+and the job of release.yml that publishes: it runs nothing of the repository, and only the files of the build pass.
 The keys and the stand-in exes are made here. Offline; touches nothing outside its own temp directory, never the real
 remote or GitHub.
 
@@ -336,6 +337,48 @@ try {
     $want = 'bin/BluettiWatcher.exe', 'bin/BluettiWatcherService.exe', 'install.ps1', 'tools/broker-task.ps1', 'tools/update-run.ps1', 'power-mode/power-mode.ps1', 'power-mode/power-mode-end.ps1', 'power-mode/power-mode-flag.ps1'
     $gone = @($want | Where-Object { $_ -notin $names })
     Check 'package: the zip holds both exes, install.ps1 with its tool, update-run.ps1 and power-mode' ($r.Code -eq 0 -and -not $gone) "missing: $($gone -join ', ') $($r.Text)"
+
+    # ---- release.yml: the rights to publish, and the hand-over between its jobs by the two scripts in it
+    $workflow = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) '.github/workflows/release.yml')).Replace("`r`n", "`n")
+    $before, $jobs = $workflow -split '(?m)^jobs:\n', 2
+    $build, $publish = $jobs -split '(?m)^  release:\n', 2
+    Check 'release.yml: no right to publish outside the job that publishes' ("$before$build" -match '(?m)^permissions:\n  contents: read\n\n' -and "$before$build" -notmatch ': write')
+    $code = "$publish" -replace '(?m)^\s*#.*$'
+    Check 'release.yml: that job runs nothing of the repository and nothing that was built' ($code -match 'contents: write' -and $code -notmatch 'checkout|tools/|dotnet|bin/|\.ps1|Start-Process|(?m)^\s*& ')
+    # The script of a step: its lines under "run: |", up to the next step.
+    $script = { param($Job, $Id) [regex]::Match($Job, "(?m)^        id: $Id\n(?:(?!^      - ).*\n)*?        run: \|\n((?:          .*\n|\n)+)").Groups[1].Value -replace '(?m)^          ' }
+    $hand = Join-Path $base 'hand-over'
+    $null = New-Item -ItemType Directory -Path (Join-Path $hand 'dist')
+    $names = 'bluetti-watcher-9.8.7-win-x64.zip', 'bluetti-watcher-9.8.7-win-x64.zip.sha256', 'bluetti-watcher-9.8.7-setup.exe', 'bluetti-watcher-9.8.7-setup.exe.sha256', 'release-notes.md'
+    foreach ($n in $names) { [IO.File]::WriteAllText((Join-Path $hand "dist/$n"), $n) }
+    [IO.File]::WriteAllText((Join-Path $hand 'build.ps1'), (& $script $build 'files'))
+    [IO.File]::WriteAllText((Join-Path $hand 'publish.ps1'), (& $script $publish 'files'))
+    $step = {
+        param($File, [hashtable] $Env)
+        $Env.GITHUB_OUTPUT = Join-Path $hand 'output.txt'
+        [IO.File]::WriteAllText($Env.GITHUB_OUTPUT, '')
+        $start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath, [string[]]('-NoProfile', '-NonInteractive', '-File', $File))
+        $start.WorkingDirectory = $hand
+        $start.RedirectStandardOutput = $true
+        foreach ($k in $Env.Keys) { $start.Environment[$k] = $Env[$k] }
+        $p = [Diagnostics.Process]::Start($start)
+        $text = $p.StandardOutput.ReadToEnd()
+        $p.WaitForExit()
+        @{ Code = $p.ExitCode; Text = $text; Output = [IO.File]::ReadAllText($Env.GITHUB_OUTPUT).Trim() }
+    }
+    $made = & $step 'build.ps1' @{ ZIP = "dist/$($names[0])"; SETUP = "dist/$($names[2])" }
+    $listed = $made.Output -replace '^files='
+    $r = & $step 'publish.ps1' @{ FILES = $listed }
+    Check 'release.yml: the files of the build pass and are named' ($r.Code -eq 0 -and $r.Output -match "^zip=dist/$([regex]::Escape($names[0]))\r?\nsetup=dist/$([regex]::Escape($names[2]))$") "$($r.Text) $($r.Output)"
+    $r = & $step 'publish.ps1' @{ FILES = '' }
+    Check 'release.yml: no hashes from the build: stopped' ($r.Code -eq 1 -and -not $r.Output) $r.Text
+    [IO.File]::WriteAllText((Join-Path $hand 'dist/more.exe'), 'x')
+    $r = & $step 'publish.ps1' @{ FILES = $listed }
+    Check 'release.yml: a file more than the build made: stopped, named' ($r.Code -eq 1 -and $r.Text -match ': more\.exe' -and -not $r.Output) $r.Text
+    [IO.File]::Delete((Join-Path $hand 'dist/more.exe'))
+    [IO.File]::AppendAllText((Join-Path $hand "dist/$($names[2])"), 'x')
+    $r = & $step 'publish.ps1' @{ FILES = $listed }
+    Check 'release.yml: a changed Setup.exe: stopped, named' ($r.Code -eq 1 -and $r.Text -match ': bluetti-watcher-9\.8\.7-setup\.exe\s*$' -and -not $r.Output) $r.Text
 }
 catch {
     Write-Output "FAIL  unexpected: $($_.Exception.Message) at $($_.InvocationInfo.ScriptLineNumber)"
