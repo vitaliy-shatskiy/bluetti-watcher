@@ -37,7 +37,8 @@ Get-ChildItem tools -Filter 'test-*.ps1' | ForEach-Object { pwsh -NoProfile -Fil
 | `tools/test-wake-sddl.ps1` | The wake task's access-list read-back and name rules, against a fake Task Scheduler. |
 
 The pwsh tests exit 0 when every case passed, 1 when one failed, 2 when they could not run. No test touches the
-station, the installed service or a real scheduled task. CI (`.github/workflows/ci.yml`) runs all three lines on every
+station, the installed service or its scheduled tasks; `WindowsScheduledTasksTests` registers tasks of its own,
+`BluettiWatcherTest-<guid>`, whose action only waits, and deletes them. CI (`.github/workflows/ci.yml`) runs all three lines on every
 push to main and every pull request, except changes to documentation only.
 
 A subset:
