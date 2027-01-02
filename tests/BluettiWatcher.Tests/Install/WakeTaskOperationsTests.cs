@@ -107,15 +107,18 @@ public sealed class WakeTaskOperationsTests
         await wake.DisarmAsync(Ct).WaitAsync(HangGuard, Ct);
     }
 
-    [Fact]
-    public async Task An_arm_given_up_never_turns_the_wake_on_behind_a_later_disarm()
+    // given up in its last call, the arm still turns the wake on once that returns: only a disarm that waited for it ends with it off
+    [Theory]
+    [InlineData("time", "time")]
+    [InlineData("enable", "time,enable,disable")]
+    public async Task An_arm_given_up_never_turns_the_wake_on_behind_a_later_disarm(string hangsIn, string calls)
     {
         Register();
         using var answer = new ManualResetEventSlim();
         var hangs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _tasks.Inner.Before = call =>
         {
-            if (!call.StartsWith("time ", StringComparison.Ordinal)) return;
+            if (!call.StartsWith(hangsIn, StringComparison.Ordinal)) return;
             hangs.SetResult();
             answer.Wait(HangGuard, Ct);
         };
@@ -131,6 +134,6 @@ public sealed class WakeTaskOperationsTests
         answer.Set();
         Assert.True((await disarm.WaitAsync(HangGuard, Ct)).Ok);
         Assert.False(_tasks.Read(Name)!.Enabled);   // registered above
-        Assert.DoesNotContain("enable BluettiWatcherWake", _tasks.Inner.Calls);
+        Assert.Equal(calls, string.Join(',', _tasks.Inner.Calls.Select(c => c.Split(' ')[0])));
     }
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 namespace BluettiWatcher.Tests;
 
 /// <summary>The command line: help, version, argument errors, and which line starts the cloud login.</summary>
@@ -202,6 +203,23 @@ public sealed class CliTests
         string exe = Path.Combine(AppContext.BaseDirectory, "BluettiWatcher.exe");
         Assert.True(File.Exists(exe), $"no apphost at {exe}");
         Assert.Equal(3, Subsystem(exe));
+    }
+
+    // the seam: the bytes a parent reads from the started exe; the console it has is one of the code page 866
+    [WindowsFact]
+    [Trait("Category", "Integration")]
+    public async Task Output_Redirected_IsUtf8WhateverTheCodePage()
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "BluettiWatcher.exe");
+        var start = new ProcessStartInfo("cmd.exe", $"/d /s /c \"chcp 866 >nul & \"{exe}\" --Віталій\"")
+        {
+            CreateNoWindow = true, RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        using var cmd = Process.Start(start)!;   // without the shell a start gives a process or throws
+        string said = await cmd.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await cmd.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.StartsWith("Bluetti Watcher: unknown flag '--Віталій'", said, StringComparison.Ordinal);
+        Assert.Equal(2, cmd.ExitCode);
     }
 
     [Fact]
