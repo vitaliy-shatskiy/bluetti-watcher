@@ -507,7 +507,7 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("D:(A;;FA;;;S-1-5-21-1-2-3-1001)", true)]
     [InlineData("D:(A;;GA;;;S-1-5-21-1-2-3-1001)", true)]
     [InlineData("D:(A;;0x1f01ff;;;S-1-5-32-545)", true)]   // through a group of this process
-    [InlineData("D:(A;;FR;;;S-1-5-21-1-2-3-1001)(A;;0x1e0196;;;S-1-5-32-545)(A;;FX;;;S-1-5-32-545)(A;;0x40;;;S-1-5-32-545)", true)]   // piece by piece
+    [InlineData("D:(A;;FR;;;S-1-5-21-1-2-3-1001)(A;;0xd0116;;;S-1-5-32-545)(A;;FX;;;S-1-5-32-545)(A;;0x40;;;S-1-5-32-545)", true)]   // piece by piece
     [InlineData("D:(A;;FRFX;;;S-1-5-21-1-2-3-1001)", false)]
     [InlineData("D:(A;;FA;;;S-1-5-32-544)", false)]        // the administrators, whom this process is not one of
     [InlineData("D:(D;;FA;;;S-1-5-21-1-2-3-1001)", false)]
