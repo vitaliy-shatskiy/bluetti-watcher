@@ -12,6 +12,9 @@ The release notes on GitHub are this file's section for the tag.
   Ukrainian, for your Windows account only.
 - Bluetti Watcher is listed in Windows Settings > Apps and is uninstalled there. What a power mode changed is put back first,
   and you choose whether your settings and the history go too. After an update by the button run Setup once to get the entry.
+  The uninstall works also when the program's own files are damaged or gone.
+- When Setup cannot install, it says why and what to do; an installation that hangs ends by itself after 4 minutes, an uninstall
+  after 5. When only a last step failed, the program is installed and the last page names that step.
 - `BluettiWatcher.exe --install` and `--uninstall`: the same from a terminal; `--help` lists their options.
 
 ### Changed

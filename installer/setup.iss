@@ -2,7 +2,7 @@
 ;
 ; BluettiWatcher.exe does the work (--install, --uninstall). Setup unpacks the release to its temp folder, runs the exe
 ; from there before it changes anything of its own, and stops when the exe fails: no entry in Settings > Apps then.
-; Setup itself installs its uninstaller only.
+; Setup itself installs its uninstaller, and beside it a copy of the exe that the uninstall runs: it is there when bin is not.
 ;
 ; Required:  /DPkg=<release folder> /DVersion=X.Y.Z
 ; For tests: /DAppGuid /DAppFolder /DDataDir /DTaskName give a build that cannot meet the real installation,
@@ -51,7 +51,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-; Only the uninstaller (unins000.*, app.ico) lives here. Not in the data folder: an install replaces its bin and
+; Only the uninstaller (unins000.*, app.ico, its exe) lives here. Not in the data folder: an install replaces its bin and
 ; --uninstall --delete-data deletes all of it, while the uninstaller is running.
 DefaultDirName={userpf}\{#AppFolder}
 DisableDirPage=yes
@@ -122,6 +122,8 @@ en.InstallFailed=The installation did not finish.
 uk.InstallFailed=Встановлення не завершено.
 en.UninstallFailed={#AppName} was not removed completely.
 uk.UninstallFailed={#AppName} видалено не повністю.
+en.NotUninstalled={#AppName} was not removed.
+uk.NotUninstalled={#AppName} не видалено.
 en.NewerInstalled=A newer version of {#AppName} is already installed
 uk.NewerInstalled=Уже встановлено новішу%nверсію {#AppName}
 en.NewerQuestion=Replace it with version {#Version}?
@@ -138,7 +140,8 @@ en.DeleteDataNo=No, keep them
 uk.DeleteDataNo=Ні, залишити
 en.DeleteDataYes=Yes, delete them
 uk.DeleteDataYes=Так, видалити
-; One per code the exe puts before its last error line, "-" written as "_". What follows a colon there is shown below.
+; One per code the exe puts before its last error line, "-" written as "_". What follows a colon there is shown below. A
+; Remove_ text takes the place of the Reason_ one in the uninstaller.
 en.Reason_busy=Another installation, update or removal of {#AppName} is still running.%nWait a minute, then try again.
 uk.Reason_busy=Зараз триває інше встановлення, оновлення%nабо видалення {#AppName}.%nЗачекайте хвилину й спробуйте ще раз.
 en.Reason_port_taken=Another program uses the port that {#AppName} needs.%nClose that program, then try again:
@@ -155,8 +158,23 @@ en.Reason_in_place=Setup was started from the folder {#AppName} is installed in.
 uk.Reason_in_place=Програму встановлення запущено з теки,%nу якій установлено {#AppName}.%nСкопіюйте її файл в іншу теку, наприклад%n«Завантаження», і запустіть звідти.
 en.Reason_downgrade=A newer version of {#AppName} is already installed. Nothing was changed.
 uk.Reason_downgrade=Уже встановлено новішу версію%n{#AppName}. Нічого не змінено.
+en.Reason_needs_admin=Only an administrator can change%nthe scheduled task of {#AppName}.%nClose Setup, right-click its file and choose%nRun as administrator. Once is enough.
+uk.Reason_needs_admin=Заплановане завдання {#AppName}%nможе змінити лише адміністратор.%nЗакрийте програму встановлення,%nклацніть її файл правою%nкнопкою миші й виберіть%n«Запуск від імені адміністратора».%nЦе потрібно лише один раз.
+en.Remove_needs_admin=Only an administrator can remove%nthe scheduled task of {#AppName}.%nRight-click the setup file, choose Run as administrator%nand install {#AppName} again.%nThen repeat the uninstall.
+uk.Remove_needs_admin=Заплановане завдання {#AppName}%nможе видалити лише адміністратор.%nКлацніть файл програми встановлення%nправою кнопкою миші, виберіть%n«Запуск від імені адміністратора»%nі встановіть {#AppName} ще раз.%nПотім повторіть видалення.
+en.Reason_other_user=Setup runs under another account%nthan the one signed in to Windows.%nStart it without Run as administrator,%nor sign in to that account first.
+uk.Reason_other_user=Програму встановлення запущено не від імені%nтого облікового запису, з якого%nви ввійшли у Windows.%nЗапустіть її без прав адміністратора%nабо спершу ввійдіть у Windows%nз потрібного облікового запису.
+en.Remove_other_user=The uninstall runs under another account%nthan the one signed in to Windows.%nSign in to the account {#AppName}%nis installed for and uninstall it there.
+uk.Remove_other_user=Видалення запущено не від імені того%nоблікового запису, з якого%nви ввійшли у Windows.%nУвійдіть у запис, для якого встановлено%n{#AppName}, і видаліть програму там.
+en.Reason_timed_out=It took too long and was stopped.%nTry again. If that does not help,%nrestart the computer.
+uk.Reason_timed_out=Робота тривала надто довго,%nтому її зупинено.%nСпробуйте ще раз. Якщо не допоможе,%nперезавантажте комп'ютер.
+; On the last page, whose column is narrower: the installation is done.
+en.Reason_warning={#AppName} is installed and running,%nbut one step failed.%nTo repeat that step, run Setup again.%n%nDetails:
+uk.Reason_warning={#AppName} уже працює,%nале один крок встановлення не вдався.%nЩоб повторити його, запустіть%nпрограму встановлення ще раз.%n%nПодробиці:
 en.Reason_unknown=An unexpected error stopped it.%nRestart the computer, then try again.%n%nDetails:
 uk.Reason_unknown=Завадила неочікувана помилка.%nПерезавантажте комп'ютер%nі спробуйте ще раз.%n%nПодробиці:
+en.FilesMissing=Some of its files are missing, so nothing was removed.%nInstall {#AppName} again, then uninstall it.
+uk.FilesMissing=Деяких файлів програми бракує,%nтому нічого не видалено.%nВстановіть {#AppName} ще раз,%nа потім видаліть.
 en.ExitCode=exit code %1
 uk.ExitCode=код завершення %1
 
@@ -164,6 +182,8 @@ uk.ExitCode=код завершення %1
 ; Unpacked by [Code] to the temp folder only.
 Source: "{#Pkg}\*"; DestDir: "{tmp}"; Flags: dontcopy recursesubdirs
 Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
+; For the uninstall; stored once, as the same file above. A later --install, an update by the page too, renews it.
+Source: "{#Pkg}\bin\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 #ifdef OpenWithExe
@@ -174,12 +194,21 @@ Filename: "{code:PageAddress}"; Description: "{cm:OpenApp}"; Flags: postinstall 
 
 [Code]
 const
+  { InstallExit, also of --uninstall: nothing was changed. }
+  ExitCouldNotRun = 2;
   { InstallExit.DowngradeRefused }
   ExitDowngradeRefused = 5;
+  { Installed and running, but a later step failed: the last error line names it. }
+  ExitWithWarning = 6;
   DefaultPort = '18940';
   PageStart = 'http://127.0.0.1:';
   { The codes with a Reason_ text. }
-  Reasons = '|busy|port-taken|disk-full|no-answer|file-held|task-refused|in-place|downgrade|';
+  Reasons = '|busy|port-taken|disk-full|no-answer|file-held|task-refused|in-place|downgrade|needs-admin|other-user|timed-out|warning|';
+  { Those with a Remove_ text too. }
+  OwnInUninstall = '|needs-admin|other-user|';
+  { Characters in a line of a text of unknown length: a message, and the narrower last page. }
+  WideLine = 50;
+  NarrowLine = 40;
   NewLine = #13#10;
 
 var
@@ -187,6 +216,8 @@ var
   PrintedPort: String;
   { The exe's install failed or was refused. }
   Stopped: Boolean;
+  { What the last page says of an installation with a step that failed; '' when all went well. }
+  Warning: String;
   DeleteData: Boolean;
 
 { The digits of S from Start on. }
@@ -232,22 +263,30 @@ begin
 end;
 
 { A text of unknown length on lines of its own, broken after a space or a backslash: Windows cuts off a long path. }
-function Wrapped(const Text: String): String;
+function Wrapped(const Text: String; Width: Integer): String;
 var
   Rest: String;
   I, At: Integer;
 begin
   Result := '';
   Rest := Text;
-  while Length(Rest) > 50 do begin
-    At := 50;
-    for I := 1 to 50 do
+  while Length(Rest) > Width do begin
+    At := Width;
+    for I := 1 to Width do
       if (Rest[I] = ' ') or (Rest[I] = '\') then
         At := I;
     Result := Result + Copy(Rest, 1, At) + NewLine;
     Delete(Rest, 1, At);
   end;
   Result := Result + Rest;
+end;
+
+{ What an error line says after its last colon; all of it without one. }
+function DetailOf(const Line: String): String;
+begin
+  Result := Line;
+  while Pos(': ', Result) > 0 do
+    Delete(Result, 1, Pos(': ', Result) + 1);
 end;
 
 { What to tell the user for the exe's last error line, "[code] English sentence: value". The sentence is ours, in the
@@ -261,21 +300,36 @@ begin
   if (Copy(Line, 1, 1) = '[') and (At > 2) then
     Code := Copy(Line, 2, At - 2);
   if (Code = '') or (Pos('|' + Code + '|', Reasons) = 0) then begin
-    Result := CustomMessage('Reason_unknown') + NewLine + Wrapped(Line);
+    Result := CustomMessage('Reason_unknown') + NewLine + Wrapped(Line, WideLine);
     Exit;
   end;
+  if IsUninstaller and (Pos('|' + Code + '|', OwnInUninstall) > 0) then
+    Result := 'Remove_'
+  else
+    Result := 'Reason_';
   StringChangeEx(Code, '-', '_', True);
-  Result := CustomMessage('Reason_' + Code);
-  Value := Line;
-  while Pos(': ', Value) > 0 do
-    Delete(Value, 1, Pos(': ', Value) + 1);
+  Result := CustomMessage(Result + Code);
+  Value := DetailOf(Line);
   if Value <> Line then
-    Result := Result + NewLine + NewLine + Wrapped(Value)
+    Result := Result + NewLine + NewLine + Wrapped(Value, WideLine)
   else if Result[Length(Result)] = ':' then
     Result[Length(Result)] := '.';
 end;
 
-{ Runs the exe without a window and waits. 0 when it did its work; otherwise Reason tells the user why not. }
+{ The text of the last page for the last error line of an installation with ExitWithWarning. }
+function WarningText(const Line: String): String;
+var
+  Detail: String;
+begin
+  Detail := DetailOf(Line);
+  { The page must keep room for its checkbox. }
+  if Length(Detail) > 240 then
+    Detail := Copy(Detail, 1, 237) + '...';
+  Result := CustomMessage('Reason_warning') + NewLine + Wrapped(Detail, NarrowLine);
+end;
+
+{ Runs the exe without a window and waits. 0 when it did its work; otherwise Reason is its last error line, for ReasonText.
+  The wait has no limit here, the exe ends itself. }
 function RunExe(const Exe, Params: String; var Reason: String): Integer;
 var
   Output: TExecOutput;
@@ -309,7 +363,6 @@ begin
     Reason := LastLine(Output.StdOut);
   if Reason = '' then
     Reason := FmtMessage(CustomMessage('ExitCode'), [IntToStr(Result)]);
-  Reason := ReasonText(Reason);
 end;
 
 { A question whose default is No: a task dialog's default is its first button, so No comes first and has the code of Yes. }
@@ -347,6 +400,10 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if (CurPageID = wpFinished) and (Warning <> '') then begin
+    WizardForm.FinishedLabel.Caption := Warning + NewLine;
+    WizardForm.IncTopDecHeight(WizardForm.RunList, WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel));
+  end;
   { Setup names the button Install on its ready page only. }
   if CurPageID = wpWelcome then
     WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
@@ -364,6 +421,7 @@ var
   Code: Integer;
 begin
   Result := '';
+  Warning := '';
   Exe := ExpandConstant('{tmp}\bin\{#ExeName}');
   Params := '--install';
   if WizardSilent then
@@ -378,8 +436,11 @@ begin
     end;
     Code := RunExe(Exe, Params + ' --allow-downgrade', Reason);
   end;
-  if Code <> 0 then
-    Result := CustomMessage('InstallFailed') + NewLine + NewLine + Reason;
+  if Code = ExitWithWarning then begin
+    Warning := WarningText(Reason);
+    Log('Installed with a warning: ' + Warning);
+  end else if Code <> 0 then
+    Result := CustomMessage('InstallFailed') + NewLine + NewLine + ReasonText(Reason);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -404,36 +465,53 @@ begin
   end;
 end;
 
-{ The installed exe; after an install cut in the middle of its swap only the previous one may be there. }
-function InstalledExe: String;
+{ The exe to uninstall with: the one beside this uninstaller. Without it the installed one, or the previous one after an
+  install cut in the middle of its swap; '' when there is none. }
+function ExeForUninstall: String;
 begin
-  Result := ExpandConstant('{#DataDir}\bin\{#ExeName}');
+  Result := ExpandConstant('{app}\{#ExeName}');
+  if not FileExists(Result) then
+    Result := ExpandConstant('{#DataDir}\bin\{#ExeName}');
   if not FileExists(Result) then
     Result := ExpandConstant('{#DataDir}\bin.old\{#ExeName}');
+  if not FileExists(Result) then
+    Result := '';
 end;
 
 { The exe's uninstall, run from the temp folder of this uninstaller: the exe deletes the folder it was installed in. }
 procedure Uninstall;
 var
-  Exe, Params, Reason: String;
+  Source, Exe, Params, Reason: String;
+  Code: Integer;
 begin
-  if not FileExists(InstalledExe) then begin
-    { Deleted by hand: nothing can be run, and the entry in Settings > Apps must not stay for ever. }
-    Log('No installed exe: only the entry is removed.');
-    Exit;
-  end;
+  Code := ExitCouldNotRun;
+  Source := ExeForUninstall;
   Exe := ExpandConstant('{tmp}\{#ExeName}');
   Params := '--uninstall';
   if DeleteData then
     Params := Params + ' --delete-data';
-  if CopyFile(InstalledExe, Exe, False) then begin
-    if RunExe(Exe, Params, Reason) = 0 then
+  if Source = '' then begin
+    if not DirExists(ExpandConstant('{#DataDir}\bin')) and not DirExists(ExpandConstant('{#DataDir}\bin.old')) then begin
+      { Deleted by hand: nothing is installed, and the entry in Settings > Apps must not stay for ever. }
+      Log('Nothing is installed: only the entry is removed.');
       Exit;
+    end;
+    { A service may still run from there: to take the entry away would hide that. }
+    Reason := CustomMessage('FilesMissing');
+  end else if CopyFile(Source, Exe, False) then begin
+    Code := RunExe(Exe, Params, Reason);
+    if Code = 0 then
+      Exit;
+    Reason := ReasonText(Reason);
   end else
-    Reason := ReasonText(InstalledExe);
+    Reason := ReasonText(Source);
+  if Code = ExitCouldNotRun then
+    Reason := CustomMessage('NotUninstalled') + NewLine + NewLine + Reason
+  else
+    Reason := CustomMessage('UninstallFailed') + NewLine + NewLine + Reason;
   Log('Uninstall failed: ' + Reason);
   if not UninstallSilent then
-    MsgBox(CustomMessage('UninstallFailed') + NewLine + NewLine + Reason, mbError, MB_OK);
+    MsgBox(Reason, mbError, MB_OK);
   { Before anything of ours is removed: the entry stays for another try, and the exit code is not 0. }
   Abort;
 end;
@@ -447,7 +525,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   { After "are you sure", before the progress window. }
-  if (CurUninstallStep = usAppMutexCheck) and not UninstallSilent and FileExists(InstalledExe) then
+  if (CurUninstallStep = usAppMutexCheck) and not UninstallSilent and (ExeForUninstall <> '') then
     DeleteData := AskDefaultNo(CustomMessage('DeleteData'), CustomMessage('DeleteDataDetail'),
       CustomMessage('DeleteDataNo'), CustomMessage('DeleteDataYes'));
   if CurUninstallStep = usUninstall then
