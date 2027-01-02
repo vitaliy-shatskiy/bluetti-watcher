@@ -14,6 +14,8 @@ What it proves, each case from a machine without the product:
   hand-over    a running 2.2.0 whose state, request and package are as its update button leaves them starts
                tools\update-run.ps1 of the zip. Not driven: the download and its signature (the release is not signed yet)
   cut          Setup.exe and all it started killed while the logon task is disabled, then --install --repair, then Setup
+  downgrade    over a newer version Setup.exe ends with 7 and the exe with 5; that version stays and no entry is written
+  taken port   another program listens on the port: Setup.exe ends with 7 and installs nothing; once it is free, it installs
   two at once  an install while another one works is refused; two Setup.exe together leave one good installation
   uninstall    from the entry in Settings > Apps, data kept; installed again; --uninstall --delete-data
 
@@ -117,6 +119,16 @@ function Invoke-Setup {
     $code = Wait-Program (Start-Setup) 'Setup.exe'
     Assert-That ($code -eq 0) "Setup.exe ended with exit code $code"
 }
+# A Setup.exe that must install nothing, and say the exe's line that matches $Reason.
+function Assert-SetupRefused([string] $Reason) {
+    $code = Wait-Program (Start-Setup) 'Setup.exe'
+    Assert-That ($code -eq 7) "Setup.exe ended with exit code $code, not 7"
+    $said = @(Get-Content -LiteralPath (Join-Path $work "setup-$script:setups.log") | Where-Object { $_ -match $Reason })
+    Assert-That ($said.Count -gt 0) "the log of Setup.exe has no line '$Reason'"
+    Write-Line "      refused: $($said[0].Trim())"
+    Assert-That (-not (Get-AppsEntry)) 'Setup.exe wrote its entry in Settings > Apps'
+    Assert-That (-not (Get-Task $mainTask)) "the task $mainTask was registered"
+}
 
 # ---- what is installed
 function Get-Health([int] $Port) {
@@ -188,7 +200,7 @@ function Clear-Installation {
         if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue }
         -not (Test-Path -LiteralPath $data)
     } -LimitSec 60
-    # Without an installed exe the uninstaller removes its entry only.
+    # The exe beside the uninstaller finds nothing to remove; then the entry goes.
     if (Get-AppsEntry) { Invoke-Uninstaller }
 }
 function Invoke-Uninstaller {
@@ -211,7 +223,8 @@ function Assert-Removed {
 function Start-HeldSetup {
     $script:handle = [IO.File]::Open((Join-Path $bin 'BluettiWatcher.exe'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
     $held = Start-Setup
-    Wait-Until 'Setup.exe has disabled the logon task' { $held.HasExited -or (Test-Path -LiteralPath $marker) } -PollMs 50
+    # The marker is written before the task is disabled: the marker alone is too early.
+    Wait-Until 'Setup.exe has disabled the logon task' { $held.HasExited -or ((Test-Path -LiteralPath $marker) -and "$((Get-Task $mainTask).State)" -eq 'Disabled') } -PollMs 50
     Assert-That (-not $held.HasExited) 'Setup.exe ended although the installed exe was held open'
     $held
 }
@@ -384,6 +397,34 @@ namespace BwSetupTest {
         Invoke-Setup
         Assert-Installed $Version $pkg $customPort
         Assert-UserData
+    }
+
+    Invoke-Case 'downgrade: a newer version stays' $noSession {
+        $null = New-Item -ItemType Directory -Force -Path $bin
+        # Nothing but its file version is read. pwsh compiles no exe; csc.exe of .NET Framework is part of Windows.
+        $source = Join-Path $work 'newer.cs'
+        [IO.File]::WriteAllText($source, '[assembly: System.Reflection.AssemblyFileVersion("99.0.0.0")] class P { static void Main() { } }')
+        $installed = Join-Path $bin 'BluettiWatcher.exe'
+        $code = Invoke-Program (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') @('/nologo', "/out:$installed", $source)
+        Assert-That ($code -eq 0) "csc.exe ended with exit code $code"
+        $newer = Get-Sha $installed
+        Assert-SetupRefused '\[downgrade\] .*99\.0\.0'
+        $code = Invoke-Program $exe @('--install', '--unattended')
+        Assert-That ($code -eq 5) "--install over a newer version ended with exit code $code, not 5"
+        Assert-That ((Get-Sha $installed) -ceq $newer) 'the newer version was replaced'
+    }
+
+    Invoke-Case 'taken port: nothing is installed' $noSession {
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $defaultPort)
+        $listener.Start()
+        try {
+            # This process is the one that listens, and it is named.
+            Assert-SetupRefused "\[port-taken\] .*$defaultPort.*$([regex]::Escape((Split-Path ([Environment]::ProcessPath) -Leaf)))"
+            Assert-That (-not (Test-Path -LiteralPath $bin)) "$bin is there"
+        }
+        finally { $listener.Stop() }
+        Invoke-Setup
+        Assert-Installed $Version $pkg $defaultPort
     }
 
     Invoke-Case 'two at once' $noSession {
