@@ -1,6 +1,10 @@
+using System.Text;
+using BluettiWatcher.Http;
 using BluettiWatcher.Install;
 using BluettiWatcher.Io;
+using BluettiWatcher.Modes;
 using BluettiWatcher.PowerMode;
+using BluettiWatcher.Tests.Modes;
 
 namespace BluettiWatcher.Tests.Install;
 
@@ -79,6 +83,59 @@ public sealed class UninstallModesTests
                 """{"seq":1,"kind":"applied","modeId":"eco","typeId":"t","key":"k"}""" + "\n"
                 + $$"""{"seq":2,"kind":"{{last}}","modeId":"{{mode}}","typeId":"t","key":"k"{{more}}}""" + "\n");
             Assert.Equal(changed ? ["t"] : [], UninstallModes.StillChanged(dir));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task The_services_own_api_takes_the_question_and_its_answer_is_read_as_normal()
+    {
+        string dir = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var config = new StationConfig { DataDir = dir, FlagPath = Path.Combine(dir, "flag", "power-mode.json") };
+            var clock = new ManualClock(new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero));
+            using var engine = new ModesEngine(config, new ModuleRegistry([new FakeModule(BuiltInModes.PowerPlanType, new FakeMachine())]), new ModesStore(dir),
+                new ModeJournal(Path.Combine(dir, ModeJournal.FileName)), new FakeFlagWriter(), clock, _ => { });
+            engine.Start(clock.Now.AddDays(-1));
+            await engine.SelectAsync(BuiltInModes.Eco, ct);
+            Assert.Equal([BuiltInModes.PowerPlanType], UninstallModes.StillChanged(dir));   // the positive control
+
+            (string Path, string? Json) question = default;
+            var asking = new UninstallModes((_, path, json) => { question = (path, json); return new(ServiceAnswer.NoService, ""); }, new Command(new(0, [], false)), (_, _) => Task.CompletedTask);
+            await asking.ServiceToNormalAsync(config.Port, ct);
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["host"] = $"127.0.0.1:{config.Port}", ["x-station"] = "1" };
+            var answer = await new ModesApi(config, engine).HandleAsync(new HttpRequest("POST", "/" + question.Path, new Dictionary<string, string>(StringComparer.Ordinal), headers, Encoding.UTF8.GetBytes(question.Json ?? "")), ct);
+
+            Assert.Null(await ToNormalAsync(_ => new(answer.Status, Encoding.UTF8.GetString(answer.Body))));
+            Assert.Empty(UninstallModes.StillChanged(dir));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    /// <summary>The seam: the arguments and the environment the real command takes. Its flag owes no plan, so nothing but the flag is touched.</summary>
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task The_real_command_ends_an_emergency_in_the_flag_and_makes_no_flag_where_there_is_none()
+    {
+        string dir = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            string flag = Path.Combine(dir, "flag", "power-mode.json");
+            var config = new StationConfig { PowerMode = new PowerModeConfig { FlagPath = flag, Mutex = $@"Local\BluettiWatcherTest-{Guid.NewGuid():N}", TaskPrefix = "BluettiWatcherTest" } };
+            var modes = new UninstallModes((_, _, _) => throw new InvalidOperationException("no service"), new InProcessPowerMode(), (_, _) => Task.CompletedTask);
+            Assert.Null(await modes.OffAsync(config, ct));
+            Assert.False(File.Exists(flag));
+
+            // written by the command itself: a folder made by another program is not trusted
+            await new InProcessPowerMode().RunAsync([.. PowerModeAdapter.EmergencyArgs, "-Path", flag], TimeSpan.FromMinutes(1), ct, config.PowerModeEnvironment);
+            Assert.Equal("emergency", await ModeAsync());
+            Assert.Null(await modes.OffAsync(config, ct));
+            Assert.Equal("normal", await ModeAsync());
+
+            async Task<string?> ModeAsync() => FlagFileReader.Parse(await File.ReadAllTextAsync(flag, ct), DateTimeOffset.UnixEpoch)?.Mode;
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
