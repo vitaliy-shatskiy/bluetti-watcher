@@ -15,7 +15,7 @@ internal sealed class UninstallTestWorld : IDisposable
     public const string WakeTaskName = "BluettiWatcherTestWake";
     private const string Sid = "S-1-5-21-1-2-3-1001";
 
-    public string Root { get; } = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
+    public string Root { get; } = RealPath.Of(Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName);
     public InstallPaths Paths { get; }
     public FakeScheduledTasks Tasks { get; } = new();
     public FakeFolderProcesses Processes { get; } = new();
@@ -48,6 +48,9 @@ internal sealed class UninstallTestWorld : IDisposable
             Home = home,
             FlagFolder = FlagFolder,
             Process = Path.Combine(Root, "temp", InstallPaths.ExeName),
+            UserSid = Sid,
+            SessionUser = () => Sid,
+            MayChange = sddl => TaskAccess.HasFullControl(sddl, new HashSet<string>([Sid], StringComparer.Ordinal)),
             LogonTask = LogonTaskName,
             UpdateTask = UpdateTaskName,
             BrokerTask = BrokerTask,
@@ -90,7 +93,7 @@ internal sealed class UninstallTestWorld : IDisposable
 
     /// <summary>A registered task that runs the program.</summary>
     public static ScheduledTaskInfo TaskOf(string command, string arguments, ScheduledTaskState state = ScheduledTaskState.Ready) =>
-        new($"""<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>{SecurityElement.Escape(command)}</Command><Arguments>{SecurityElement.Escape(arguments)}</Arguments></Exec></Actions></Task>""", "D:", state, true);
+        new($"""<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>{SecurityElement.Escape(command)}</Command><Arguments>{SecurityElement.Escape(arguments)}</Arguments></Exec></Actions></Task>""", TaskAccess.FullControl(Sid), state, true);
 
     /// <summary>The path with {0} as the test's own folder.</summary>
     public string Here(string? path) => path?.Replace("{0}", Root, StringComparison.Ordinal) ?? "";

@@ -19,6 +19,12 @@ internal sealed record UninstallWorld
     public required string FlagFolder { get; init; }
     /// <summary>The exe of this run: it must not lie in what is deleted.</summary>
     public required string Process { get; init; }
+    /// <summary>The SID this run has.</summary>
+    public required string UserSid { get; init; }
+    /// <summary>The SID of the user signed in to this desktop; null when there is none.</summary>
+    public required Func<string?> SessionUser { get; init; }
+    /// <summary>Whether this process may change a task with that access list.</summary>
+    public required Func<string, bool> MayChange { get; init; }
     public required string LogonTask { get; init; }
     public required string UpdateTask { get; init; }
     public required string BrokerTask { get; init; }
@@ -49,6 +55,9 @@ internal sealed record UninstallWorld
             Home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             FlagFolder = Path.Combine(KnownFolders.ProgramData, FlagFolderName),
             Process = Environment.ProcessPath ?? AppContext.BaseDirectory,
+            UserSid = sid,
+            SessionUser = Windows.SessionUser.Sid,
+            MayChange = TaskAccess.MayChange,
             LogonTask = UpdateInstaller.MainTask,
             UpdateTask = UpdateInstaller.TemporaryTask,
             BrokerTask = BrokerPaths.TaskName,

@@ -8,6 +8,12 @@ namespace BluettiWatcher.Install;
 /// </summary>
 internal sealed record InstallOptions(InstallMode Mode = InstallMode.Attended, int? Port = null, bool DryRun = false, bool AllowDowngrade = false)
 {
+    /// <summary>
+    /// Above the longest way through with every wait of it run out, and with no person waiting below the time after which the
+    /// update ends the whole run (<see cref="Update.UpdateRunPorts.InstallLimit"/>).
+    /// </summary>
+    public TimeSpan Limit => Mode == InstallMode.Attended ? TimeSpan.FromMinutes(4) : TimeSpan.FromMinutes(3.5);
+
     private static readonly HashSet<string> Switches = new(["unattended", "repair", "dry-run", "allow-downgrade"], StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Values = new(["port"], StringComparer.OrdinalIgnoreCase);
 

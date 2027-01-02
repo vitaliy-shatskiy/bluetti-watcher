@@ -128,6 +128,62 @@ public sealed class UninstallerTests : IDisposable
 
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]   // it may not even be read
+    public async Task A_logon_task_registered_elevated(bool unreadable)
+    {
+        _w.Installed();
+        _w.Tasks.Put(LogonTaskName, _w.Tasks.Read(LogonTaskName)! with { Sddl = InstallWorld.ElevatedList });   // put by Installed
+        if (unreadable) _w.Tasks.OnRead = () => throw new Win32Exception(5);
+        var tree = _w.Tree();
+        Assert.Equal(2, await _w.RunAsync(deleteData: true));
+        Assert.Equal(tree, _w.Tree());
+        Assert.Empty(_w.Calls);
+        Assert.StartsWith("[needs-admin] ", LastError, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-1002", 2)]
+    [InlineData(null, 0)]   // nobody is signed in: a service, a CI runner
+    public async Task Another_account_than_the_signed_in_one(string? signedIn, int exit)
+    {
+        _w.Installed();
+        _w.World = _w.World with { SessionUser = () => signedIn };
+        var tree = _w.Tree();
+        Assert.Equal(exit, await _w.RunAsync());
+        if (signedIn is null) return;
+        Assert.Equal(tree, _w.Tree());
+        Assert.Empty(_w.Calls);
+        Assert.StartsWith("[other-user] ", LastError, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]   // its exe was still about to register the task
+    public async Task An_update_handed_over_while_the_service_ends(bool registered)
+    {
+        _w.Installed();
+        string exe = Path.Combine(_w.Paths.Data, "update", "2.4.0", "pkg", "bin", InstallPaths.ExeName);
+        _w.Service = () =>
+        {
+            _w.Processes.Running.Add(new FolderProcess(8, exe));
+            if (registered) _w.Tasks.Put(UpdateTaskName, TaskOf(@"C:\Windows\System32\conhost.exe", $"--headless \"{exe}\" --update-run"));
+            return null;
+        };
+        Assert.Equal(0, await _w.RunAsync());
+        Assert.Null(_w.Tasks.Read(UpdateTaskName));
+        Assert.Empty(_w.Processes.Running);
+    }
+
+    [Fact]
+    public async Task The_exe_beside_the_uninstaller_may_do_it()
+    {
+        _w.Installed();
+        _w.World = _w.World with { Process = Path.Combine(_w.Root, "home", "Programs", "Bluetti Watcher", InstallPaths.ExeName) };
+        Assert.Equal(0, await _w.RunAsync(deleteData: true));
+    }
+
+    [Theory]
+    [InlineData(false)]
     [InlineData(true)]
     public async Task A_held_file_is_named_and_the_rest_goes(bool deleteData)
     {

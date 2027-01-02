@@ -211,14 +211,50 @@ public sealed class InstallPartsTests : IDisposable
         string path = $@"Software\BluettiWatcherTest-{Guid.NewGuid()}";
         try
         {
-            Assert.Null(AppsEntry.SetVersion(path, new Version(2, 3, 0)));
+            Assert.Null(AppsEntry.Update(path, new Version(2, 3, 0), In("new.exe"), _files));
             using (var none = Registry.CurrentUser.OpenSubKey(path)) Assert.Null(none);
             using var key = Registry.CurrentUser.CreateSubKey(path);
             key.SetValue("DisplayVersion", "2.2.0");
-            Assert.Null(AppsEntry.SetVersion(path, new Version(2, 3, 0)));
+            Assert.Null(AppsEntry.Update(path, new Version(2, 3, 0), In("new.exe"), _files));
             Assert.Equal("2.3.0", key.GetValue("DisplayVersion"));
         }
         finally { Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false); }
+    }
+
+    // the seam: the registry as Inno Setup writes it
+    [Theory]
+    [InlineData("InstallLocation", @"{0}\app\", true)]
+    [InlineData("UninstallString", @"""{0}\app\unins000.exe""", true)]
+    [InlineData("UninstallString", @"""{0}\app\unins000.exe"" /SILENT", true)]
+    [InlineData("InstallLocation", @"{0}\other\", false)]   // an entry of a Setup that kept no exe
+    [InlineData("InstallLocation", "app", false)]
+    [Trait("Category", "Integration")]
+    public void AppsEntry_ExeBesideTheUninstaller_ReplacedWhenThere(string value, string content, bool replaced)
+    {
+        string path = $@"Software\BluettiWatcherTest-{Guid.NewGuid()}", copy = In("app", InstallPaths.ExeName);
+        Directory.CreateDirectory(In("app"));
+        Directory.CreateDirectory(In("other"));
+        File.WriteAllText(copy, "old");
+        File.WriteAllText(In("new.exe"), "new");
+        try
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(path)) key.SetValue(value, content?.Replace("{0}", _dir, StringComparison.Ordinal) ?? "");
+            Assert.Null(AppsEntry.Update(path, new Version(2, 3, 0), In("new.exe"), _files));
+            Assert.Equal(replaced ? "new" : "old", File.ReadAllText(copy));
+            Assert.Empty(Directory.GetFiles(In("other")));
+            if (!replaced) return;
+            using (new FileStream(copy, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.NotNull(AppsEntry.Update(path, new Version(2, 3, 0), In("new.exe"), _files));
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false); }
+    }
+
+    // the seam: whom Windows names; the signed-in user runs his own tests
+    [Fact]
+    public void SessionUser_OnADesktop_TheUserOfTheTests()
+    {
+        using var me = Process.GetCurrentProcess();
+        Assert.Equal(me.SessionId == 0 ? null : BluettiWatcher.Install.Windows.CurrentUser.Sid(), BluettiWatcher.Install.Windows.SessionUser.Sid());
     }
 
     [Fact]

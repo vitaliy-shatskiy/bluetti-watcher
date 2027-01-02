@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using BluettiWatcher.Install;
 using BluettiWatcher.Install.Windows;
 
 namespace BluettiWatcher.Tests.Install;
@@ -30,6 +31,7 @@ public sealed class UninstallWindowsTests : IDisposable
         _w.World = _w.World with
         {
             Tasks = test.Tasks,
+            MayChange = TaskAccess.MayChange,
             Processes = new EndedProcesses(),
             LogonTask = test.Name,
             UpdateTask = test.Name + "-update",
@@ -103,6 +105,24 @@ public sealed class UninstallWindowsTests : IDisposable
         Assert.False(Directory.Exists(_w.Paths.Data));
         Assert.Equal(before, Files());
         Assert.Contains($"its files stay in {target}", _w.Output.ToString(), StringComparison.Ordinal);
+    }
+
+    // the service was started by hand: only the list of processes shows it, and Windows names it by the folder behind the link
+    [Fact]
+    public async Task A_service_without_its_task_behind_a_junction()
+    {
+        _w.Installed();
+        string target = Path.Combine(_w.Root, "moved");
+        Directory.Move(_w.Paths.Data, target);
+        Junction(_w.Paths.Data, target);
+        _w.Tasks.Delete(UninstallTestWorld.LogonTaskName);
+        _w.Processes.Running.Clear();
+        _w.Processes.Running.Add(new FolderProcess(7, Path.Combine(target, "bin", InstallPaths.ServiceExeName)));
+
+        Assert.Equal(0, await _w.RunAsync());
+
+        Assert.Empty(_w.Processes.Running);
+        Assert.Contains("normal on 18940", _w.Calls);
     }
 
     /// <summary>.NET makes symbolic links only, which need a right a user has not got.</summary>

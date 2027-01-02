@@ -62,10 +62,13 @@ public sealed class InstallCutTests
         Assert.All(await RecoverAllAsync(images, InstallMode.Repair), v => Assert.Equal("v1", v));
     }
 
-    [Fact]
-    public async Task FirstInstall_CutBeforeAnyStep_NextInstallationWorks()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]   // the run is removing what did not answer when it is cut
+    public async Task FirstInstall_CutBeforeAnyStep_NextInstallationWorks(bool healthy)
     {
         using var world = new InstallWorld();
+        world.Healthy = () => healthy;
         world.PutRelease(2);
         var images = await CutEverywhereAsync(world, new InstallOptions());
         Assert.All(await RecoverAllAsync(images, InstallMode.Attended), v => Assert.Equal("v2", v));

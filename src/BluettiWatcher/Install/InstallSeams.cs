@@ -15,7 +15,10 @@ namespace BluettiWatcher.Install;
 /// <param name="WriteShortcuts">Writes the shortcuts to the page on a port, or only those that exist; a line for each that failed.</param>
 /// <param name="Answers">Whether the service answers on a port now.</param>
 /// <param name="VersionOf">The version an exe carries; null when it carries none or is not there.</param>
-/// <param name="SetAppsVersion">Puts the version into the Apps entry when there is one; null when done, else why not.</param>
+/// <param name="UpdateAppsEntry">Puts the version into the Apps entry, when there is one, and the exe beside its uninstaller; null when done, else why not.</param>
+/// <param name="MayChange">Whether this process may change a task with that access list.</param>
+/// <param name="SessionUser">The SID of the user signed in to this desktop; null when there is none.</param>
+/// <param name="RemoveShortcuts">Removes our shortcuts; returns each that could not be deleted, with the reason.</param>
 internal sealed record InstallSeams(
     IScheduledTasks Tasks,
     IFolderProcesses Processes,
@@ -28,18 +31,22 @@ internal sealed record InstallSeams(
     Func<int, bool, IReadOnlyList<string>> WriteShortcuts,
     Func<int, Task<bool>> Answers,
     Func<string, Version?> VersionOf,
-    Func<Version, string?> SetAppsVersion)
+    Func<Version, string, string?> UpdateAppsEntry,
+    Func<string, bool> MayChange,
+    Func<string?> SessionUser,
+    Func<IReadOnlyList<(string Path, string Why)>> RemoveShortcuts)
 {
     /// <summary>Windows itself, for the current user.</summary>
     public static InstallSeams OfUser()
     {
         var tasks = new WindowsScheduledTasks();
         var shortcuts = new WindowsShortcuts();
+        var files = new InstallFiles();
         return new InstallSeams(
             tasks,
             new WindowsFolderProcesses(),
             new WindowsPortOwner(),
-            new InstallFiles(),
+            files,
             TimeProvider.System,
             TaskAccess.FullControl,
             (task, userSid) => TaskAccess.Grant(tasks, task, userSid),
@@ -47,6 +54,9 @@ internal sealed record InstallSeams(
             (port, onlyExisting) => AppShortcuts.Write(shortcuts, port, onlyExisting),
             HealthProbe.AnswersAsync,
             ExeVersion.Of,
-            version => AppsEntry.SetVersion(AppsEntry.KeyPath, version));
+            (version, exe) => AppsEntry.Update(AppsEntry.KeyPath, version, exe, files),
+            TaskAccess.MayChange,
+            Windows.SessionUser.Sid,
+            () => AppShortcuts.Remove(shortcuts));
     }
 }

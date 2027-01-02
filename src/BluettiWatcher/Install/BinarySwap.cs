@@ -28,6 +28,8 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
     private bool _swapped;
     /// <summary>What an ended run leaves the user with: the previous version in its place, or something that needs a hand.</summary>
     private bool _previousIsBack, _needsAHand;
+    /// <summary>A first installation that failed is gone again.</summary>
+    private bool _removed;
 
     private IScheduledTasks Tasks => seams.Tasks;
 
@@ -131,6 +133,7 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
             }
             string text = $"{why}; {await WayBackAsync(hadBin)}";
             if (fault == SwapFault.NoHealthAnswer && _previousIsBack) problem = InstallProblem.NoAnswer;
+            if (fault == SwapFault.NoHealthAnswer && _removed) problem = InstallProblem.NoAnswerRemoved;
             return Failure(fault, _needsAHand ? null : problem, text);
         }
         finally
@@ -192,7 +195,8 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
     /// <summary>After a failure: the previous version back in bin and the task as it has to be. Returns what runs now.</summary>
     private async Task<string> WayBackAsync(bool hadBin)
     {
-        bool hasTask = Tasks.Read(task) is not null;
+        bool hasTask = Ask(t => t is not null);
+        if (_swapped && !hadBin) return await TakeAwayAsync();
         string now, trouble = "";
         if (!_swapped) now = hadBin ? "nothing was swapped, the previous version stays" : "nothing was installed";
         else if (!Directory.Exists(paths.Previous)) now = "there is no previous version to put back, the new one stays";
@@ -222,6 +226,26 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
         return now + (hasTask && _mustEnable ? RestartTask(runnable) : "");
     }
 
+    /// <summary>A first installation that failed leaves no program: nobody has an entry in Windows Settings to remove it by.</summary>
+    private async Task<string> TakeAwayAsync()
+    {
+        try
+        {
+            Tasks.Delete(task);   // first: its triggers would start the program again
+            _holdsDisabled = _mustEnable = false;
+            seams.Files.DeleteFile(paths.DisabledTaskMarker);
+            await FreeBinAsync();
+            await DeleteAsync(paths.Bin);
+            _removed = true;
+            return "it was removed again, nothing is installed";
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _needsAHand = true;
+            return $"it could not be removed again ({FailureText.Of(e)}): run the installation again, or delete {paths.Bin}";
+        }
+    }
+
     private string RestartTask(bool runnable)
     {
         try
@@ -240,7 +264,7 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
 
     private async Task PutPreviousBackAsync(bool hasTask)
     {
-        if (Tasks.Read(task) is { Enabled: true }) DisableTask();
+        if (hasTask && Ask(t => t is { Enabled: true })) DisableTask();
         if (hasTask) Tasks.Stop(task);
         await FreeBinAsync();
         await DeleteAsync(_failed);
@@ -255,6 +279,17 @@ internal sealed class BinarySwap(InstallPaths paths, string task, InstallSeams s
     }
 
     // ---- the task
+
+    /// <summary>On the way back a read that fails must not keep the good version out: the task is then taken as there and enabled.</summary>
+    private bool Ask(Func<ScheduledTaskInfo?, bool> question)
+    {
+        try { return question(Tasks.Read(task)); }
+        catch (Win32Exception e)
+        {
+            log($"the task '{task}' could not be read ({FailureText.Of(e)}); it is taken as there and enabled");
+            return true;
+        }
+    }
 
     private void DisableTask()
     {

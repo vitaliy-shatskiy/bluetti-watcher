@@ -512,8 +512,11 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("D:(A;;FA;;;S-1-5-32-544)", false)]        // the administrators, whom this process is not one of
     [InlineData("D:(D;;FA;;;S-1-5-21-1-2-3-1001)", false)]
     [InlineData("O:S-1-5-21-1-2-3-1001", false)]
+    [InlineData("D:(A;;0x1f019f;;;S-1-5-21-1-2-3-1001)", true)]   // as the installer takes it
+    [InlineData("D:(A;;FA;;;S-1-5-21-1-2-3-1001)(D;;0x10000;;;S-1-5-32-545)", false)]   // a deny, as the installer takes it
+    [InlineData("D:(A;IOOI;FA;;;S-1-5-21-1-2-3-1001)", false)]   // for what lies below, not for the task
     public void FullControl_IsReadFromTheAccessList(string sddl, bool full) =>
-        Assert.Equal(full, UpdateInstaller.HasFullControl(sddl, new HashSet<string>(["S-1-5-21-1-2-3-1001", "S-1-5-32-545"], StringComparer.Ordinal)));
+        Assert.Equal(full, BluettiWatcher.Install.Windows.TaskAccess.HasFullControl(sddl, new HashSet<string>(["S-1-5-21-1-2-3-1001", "S-1-5-32-545"], StringComparer.Ordinal)));
 
     [Fact]
     public async Task CannotInstall_PutRight_IsSeenWithinTheHour()

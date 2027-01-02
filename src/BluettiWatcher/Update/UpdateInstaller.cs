@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text.Json;
 using BluettiWatcher.Install;
 using BluettiWatcher.Install.Windows;
@@ -36,7 +34,6 @@ internal sealed class UpdateInstaller(StationConfig config, IProcessRunner runne
     /// <summary>The command flushes the unpacked release to disk before it registers the task.</summary>
     internal static readonly TimeSpan RegisterLimit = TimeSpan.FromMinutes(2);
     private const int MaxResult = 64 * 1024;
-    private const int AccessDenied = 5;   // ERROR_ACCESS_DENIED
 
     private readonly string _data = Path.GetFullPath(config.DataDir);
     private readonly IScheduledTasks _tasks = tasks ?? new WindowsScheduledTasks();
@@ -68,28 +65,6 @@ internal sealed class UpdateInstaller(StationConfig config, IProcessRunner runne
     internal static bool Same(string a, string b) =>
         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Whether an access list gives these accounts full control, as the installer gives it to the user. It is read, never
-    /// tried. Only the enabled groups of this process count, so an administrator's unelevated service is judged as a user.
-    /// </summary>
-    internal static bool HasFullControl(string sddl, IReadOnlySet<string> accounts)
-    {
-        const int fullControl = 0x1F01FF, genericAll = 0x10000000;
-        int mask = 0;
-        if (new RawSecurityDescriptor(sddl).DiscretionaryAcl is not { } list) return false;
-        foreach (var entry in list)
-        {
-            if (entry is CommonAce { AceType: AceType.AccessAllowed } allowed && accounts.Contains(allowed.SecurityIdentifier.Value)) mask |= allowed.AccessMask;
-        }
-        return (mask & fullControl) == fullControl || (mask & genericAll) != 0;
-    }
-
-    private static HashSet<string> MyAccounts()
-    {
-        using var me = WindowsIdentity.GetCurrent();
-        return [.. new IdentityReference?[] { me.User }.Concat(me.Groups ?? []).OfType<SecurityIdentifier>().Select(s => s.Value)];
-    }
-
     /// <summary>Why this installation cannot update itself, null = it can; <c>Known</c> false = the check itself gave no answer.</summary>
     public async Task<(bool Known, PageNote? Problem)> CheckAsync(CancellationToken ct)
     {
@@ -97,9 +72,9 @@ internal sealed class UpdateInstaller(StationConfig config, IProcessRunner runne
         try
         {
             // No task yet: the installer registers it.
-            if (await AskAsync(MainTask, ct) is not { } task || HasFullControl(task.Sddl, MyAccounts())) return (true, null);
+            if (await AskAsync(MainTask, ct) is not { } task || TaskAccess.MayChange(task.Sddl)) return (true, null);
         }
-        catch (Win32Exception e) when (e.NativeErrorCode == AccessDenied) { _ = e; /* it may not even be read */ }
+        catch (Win32Exception e) when (TaskAccess.IsAccessDenied(e)) { _ = e; /* it may not even be read */ }
         catch (Exception e) when (NoAnswer(e))
         {
             log($"UPDATE - whether an update can be installed here is not known: {e.Message}");

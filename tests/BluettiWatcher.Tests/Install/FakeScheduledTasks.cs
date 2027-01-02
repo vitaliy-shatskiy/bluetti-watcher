@@ -14,7 +14,14 @@ internal sealed class FakeScheduledTasks : IScheduledTasks
 
     public void Put(string name, ScheduledTaskInfo task) => _tasks[name] = task;
 
-    public ScheduledTaskInfo? Read(string name) => _tasks.GetValueOrDefault(name);
+    /// <summary>Lets a test throw, or hang, at a read.</summary>
+    public Action? OnRead { get; set; }
+
+    public ScheduledTaskInfo? Read(string name)
+    {
+        OnRead?.Invoke();
+        return _tasks.GetValueOrDefault(name);
+    }
 
     public void Register(string name, string xml, string sddl)
     {

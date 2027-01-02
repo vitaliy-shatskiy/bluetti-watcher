@@ -13,7 +13,9 @@ internal sealed class InstallWorld : IDisposable
 {
     public const string Task = "BluettiWatcher";   // of the scheduler in memory
     public const string UserSid = "S-1-5-21-1-2-3-1001";
-    public const string AccessList = "D:full";
+    public static string AccessList { get; } = TaskAccess.FullControl(UserSid);
+    /// <summary>What a task registered from an elevated shell lets the user do: read and start it.</summary>
+    public const string ElevatedList = $"D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;{UserSid})";
     public const int Port = 18940;
 
     private readonly string _root = RealPath.Of(Directory.CreateTempSubdirectory("bluetti-install-test-").FullName);
@@ -39,7 +41,14 @@ internal sealed class InstallWorld : IDisposable
                 return System.Threading.Tasks.Task.FromResult(Healthy());
             },
             VersionOf,
-            version => Told($"apps {version}", null));
+            (version, exe) => Told($"apps {version} {In(Path.GetDirectoryName(exe)!)}", AppsProblem),   // an exe of ours lies in a folder
+            sddl => TaskAccess.HasFullControl(sddl, Accounts),
+            () => SessionUser,
+            () =>
+            {
+                Step("no shortcuts");
+                return [];
+            });
         Tasks.Before = call => Step(call.Split(' ')[0]);
         Directory.CreateDirectory(Paths.Data);
     }
@@ -57,6 +66,11 @@ internal sealed class InstallWorld : IDisposable
     public Func<bool> Healthy { get; set; } = () => true;
     public string? GrantProblem { get; set; }
     public string? WakeProblem { get; set; }
+    public string? AppsProblem { get; set; }
+    /// <summary>Who is signed in to the desktop; null = nobody.</summary>
+    public string? SessionUser { get; set; } = UserSid;
+    /// <summary>The user of this process and its groups that count.</summary>
+    public HashSet<string> Accounts { get; } = new([UserSid], StringComparer.Ordinal);
     public IReadOnlyList<string> ShortcutProblems { get; set; } = [];
 
     /// <summary>Called before each step; it may throw, which refuses the step.</summary>
@@ -101,8 +115,8 @@ internal sealed class InstallWorld : IDisposable
         File.WriteAllText(Path.Combine(scripts, "power-mode.ps1"), $"# v{version}");
     }
 
-    public void PutTask(bool enabled = true, int port = Port) =>
-        Tasks.Put(Task, new ScheduledTaskInfo(LogonTask.Xml(Paths, port, UserSid, DateTimeOffset.UnixEpoch), AccessList, enabled ? ScheduledTaskState.Running : ScheduledTaskState.Disabled, enabled));
+    public void PutTask(bool enabled = true, int port = Port, string? accessList = null) =>
+        Tasks.Put(Task, new ScheduledTaskInfo(LogonTask.Xml(Paths, port, UserSid, DateTimeOffset.UnixEpoch), accessList ?? AccessList, enabled ? ScheduledTaskState.Running : ScheduledTaskState.Disabled, enabled));
 
     /// <summary>Version 1 installed and running, with the files a user has; the release holds version 2.</summary>
     public static InstallWorld Upgrade()

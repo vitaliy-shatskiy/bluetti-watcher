@@ -4,6 +4,9 @@ namespace BluettiWatcher.Install;
 internal static class InstallRun
 {
     /// <summary>Installs the release the running exe lies in for the user it runs as, elevated or not.</summary>
-    public static Task<int> RunAsync(InstallOptions options, TextWriter output, TextWriter error) =>
-        new Installer(InstallTarget.OfUser(), InstallSeams.OfUser(), options, output, error).RunAsync();
+    public static Task<int> RunAsync(InstallOptions options, TextWriter output, TextWriter error)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return TimeLimit.RunAsync(() => new Installer(InstallTarget.OfUser(), InstallSeams.OfUser(), options, output, error).RunAsync(), options.Limit, TimeProvider.System, error);
+    }
 }

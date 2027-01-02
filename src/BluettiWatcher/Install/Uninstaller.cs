@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using BluettiWatcher.Install.Windows;
 using BluettiWatcher.Modes;
+using BluettiWatcher.Update;
 
 namespace BluettiWatcher.Install;
 
@@ -21,11 +22,15 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
 
     private readonly InstallPaths _paths = world.Paths;
     private readonly List<InstallProblem> _problems = [];
+    /// <summary>The tasks that are not ours and are named already.</summary>
+    private readonly HashSet<string> _foreign = new(StringComparer.Ordinal);
 
     public async Task<int> RunAsync(UninstallOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (Refusal(options) is { } refused) return await CouldNotRunAsync(InstallProblem.Failed(refused));
+        if (world.SessionUser() is { } user && !string.Equals(user, world.UserSid, StringComparison.Ordinal)) return await CouldNotRunAsync(InstallProblem.OtherUser);
+        if (!options.WakeOnly && IsLocked()) return await CouldNotRunAsync(InstallProblem.NeedsAdmin);
         bool lockWasThere = File.Exists(_paths.LockFile);
         using var held = TakeLock(out var locked);
         if (locked is not null) return await CouldNotRunAsync(locked);
@@ -35,6 +40,9 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
         bool linkGoes = options.DeleteData && UninstallFiles.IsLink(_paths.Data);
         await RemoveUpdateTaskAsync(ct);
         await StopServiceAsync(config, options, ct);
+        // Once more, as the service lived on until now: it may have handed an update over, and that would install the program again.
+        await EndProcessesAsync(UpdateFolder, ct);
+        await RemoveUpdateTaskAsync(ct);
         RemoveOtherTasks(config);
         await DeleteAsync(world.RemoveShortcuts, ct);
         if (!linkGoes) await DeleteProgramAsync(ct);
@@ -60,17 +68,22 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
     /// <summary>Why nothing may be deleted; null = the paths are the program's own and this run lies outside them, when it deletes any.</summary>
     private string? Refusal(UninstallOptions options)
     {
-        if (!Path.IsPathFullyQualified(world.Home) || !Path.IsPathFullyQualified(_paths.Data) || !Same(_paths.Data, Path.Combine(world.Home, UninstallWorld.DataFolderName)))
+        if (!Path.IsPathFullyQualified(world.Home) || !Path.IsPathFullyQualified(_paths.Data) || !UpdateInstaller.Same(_paths.Data, Path.Combine(world.Home, UninstallWorld.DataFolderName)))
             return $"'{_paths.Data}' is not the program's own folder. Nothing was deleted.";
         if (!Path.IsPathFullyQualified(world.FlagFolder) || !string.Equals(Path.GetFileName(Path.GetFullPath(world.FlagFolder)), UninstallWorld.FlagFolderName, StringComparison.OrdinalIgnoreCase))
             return $"'{world.FlagFolder}' is not the program's own folder. Nothing was deleted.";
-        return !options.WakeOnly && WindowsFolderProcesses.IsUnder(Path.GetFullPath(world.Process), _paths.Data)
+        return !options.WakeOnly && (WindowsFolderProcesses.IsUnder(Path.GetFullPath(world.Process), _paths.Data) || WindowsFolderProcesses.IsUnder(RealPath.Of(world.Process), RealPath.Of(_paths.Data)))
             ? "This exe lies in the folder it would delete. Copy it to another folder and run it there."
             : null;
     }
 
-    private static bool Same(string a, string b) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+    /// <summary>The logon task is ours and this process may not change it: the service could be neither stopped nor kept from starting again.</summary>
+    private bool IsLocked()
+    {
+        try { return world.Tasks.Read(world.LogonTask) is { } task && UninstallTask.Parse(task.Xml).RunsFrom(_paths.Bin) && !world.MayChange(task.Sddl); }
+        catch (Win32Exception e) when (TaskAccess.IsAccessDenied(e)) { return true; }
+        catch (Win32Exception) { return false; }   // the step that needs the task says so
+    }
 
     /// <summary>
     /// The lock of install, update and uninstall; <paramref name="problem"/> says why it could not be taken. Null without a
@@ -103,7 +116,7 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
             output.WriteLine($"{_paths.Config} could not be read, the default names are used: {FailureText.Of(e)}");
             config = new StationConfig();
         }
-        if (Same(config.DataDir, new StationConfig().DataDir)) config.DataDir = _paths.Data;
+        if (UpdateInstaller.Same(config.DataDir, new StationConfig().DataDir)) config.DataDir = _paths.Data;
         return config;
     }
 
@@ -127,7 +140,7 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
             if (world.Tasks.Read(name) is not { } info) return;
             var task = UninstallTask.Parse(info.Xml);
             if (isOurs(task, info.Xml)) ours = task;
-            else output.WriteLine($"The task '{name}' is not one of Bluetti Watcher; it was left as it is.");
+            else if (_foreign.Add(name)) output.WriteLine($"The task '{name}' is not one of Bluetti Watcher; it was left as it is.");
         }, InstallProblem.TaskRefused);
         return ours;
     }
@@ -160,7 +173,7 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
     private bool IsRunning(bool hasTask)
     {
         bool runs = false;
-        Try(() => runs = world.Processes.List(_paths.Bin).Count > 0 || (hasTask && world.Tasks.Read(world.LogonTask)?.State == ScheduledTaskState.Running));
+        Try(() => runs = world.Processes.List(RealPath.Of(_paths.Bin)).Count > 0 || (hasTask && world.Tasks.Read(world.LogonTask)?.State == ScheduledTaskState.Running));
         return runs;
     }
 
@@ -192,6 +205,7 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
 
     private async Task<bool> EndProcessesAsync(string folder, CancellationToken ct)
     {
+        folder = RealPath.Of(folder);   // the data folder can be a link: Windows names a process by the folder behind it
         IReadOnlyList<FolderProcess> left = [];
         for (int looks = ExitLooks; ; looks--)
         {
@@ -235,14 +249,14 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
     private async Task DeleteDataAsync(StationConfig config, bool linkGoes, CancellationToken ct)
     {
         // config.json may name any folder of the PC: what lies outside the program's own one is never deleted.
-        if (!Same(config.DataDir, _paths.Data)) Problem(InstallProblem.Failed($"{config.DataDir} was kept: config.json puts the data there, outside the program's own folder. Delete it yourself."));
+        if (!UpdateInstaller.Same(config.DataDir, _paths.Data)) Problem(InstallProblem.Failed($"{config.DataDir} was kept: config.json puts the data there, outside the program's own folder. Delete it yourself."));
         if (!WindowsFolderProcesses.IsUnder(Path.GetFullPath(config.CloudTokenFile), _paths.Data) && File.Exists(config.CloudTokenFile))
             Problem(InstallProblem.Failed($"{config.CloudTokenFile} was kept: config.json puts the cloud sign-in there, outside the program's own folder. Delete it yourself."));
 
         await DeleteAsync([world.FlagFolder], ct);
         if (linkGoes || !Directory.Exists(_paths.Data)) return;
         IReadOnlyList<string> entries = [];
-        Try(() => entries = [.. Directory.GetFileSystemEntries(_paths.Data).Where(e => !Same(e, _paths.LockFile))]);
+        Try(() => entries = [.. Directory.GetFileSystemEntries(_paths.Data).Where(e => !UpdateInstaller.Same(e, _paths.LockFile))]);
         await DeleteAsync(entries, ct);
     }
 

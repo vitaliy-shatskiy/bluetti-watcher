@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Security.AccessControl;
 using System.Text.RegularExpressions;
 
 namespace BluettiWatcher.Install.Windows;
@@ -7,7 +8,7 @@ namespace BluettiWatcher.Install.Windows;
 /// <summary>The access list of the logon task and of the wake task: Administrators, SYSTEM and the user, full control.</summary>
 internal static partial class TaskAccess
 {
-    private const int AccessDenied = 5;
+    private const int AccessDenied = 5;   // ERROR_ACCESS_DENIED
     private const string InheritOnly = "IO";
 
     private const long GenericAll = 0x10000000;
@@ -19,6 +20,39 @@ internal static partial class TaskAccess
 
     /// <summary>The list to register a task with.</summary>
     public static string FullControl(string userSid) => $"D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;{userSid})";
+
+    /// <summary>The one rule for "full control" of a task, over the rights an account has.</summary>
+    private static bool IsFull(long mask) => (mask & GenericAll) != 0 || (mask & AllRights) == AllRights;
+
+    /// <summary>
+    /// Whether an access list gives these accounts together full control; it is read, never tried. A deny entry for one of
+    /// them is no full control, whatever it denies.
+    /// </summary>
+    public static bool HasFullControl(string sddl, IReadOnlySet<string> accounts)
+    {
+        ArgumentNullException.ThrowIfNull(accounts);
+        if (new RawSecurityDescriptor(sddl).DiscretionaryAcl is not { } list) return false;
+        long mask = 0;
+        foreach (var entry in list.OfType<CommonAce>())
+        {
+            if (!accounts.Contains(entry.SecurityIdentifier.Value) || entry.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue;
+            if (entry.AceQualifier == AceQualifier.AccessDenied) return false;
+            if (entry.AceQualifier == AceQualifier.AccessAllowed) mask |= unchecked((uint)entry.AccessMask);
+        }
+        return IsFull(mask);
+    }
+
+    /// <summary>
+    /// Whether this process may change a task with that access list. A task registered from an elevated process lets the user
+    /// only read and start it; an administrator's elevated process may change it.
+    /// </summary>
+    public static bool MayChange(string sddl) => HasFullControl(sddl, CurrentUser.Accounts());
+
+    public static bool IsAccessDenied(Win32Exception e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        return e.NativeErrorCode == AccessDenied;
+    }
 
     /// <summary>Null when the list read back gives those three full control and others reading at most; else why not.</summary>
     /// <remarks>
@@ -54,7 +88,7 @@ internal static partial class TaskAccess
     }
 
     /// <summary>A failed call on a task in words; access denied carries what the user can do about it.</summary>
-    public static string Why(Exception e, string name) => e is Win32Exception { NativeErrorCode: AccessDenied }
+    public static string Why(Exception e, string name) => e is Win32Exception refused && IsAccessDenied(refused)
         ? $"{e.Message}: the task was created with administrator rights. Delete '{name}' in Windows' Task Scheduler, opened as administrator, then install Bluetti Watcher again"
         : e.Message;
 
@@ -66,8 +100,7 @@ internal static partial class TaskAccess
         if (Pairs(flagText) is not { } flags || flags.Any(f => f is not ("ID" or InheritOnly or "CI" or "OI" or "NP"))) return $"flags {flagText}";
         if (MaskOf(rights) is not { } mask) return $"rights {rights}";
         if (OwnerOf(account, userSid) is not { } who) return (mask & ~ReadOnly) == 0 ? null : $"{account} may {rights}";
-        bool isFull = (mask & GenericAll) != 0 || (mask & AllRights) == AllRights;
-        if (isFull && !flags.Contains(InheritOnly)) full.Add(who);
+        if (IsFull(mask) && !flags.Contains(InheritOnly)) full.Add(who);
         return null;
     }
 
