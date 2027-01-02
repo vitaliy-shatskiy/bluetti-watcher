@@ -103,7 +103,7 @@ public sealed class CliTests
 
         public async Task<Run> Execute(params string[] args)
         {
-            Outcome = await Cli.ExecuteAsync(args, Out, Err, cfg => { Logins++; LoginConfig = cfg; return Task.FromResult(0); });
+            Outcome = await Cli.ExecuteAsync(args, Out, Err, Install.NoSetup.Commands, cfg => { Logins++; LoginConfig = cfg; return Task.FromResult(0); });
             return this;
         }
     }
