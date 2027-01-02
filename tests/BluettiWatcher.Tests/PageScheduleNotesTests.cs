@@ -28,6 +28,21 @@ public sealed partial class PageI18nTests
         Assert.Equal(JsonSerializer.Serialize(new[] { text }), JsonSerializer.Serialize(doc.RootElement[1]));
     }
 
+    /// <summary>Where the schedule's time came from asks for nothing, so the card leaves it out; a note beside it stays.</summary>
+    [Fact]
+    public void Show_UpdateTimeUnreadable_IsNoNoteAndHidesNoOther()
+    {
+        string test = NoRecentReading + """
+            const quiet = { code: 'dtek-update-unreadable', text: 'unreadable', args: [] }, loud = { code: 'dtek-site-blocked', text: 'blocked', args: [] }, out = [];
+            for (const notes of [[quiet], [quiet, loud]]) {
+              lastNow.dtekWatcher = { state: 'none', windows: [], queues: [], queue: null, today: '', tomorrow: '', notes, note: notes.map((n) => n.text).join('; ') };
+              show(); out.push($('dtekNote').textContent === (notes.length > 1 ? t('n_dtek_site_blocked') : ''));
+            }
+            console.log(JSON.stringify(out));
+            """;
+        Assert.Equal("[true,true]", RunScript(WholePage(Page(), test)));
+    }
+
     /// <summary>Every code the update can send, a new one of UpdateCodes among them.</summary>
     public static TheoryData<string> UpdateProblems() =>
     [

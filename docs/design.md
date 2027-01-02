@@ -514,7 +514,7 @@ shows the next outage, the expected return and whether the battery lasts. The ho
     confirmation (its collection or `checkedAt`). While `emergency` is `true` or `null`, or the schedule is stale, the plan
     gives no `return`, so rules 11 and 32 answer unknown and null; an emergency is never `overdue`.
     The plan itself (`windows`, `nextStart`, `plannedReturn`) is still
-    told, and the page shows it dimmed as the last schedule, with a link to the distributor's page (`siteUrl`). The
+    told, and the page keeps it in the grid under a chip that it is not in force, with a link to the distributor's page (`siteUrl`). The
     collector cannot read that page while it shows no schedule, so an emergency may reach the dataset late or not at all:
     the schedule is then stale. The `cutWithin` rule (§12) goes on reading the plan.
 

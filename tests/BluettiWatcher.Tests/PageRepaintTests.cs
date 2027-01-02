@@ -47,6 +47,21 @@ public sealed partial class PageI18nTests
         Assert.Equal("""{"rebuilt":true,"focused":1}""", RunScript(WholePage(Page(), test)));
     }
 
+    [Theory]
+    [InlineData(true, """["[data-day=\"tomorrow\"]:not([disabled])","focused tomorrow"]""")]
+    [InlineData(false, """["[data-day=\"tomorrow\"]:not([disabled])","[data-day=\"today\"]","focused today"]""")]   // tomorrow's button is off since midnight
+    public void Show_DayButtonFocused_TheKeyboardStaysOnTheDayButtons(bool open, string expected)
+    {
+        string test = NoRecentReading + $$"""
+            const said = [], button = (name) => ({ focus() { said.push('focused ' + name); } });
+            document.activeElement = { dataset: { day: 'tomorrow' } };
+            $('dtekTabs').querySelector = (s) => { said.push(s); return s.includes('tomorrow') ? ({{(open ? "true" : "false")}} ? button('tomorrow') : null) : button('today'); };
+            show();
+            console.log(JSON.stringify(said));
+            """;
+        Assert.Equal(expected, RunScript(WholePage(Page(), test)));
+    }
+
     [Fact]
     public void Chart_RepaintUnderTheKeyboardTip_TheTipSaysTheRepaintedPoint()
     {

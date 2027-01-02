@@ -18,8 +18,10 @@ public sealed class PageCompactOutageTests
             const w = Object.assign(W(), { queue: null, queues: ['GPV1.1', 'GPV4.1'], windows: [
               { queue: 'GPV1.1', today: '10:00-14:00, 22:00-00:00', tomorrow: 'no cuts', intervals: [iv(27, '10:00', '14:00'), { start: '2026-11-27T22:00:00+02:00', end: '2026-11-28T00:00:00+02:00', queues: ['GPV1.1'] }] },
               { queue: 'GPV4.1', today: '06:00-09:00', tomorrow: '', intervals: [iv(27, '06:00', '09:00', 'GPV4.1')] }] });
-            const o = paint(w, null), one = paint(W(), null), next = paint(w, null, null, 'tomorrow'), stuck = paint(W(), null, null, 'tomorrow');
-            console.log(JSON.stringify({ list: o.dtekBody.html, grid: o.dtekGrid.html, single: one.dtekBody.html, singleGrid: one.dtekGrid.html, next: next.dtekTabs.html, stuck: stuck.dtekTabs.html, tomorrow: next.dtekGrid.html, today: stuck.dtekGrid.html }));
+            const o = paint(w, null), one = paint(W(), null), next = paint(w, null, null, '28.11.2026'), stuck = paint(W(), null, null, '28.11.2026');
+            // picked yesterday: that date is today now, and the grid stays on today though tomorrow is known
+            const rolled = paint(w, null, null, '27.11.2026');
+            console.log(JSON.stringify({ list: o.dtekBody.html, grid: o.dtekGrid.html, single: one.dtekBody.html, singleGrid: one.dtekGrid.html, next: next.dtekTabs.html, stuck: stuck.dtekTabs.html, tomorrow: next.dtekGrid.html, today: stuck.dtekGrid.html, rolled: rolled.dtekTabs.html }));
             """);
         string html = r.GetProperty("list").GetString()!, single = r.GetProperty("single").GetString()!;
         // per queue, today then tomorrow, times only; a window to midnight ends at 24:00
@@ -44,6 +46,7 @@ public sealed class PageCompactOutageTests
         Assert.Equal(2, singleGrid.Split("class=\"dgrid\"").Length);
         Assert.DoesNotContain("queue 1.1", singleGrid, StringComparison.Ordinal);
         Assert.Contains("dtekCutsToday", single, StringComparison.Ordinal);
+        Assert.Contains("data-day=\"today\" aria-pressed=\"true\">", r.GetProperty("rolled").GetString()!, StringComparison.Ordinal);
         // tomorrow opens when the schedule holds it; without it the button is off and the grid stays on today
         Assert.Contains("data-day=\"tomorrow\" aria-pressed=\"true\">", r.GetProperty("next").GetString()!, StringComparison.Ordinal);
         Assert.Contains("data-day=\"today\" aria-pressed=\"true\">", r.GetProperty("stuck").GetString()!, StringComparison.Ordinal);

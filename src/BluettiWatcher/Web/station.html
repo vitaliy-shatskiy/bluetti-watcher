@@ -108,7 +108,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
 .dgrid .c.now{outline:2px solid var(--text);outline-offset:2px}
 .dgrid .c.now.off{animation:glow 2s ease-in-out infinite}
 .dlegend{display:flex;gap:6px 18px;flex-wrap:wrap;margin-top:12px;color:var(--dim);font-size:12px}.dlegend b{display:inline-block;width:16px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:6px}.dsite{float:right;margin-top:14px;font-size:12px;color:var(--accent)}
-#dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}#dtekBody .rowbar{align-items:baseline}#dtekNote:empty{display:none}.ts{display:flex;flex-wrap:wrap;gap:2px 16px;font-variant-numeric:tabular-nums}
+.note a{color:var(--accent)}#dtekMore{margin-top:14px}#dtekMore[open] summary{margin-bottom:8px}#dtekBody .rowbar{align-items:baseline}#dtekNote:empty{display:none}.ts{display:flex;flex-wrap:wrap;gap:2px 16px;font-variant-numeric:tabular-nums}
 
 .rfm{font-size:12px;color:var(--dim);margin-right:10px}.rfm.ok{color:var(--ok)}.rfm.bad{color:var(--bad)}.rfm:empty{margin:0}
 .ib{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;margin-left:6px;border-radius:6px;color:var(--dim)}.ib:hover{background:var(--raised);color:var(--text)}.ib:focus-visible{outline:2px solid var(--accent)}.ib:disabled{cursor:default}.ib svg{width:16px;height:16px}.ib[aria-busy="true"] svg{animation:spin 1s linear infinite}
@@ -793,7 +793,6 @@ en: {
   schedule: "Schedule",
   scheduleLine: "DTEK update {u}, checked {c}",
   scheduleChecked: "checked {c}",
-  none: "none",
   sources: "Sources",
   sourcesLine: "schedule file {d}, site {s}",
   nextOutage: "Next planned outage",
@@ -1482,7 +1481,6 @@ uk: {
   schedule: "Графік",
   scheduleLine: "оновлення ДТЕК {u}, перевірено {c}",
   scheduleChecked: "перевірено {c}",
-  none: "немає",
   sources: "Джерела",
   sourcesLine: "файл графіка {d}, сайт {s}",
   nextOutage: "Найближче відключення",
@@ -2181,14 +2179,14 @@ function kyivOffsetDiffers(ms) {
 
 // What the station saw in each minute of today up to now: 'on' (mains), 'off' (battery) or 'nd' (no accepted reading within 10 minutes,
 // or one that cannot tell mains).
-// `day0` = the start of today's first minute in ms. A reading holds until the next one, or for one minute before a longer silence.
-function factMinutes(rows, day0, upto) {
-  const m = new Array(Math.max(0, upto)).fill('nd'), gap = 10 * 60000, end = day0 + upto * 60000, ok = rows.filter((r) => r.soc !== null);
+// `minuteAt(ms)` = a moment's minute on today's wall clock (0 before today), so a day of 23 or 25 hours draws right. A reading holds
+// until the next one, or for one minute before a longer silence.
+function factMinutes(rows, minuteAt, upto) {
+  const m = new Array(Math.max(0, upto)).fill('nd'), gap = 10 * 60000, ok = rows.filter((r) => r.soc !== null);
   for (let i = 0; i < ok.length; i++) {
     const at = Date.parse(ok[i].at), next = i + 1 < ok.length ? Date.parse(ok[i + 1].at) : Date.now();
-    if (next <= day0 || at >= end) continue;
     const to = next - at <= gap ? next : at + 60000, st = ok[i].mains == null ? 'nd' : ok[i].mains ? 'on' : 'off';
-    for (let k = Math.max(0, Math.floor((at - day0) / 60000)); k < Math.min(upto, Math.ceil((to - day0) / 60000)); k++) m[k] = st;
+    for (let k = minuteAt(at), till = Math.min(upto, minuteAt(to + 59999)); k < till; k++) m[k] = st;
   }
   return m;
 }
@@ -2274,7 +2272,7 @@ function renderDtek(w, th, mainsOn, hist) {
   const off = (title, sub) => `<div class="dban off"><b>${icoOff}${t(title)}</b>${sub ? `<span>${t(sub)}</span>` : ''}</div>`;
   const inCut = mainsOn === false || (w.overdue && mainsOn !== true);   // overdue = the service counts a cut as running
   const batteryTo = doubtful && inCut && !w.return && w.batteryUntil;
-  const unknown = w.return || batteryTo ? '' : 'dtekReturnUnknown';   // the site itself may have given the end of the running outage
+  const unknown = w.return ? '' : 'dtekReturnUnknown';   // the site itself may have given the end of the running outage
   const unsure = emergency ? off('dtekEmergency', mainsOn === false ? unknown : mainsOn === true ? 'dtekEmergencyOn' : '')
     : !doubtful || queueInBanner ? ''
     : inCut ? off('dtekNoPower', unknown) : offNow && mainsOn !== true ? off('dtekBannerOff', unknown)
@@ -2289,7 +2287,8 @@ function renderDtek(w, th, mainsOn, hist) {
   // at the right end of an outage banner: the charge expected at the return, or until when the battery lasts
   const side = fcAt ? `<span class="dside ${w.batteryLasts === 'yes' ? 'ok' : 'bad'}">${w.batteryLasts === 'yes' ? t('forecastLasts', { at: at(fcAt), p: Number(w.socAtReturn) }) : t('forecastNotLasts', { at: at(fcAt) })}</span>`
     : unsure && batteryTo ? `<span class="dside">${t('dtekBatteryTo', { at: at(w.batteryUntil) })}</span>` : '';
-  $('dtekPill').innerHTML = side ? banner.replace(/<\/div>$/, `${side}</div>`) : banner;  const ymd = (day) => day.split('.').reverse().join('');
+  $('dtekPill').innerHTML = side ? banner.replace(/<\/div>$/, `${side}</div>`) : banner;
+  const ymd = (day) => day.split('.').reverse().join('');
   const minOf = (iso, day) => { const d = ymd(kyivDmy(iso)), k = ymd(day); if (d < k) return 0; if (d > k) return 1440; const [h, m] = kyivHm(iso).split(':').map(Number); return h * 60 + m; };
   const spansOf = (q, day) => (q.intervals || []).map((i) => [minOf(i.start, day), minOf(i.end, day)]).filter(([a, b]) => b > a);
   // the hours a day's text calls possible or unknown: the intervals hold the outages alone
@@ -2297,22 +2296,24 @@ function renderDtek(w, th, mainsOn, hist) {
   const clock = (k) => (k >= 1440 ? '24:00' : `${pad(Math.floor(k / 60))}:${pad(k % 60)}`);
   // what the station saw today up to now, a state per minute, and its stretches of one state
   const kyivNow = new Date(nowMs).toISOString(), nowDay = kyivDmy(kyivNow), nowMin = minOf(kyivNow, nowDay);
-  const fact = w.today === nowDay && nowMin > 0 && hist && hist.length ? factMinutes(hist, nowMs - nowMs % 60000 - nowMin * 60000, nowMin) : null;
+  const fact = w.today === nowDay && nowMin > 0 && hist && hist.length ? factMinutes(hist, (ms) => minOf(ms, nowDay), nowMin) : null;
   const word = { on: t('dtekWasOn'), off: t('dtekWasOff'), nd: t('noData'), possible: t('dtekMaybe'), unknown: t('noData') };
   const stretches = (from, to) => { const r = []; for (let k = from, j; k < to; k = j) { j = k; while (j < to && fact[j] === fact[k]) j++; r.push([k, j, fact[k]]); } return r; };
   // The grid: 24 hour cells in Kyiv time of the day picked. The plan fills a cell, what happened is the stripes over it; with no schedule
   // the stripes alone are left. Tomorrow opens once the schedule holds it.
   const plans = shown.length ? shown : [{ queue: w.queue || '', today: '', tomorrow: '', intervals: [] }];
-  const hasTomorrow = plans.some((q) => q.tomorrow), next = dtekDay === 'tomorrow' && hasTomorrow, day = next ? w.tomorrow : w.today;
+  const hasTomorrow = plans.some((q) => q.tomorrow), next = hasTomorrow && dtekDay === w.tomorrow, day = next ? w.tomorrow : w.today;
   const planned = plans.some((q) => (next ? q.tomorrow : q.today));
   const cell = (q, h) => {
     const a0 = h * 60, b0 = a0 + 60, text = next ? q.tomorrow : q.today, pc = (k) => `${((k - a0) / 0.6).toFixed(2)}%`;
     const cover = spansOf(q, day).map(([a, b]) => [Math.max(a, a0), Math.min(b, b0)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+    const marks = marksOf(text).map(([a, b, x]) => [Math.max(a, a0), Math.min(b, b0), x]).filter(([a, b]) => b > a);   // in the label only
     const full = cover.length === 1 && cover[0][0] === a0 && cover[0][1] === b0;
     const fill = text && cover.length && !full ? ` style="background:linear-gradient(90deg,${cover.map(([a, b]) => `transparent ${pc(a)},var(--offc) ${pc(a)} ${pc(b)},transparent ${pc(b)}`).join(',')}),var(--onc)"` : '';
     const past = fact && !next && a0 < nowMin ? stretches(a0, Math.min(b0, nowMin)) : [];
     const cls = ['c', text ? '' : 'nd', cover.length ? 'off' : '', day === nowDay && nowMin >= a0 && nowMin < b0 ? 'now' : ''].filter(Boolean).join(' ');
-    const tip = [`${clock(a0)}–${clock(b0)}`, ...(cover.length ? cover.map(([a, b]) => t('dtekFact', { a: clock(a), b: clock(b), w: t('legendPlanned') })) : text ? [t('dtekPowerOn')] : []),
+    const tip = [`${clock(a0)}–${clock(b0)}`, ...(cover.length ? cover.map(([a, b]) => t('dtekFact', { a: clock(a), b: clock(b), w: t('legendPlanned') })) : marks.length ? [] : [t(text ? 'dtekPowerOn' : 'noData')]),
+      ...marks.map(([a, b, x]) => t('dtekFact', { a: clock(a), b: clock(b), w: word[x] })),
       ...past.map(([a, b, x]) => t('dtekFact', { a: clock(a), b: clock(b), w: word[x] }))].map(esc).join('&#10;');
     // every stretch spans the whole cell and is clipped to its minutes, so the stripes run on across stretches
     const over = past.map(([a, b, x]) => `<i class="fact ${x}" style="clip-path:inset(0 ${((b0 - b) / 0.6).toFixed(2)}% 0 ${pc(a)})"></i>`).join('');
@@ -2324,8 +2325,8 @@ function renderDtek(w, th, mainsOn, hist) {
   // a queue the schedule does not hold: one line naming it, unless the banner says it; its cells keep what happened
   const title = (q) => (missing.includes(q) ? (queueInBanner ? '' : notHeld(q)) : plans.length > 1 ? `${t('queue')} ${esc(qd(q.queue))}` : '');
   $('dtekTabs').innerHTML = `<div class="seg">${tab('today', t('dtekTodayDay'), true)}${tab('tomorrow', t('dtekTomorrowDay'), hasTomorrow)}</div>`;
-  $('dtekTabs').onclick = (e) => { const b = e.target.closest('[data-day]'); if (b) { dtekDay = b.dataset.day; show(); } };
-  $('dtekGrid').innerHTML = ''    + plans.map((q) => `${title(q) && `<div class="dq" style="margin-bottom:6px">${title(q)}</div>`}<div class="dgrid">${Array.from({ length: 24 }, (_, h) => cell(q, h)).join('')}</div>`).join('')
+  $('dtekTabs').onclick = (e) => { const b = e.target.closest('[data-day]'); if (b) { dtekDay = b.dataset.day === 'tomorrow' ? w.tomorrow : ''; show(); } };
+  $('dtekGrid').innerHTML = plans.map((q) => `${title(q) && `<div class="dq" style="margin:10px 0 6px">${title(q)}</div>`}<div class="dgrid">${Array.from({ length: 24 }, (_, h) => cell(q, h)).join('')}</div>`).join('')
     + `<div class="dlegend">${planned ? swatch('var(--offc)', t('legendPlanned')) : ''}`
     + `${fact && !next ? swatch(stripes('95,173,101,.9'), word.on) + swatch(stripes('219,92,92,.9'), word.off) + swatch(stripes('139,142,149,.4'), word.nd) : ''}${kyivTag ? `<span>${t('kyivTime')}</span>` : ''}</div>${link}`;
   // Details, first the days as times, every queue's: the outages, the hours called possible or unknown, which queue of a set an
@@ -2356,7 +2357,7 @@ function show() {
   // mains from the last reading, unknown when it is older than 10 minutes
   const last = lastRows && lastRows.length ? lastRows[lastRows.length - 1] : null, onDay = document.activeElement?.dataset?.day;
   renderDtek(lastNow.dtekWatcher, lastNow.thresholds, last && Date.now() - Date.parse(last.at) < 600000 ? last.mains ?? null : null, lastRows);
-  if (onDay) $('dtekTabs').querySelector(`[data-day="${onDay}"]`)?.focus({ preventScroll: true });   // the paint made the day buttons anew
+  if (onDay) ($('dtekTabs').querySelector(`[data-day="${onDay}"]:not([disabled])`) || $('dtekTabs').querySelector('[data-day="today"]'))?.focus({ preventScroll: true });   // the paint made the day buttons anew
   { const l = mpView && $('ms-hibernate-l'); if (l) l.textContent = mpHibText(); }   // painted before the answer that names the level
   { const w = lastNow.dtekWatcher, raw = w && noteDetails(w.notes, w.note); if (raw) $('dtekNote').append(mpCopyDetails(raw)); }
   setupPaint();   // a saved station's first reading closes the setup card
@@ -2562,7 +2563,7 @@ function paintPlanChip(D) {
   if (pc.hidden !== !plan) pc.hidden = !plan;
 }
 var ecoTimer = null; // the eco countdown's one-second tick, stopped while the page is hidden
-var dtekDay = 'today'; // the day the outage grid shows: today or tomorrow
+var dtekDay = ''; // the date picked by Tomorrow: after midnight that date is today, and the grid is back on today
 var introChart = true; // the chart draws its lines in on the first paint and on a range switch, not on the minute repaint
 var cutsOpen = false; // the power cuts table lists every cut the stored history holds, not the last eight
 var rangePicked = false; // a range button pressed on this page: the chart keeps that range even for a silent station

@@ -29,13 +29,13 @@ The release notes on GitHub are this file's section for the tag.
   itself without elevation. The task runs with the user's own rights, as before.
 - Two runs of `install.ps1 -Apply` at once: the second says so, changes nothing and exits 2.
 - The outage card shows its 24-hour grid at once, emergency outages and a missing schedule included: the cell is the plan,
-  the stripes over it are what really happened. The outage times as text moved
-  under Details, which no longer lists sources that work and other technical facts.
+  the stripes over it are what really happened, right on clock-change days too. The outage times as text moved under
+  Details, which no longer lists sources that work and other technical facts.
 
 ### Fixed
 
 - A stale schedule no longer promises when the power will be back or that the battery lasts until then: the card says the
-  time is not known, how long the battery lasts, and shows the old schedule dimmed.
+  time is not known and how long the battery lasts.
 - "Check now" no longer answers a green "Schedule checked" when the source has nothing newer than the stale schedule.
 
 ## [2.1.0] - 2026-12-29
