@@ -314,9 +314,27 @@ BluettiWatcher.exe --help | -h | /? | --version
 | `--uninstall --delete-data` | The settings and the history go too. |
 | `--uninstall --wake-only` | Removes the wake task alone. |
 
-  `--install` exits 0 installed, 1 a step failed, 2 could not run, 3 the new version did not answer, 4 a later step failed
-  (both with `--unattended` only), 5 a newer version is installed. `--uninstall` exits 0 removed, 1 something stayed, 2 nothing was changed. The
-  last line on standard error is then `[code] sentence`.
+  `--install` exits 0 installed, 1 not installed, 2 could not run, 3 the new version did not answer, 4 another step failed
+  after the swap (both with `--unattended` only), 5 a newer version is installed, 6 installed and running, but a later step
+  failed. `--uninstall` exits 0 removed, 1 something stayed, 2 nothing was changed. Both end by themselves, after 4 and 5
+  minutes. With any code but 0 the last line on standard error is `[code] sentence`:
+
+| Code | Means |
+|---|---|
+| `busy` | Another installation, update or removal is running. |
+| `port-taken` | Another program, named, listens on the port. |
+| `disk-full` | No room on the disk. |
+| `no-answer` | The new version did not answer. |
+| `file-held` | Another program holds a file, which is named. |
+| `task-refused` | Windows refused the scheduled task. |
+| `needs-admin` | The logon task was made by an administrator's shell: run Setup or `--install` once as administrator. |
+| `other-user` | Started under another account than the one signed in to Windows. |
+| `in-place` | The installed exe itself was started, not the one of a release. |
+| `downgrade` | A newer version is installed. |
+| `timed-out` | It took too long and was stopped. |
+| `warning` | Exit 6: the step that failed. |
+| `failed` | Anything else; the sentence says what. |
+
 - `--help` and `--version` print and exit 0, and win over every other word on the line.
 - A flag that takes a value refuses a missing value or one that starts with `--`; an unknown flag or word exits 2.
 - Exit codes: 0 stopped, printed or token saved; 1 the cloud login failed, or the broker refused; 2 could not run (bad

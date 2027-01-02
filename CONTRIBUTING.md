@@ -30,16 +30,17 @@ Get-ChildItem tools -Filter 'test-*.ps1' | ForEach-Object { pwsh -NoProfile -Fil
 | `dotnet test` | xUnit.net v3 on Microsoft.Testing.Platform. The solution goes through `--solution`, a project through `--project`. |
 | `PM_SWITCH_ENTRY=script` | The power-mode tests again, every call through `power-mode/*.ps1` ([power-mode README](power-mode/README.md#tests)). |
 | `tools/test-install.ps1` | `install.ps1` against temp data directories and a stand-in exe, and the admin broker's installation on fakes. |
-| `tools/test-release.ps1` | `tools/release.ps1` against throwaway repositories and a fake `gh`, and what `tools/package.ps1` refuses; offline. |
-| `tools/test-setup.ps1` | The built Setup.exe and zip: install, upgrade, downgrade, a taken port, uninstall. It installs for real, so it runs in CI only and refuses anywhere else. |
+| `tools/test-release.ps1` | `tools/release.ps1` against throwaway repositories and a fake `gh`, and what `tools/package.ps1` refuses, and the hand-over between the jobs of `release.yml`; offline. |
+| `tools/test-setup.ps1` | The built Setup.exe and zip: install, upgrade, a refused downgrade, a taken port, a cut installation, uninstall. It installs for real, so it runs in CI only and refuses anywhere else (exit 2). |
 | `tools/test-setup-script.ps1` | `installer/setup.iss`: its texts and its code; needs Inno Setup 6.7. |
 | `tools/test-update-sign.ps1` | `tools/update-sign.ps1` with throwaway keys: `update.json`, the key against `UpdateKeys.cs`, the zip's files against a commit; offline. |
 
 
 The pwsh tests exit 0 when every case passed, 1 when one failed, 2 when they could not run. No test touches the
 station, the installed service or its scheduled tasks; `WindowsScheduledTasksTests` registers tasks of its own,
-`BluettiWatcherTest-<guid>`, whose action only waits, and deletes them. CI (`.github/workflows/ci.yml`) runs all three lines on every
-push to main and every pull request, except changes to documentation only.
+`BluettiWatcherTest-<guid>`, whose action only waits, and deletes them. CI (`.github/workflows/ci.yml`) runs all three lines on
+every push to main and every pull request, except changes to documentation only. `test-setup.ps1` has a job of its own: on a
+pull request that changes a file of the installation, on a run by hand, and in `release.yml`.
 
 A subset:
 
@@ -93,7 +94,8 @@ names the station and the Windows version it was tried on.
 
 ## Releasing
 
-A release is the tag `vX.Y.Z` on main; `.github/workflows/release.yml` builds, packages, attests and publishes it.
+A release is the tag `vX.Y.Z` on main; `.github/workflows/release.yml` builds, packages and tests it in one job, then attests
+and publishes the files in a second one. Only that one may publish, and it runs no code of the repository.
 `tools/release.ps1` then signs its `update.json` on the maintainer's PC. Until that is uploaded, no installed service is
 offered the release ([design.md](docs/design.md#18-self-update)).
 

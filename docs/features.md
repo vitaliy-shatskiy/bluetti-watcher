@@ -62,13 +62,13 @@ Every visible text comes from the page's `I18N` table (EN and UK); the names bel
 
 | Feature | How a user reaches it | What proves it works | Notes |
 |---|---|---|---|
-| Setup: install, update, uninstall in windows | `bluetti-watcher-<version>-setup.exe`; Settings > Apps | `tools/test-setup.ps1` (CI, a real installation), `tools/test-setup-script.ps1`, `Install/SetupCommandLineTests.cs` (a sentence for every code) | English or Ukrainian, per user, no elevation |
+| Setup: install, update, uninstall in windows | `bluetti-watcher-<version>-setup.exe`; Settings > Apps | `tools/test-setup.ps1` (CI, a real installation), `tools/test-setup-script.ps1`, `Install/SetupCommandLineTests.cs` (a sentence for every code) | English or Ukrainian, per user, no elevation; a last step that failed is named on the last page |
 | Dry run | `BluettiWatcher.exe --install --dry-run` | `Install/InstallerTests.cs` | Exit 0 nothing in the way, 1 blocked, 5 a newer version is installed |
 | Install or upgrade (stage, shortcuts, swap, logon task, health wait) | `BluettiWatcher.exe --install` | `Install/InstallerTests.cs`, `Install/BinarySwapTests.cs`, `Install/InstallCutTests.cs` (a power loss at every step), `Install/InstallWholeTests.cs` | Failed health check puts `bin.old` back |
 | First config | No `config.json` yet | `Install/InstallerTests.cs`; `-Mac`, `-CapacityWh`: `tools/test-install.ps1` | An existing config is never changed |
 | Shortcuts with the app id (toasts) | The installation | `Install/AppShortcutsTests.cs`, `Install/WindowsShortcutsTests.cs`, `NoticeSenderTests.cs` | No shortcut: tray balloons instead of toasts |
 | Wake task | The installation; removed with `--uninstall --wake-only` | `Install/WakeTaskTests.cs`, `Install/TaskAccessTests.cs`, `Install/WakeTaskRealSchedulerTests.cs` | Registered disabled |
-| Uninstall | Settings > Apps, or `BluettiWatcher.exe --uninstall` | `Install/UninstallerTests.cs`, `Install/UninstallModesTests.cs`, `Install/UninstallWindowsTests.cs` | Settings and history stay unless `--delete-data` |
+| Uninstall | Settings > Apps, or `BluettiWatcher.exe --uninstall` | `Install/UninstallerTests.cs`, `Install/UninstallModesTests.cs`, `Install/UninstallWindowsTests.cs`, `tools/test-setup-script.ps1` | Settings and history stay unless `--delete-data`; Settings > Apps runs the copy of the exe beside the uninstaller, so a damaged installation goes too |
 | Unattended update and its repair after a power loss | The page's `Update`, or the automatic switch | `Update/UpdateSupervisorTests.cs`, `Update/UpdateCutTests.cs`, `Update/UpdateHandOverTests.cs` (from 2.2.0) | Output in `update.log`; the temporary task `BluettiWatcherUpdate` removes itself |
 | `install.ps1` | `pwsh -NoProfile -File install.ps1 -Apply` | `tools/test-install.ps1` | Passes its switches to the exe; a checkout is published first |
 | Admin broker | `install.ps1 -Broker -Apply`, elevated | `tools/test-install.ps1` (broker checks), `Modes/BrokerAdminLocationTests.cs` | Not elevated: service only, the elevated step named |

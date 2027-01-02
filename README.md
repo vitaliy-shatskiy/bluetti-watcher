@@ -271,13 +271,22 @@ compare `(Get-FileHash <file>).Hash` with the `.sha256` beside it. Then **More i
 </details>
 
 <details>
+<summary><b>Setup does not finish.</b></summary>
+
+It usually takes less than a minute, and the installation ends by itself after 4 minutes and says why. When Setup stands
+still for longer, an antivirus may be holding the program: answer its question if it asks one, or end `BluettiWatcher.exe`
+in the Task Manager. Then start Setup again; it also puts right an installation that was cut off.
+
+</details>
+
+<details>
 <summary><b>The page says that a new version cannot be installed from here.</b></summary>
 
 The line under the version names the reason; it is checked again within an hour.
 
-- **The program may not change its own task:** an older release registered the task from an elevated PowerShell. Extract the
-  zip of the new release, open a terminal as administrator in that folder and run `.\bin\BluettiWatcher.exe --install`
-  once; later updates work from the page.
+- **The program may not change its own task:** an older release registered the task from an elevated PowerShell. Download
+  Setup of the new version, right-click it, choose **Run as administrator** and install once; later updates work from the
+  page.
 - **PowerShell 7 is missing**, or **Windows does not allow scripts:** only version 2.2.0 needs them. Run Setup of the new
   version instead.
 - **An installation failed:** `update.log` in `%LOCALAPPDATA%\bluetti-watcher` holds the installer's output.
