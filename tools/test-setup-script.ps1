@@ -1,17 +1,19 @@
 <#
 test-setup-script.ps1 - installer/setup.iss and tools/build-setup.ps1 as real silent runs (the switches winget uses),
-around a stand-in BluettiWatcher.exe that records its arguments and answers as told. The Setup it compiles has an AppId,
-a name, a data folder and a task name of its own: it cannot meet an installed Bluetti Watcher. What it puts into the
-user's Apps list and Programs folder is removed at the end, also after a failure.
+around a stand-in BluettiWatcher.exe that records its arguments and answers as told. The Setup it compiles has the
+product's name, for the real length of every line, and an AppId, a program folder, a data folder and a task name of its
+own: it cannot meet an installed Bluetti Watcher. What it puts into the user's Apps list and Programs folder is removed
+at the end, also after a failure.
 
   pwsh -NoProfile -File tools/test-setup-script.ps1 [-Iscc <ISCC.exe>]
-  pwsh -NoProfile -File tools/test-setup-script.ps1 -Build <empty folder>   only compiles that Setup, to click through by hand
+  pwsh -NoProfile -File tools/test-setup-script.ps1 -Build <empty folder> [-Appearance light|dark]
+                                                            only compiles that Setup, to click through by hand
 
 By hand: set BW_STUB to <folder>\stub before starting it; answers.txt there holds lines "<arguments>|<exit code>|<error>".
 
 Exit: 0 every case passed · 1 a case failed · 2 did not run (no Inno Setup 6.7).
 #>
-param([string] $Iscc, [string] $Build)
+param([string] $Iscc, [string] $Build, [string] $Appearance = 'dynamic')
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version 3.0
@@ -64,9 +66,10 @@ static class Stub
 $builder = Join-Path $PSScriptRoot 'build-setup.ps1'
 $version = '9.8.7'
 $id = [guid]::NewGuid().ToString().ToUpperInvariant()
-$appName = "Bluetti Watcher Test $($id.Substring(0, 4))"
+$appName = 'Bluetti Watcher'
+$appFolder = "Bluetti Watcher Test $($id.Substring(0, 4))"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$id}_is1"
-$appDir = Join-Path $env:LOCALAPPDATA "Programs\$appName"
+$appDir = Join-Path $env:LOCALAPPDATA "Programs\$appFolder"
 $silent = '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 
 # The folder of a release around the stand-in, and the Setup compiled from it: its path.
@@ -80,7 +83,7 @@ function New-TestSetup([string] $Root) {
     if (-not (Test-Path -LiteralPath $csc)) { throw "no $csc" }
     $said = & $csc /nologo /target:exe "/out:$pkg\bin\BluettiWatcher.exe" "$Root\stub.cs" 2>&1
     if ($LASTEXITCODE -ne 0) { throw "the stand-in did not compile: $said" }
-    $define = "AppGuid=$id;AppName=$appName;DataDir=$Root\stub\data;TaskName=BluettiWatcherTest-$id;OpenWithExe"
+    $define = "AppGuid=$id;AppFolder=$appFolder;Appearance=$Appearance;DataDir=$Root\stub\data;TaskName=BluettiWatcherTest-$id;OpenWithExe"
     $said = & pwsh -NoProfile -NonInteractive -File $builder -Pkg $pkg -Version $version -Out $Root -Iscc $Iscc -Define $define
     if ($LASTEXITCODE -eq 2) { throw ($said -join "`n") }
     if ($LASTEXITCODE -ne 0) { $said | Write-Output; exit 1 }
@@ -111,6 +114,15 @@ function Read-Calls([switch] $Where) {
 
 function Set-Answer([string] $Line) { [IO.File]::WriteAllText("$env:BW_STUB\answers.txt", $Line) }
 
+# What a failed install tells the user, for the exe's last error line, from the log of a silent run; one line per line.
+function Read-Reason([string] $Language, [string] $Line) {
+    Set-Answer "--install --unattended|1|$Line"
+    $log = "$root\reason.log"
+    $null = Invoke-Silent $setup ($silent + "/LANG=$Language" + "/LOG=$log")
+    $text = [regex]::Match([IO.File]::ReadAllText($log), '(?s)PrepareToInstall failed: (.*?)\r?\n\d{4}-\d\d-\d\d ').Groups[1].Value
+    @($text -split '\r?\n' | ForEach-Object Trim | Where-Object { $_ }) -join ' / '
+}
+
 # The uninstaller ends a moment before its copy has removed the last file.
 function Wait-Gone([string] $Path) {
     for ($i = 0; $i -lt 50 -and (Test-Path -LiteralPath $Path); $i++) { Start-Sleep -Milliseconds 100 }
@@ -132,6 +144,16 @@ try {
     $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     Expect 'the .sha256 file' ([IO.File]::ReadAllText("$setup.sha256")) "$hash  bluetti-watcher-$version-setup.exe"
 
+    # No Ukrainian line may need Windows to wrap it: the longest that fits its place at every scaling, in characters.
+    $limits = [ordered]@{ '^(WelcomeLabel1|FinishedHeadingLabel)$' = 22; '^(NewerInstalled|DeleteData)$' = 32; '.' = 45 }
+    $texts = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'installer/setup.iss') | Where-Object { $_ -match '^uk\.(\w+)=(.+)$' } | ForEach-Object { , @($Matches[1], $Matches[2]) }
+    Expect 'Ukrainian texts found' ($texts.Count -gt 30) $true
+    foreach ($text in $texts) {
+        $limit = @($limits.GetEnumerator() | Where-Object { $text[0] -match $_.Key })[0].Value
+        $long = $text[1] -creplace '\[name\]|\{#AppName\}|%1', $appName -creplace '\{#Version\}', '10.20.30' -split '%n' | Where-Object Length -gt $limit
+        Expect "the lines of uk.$($text[0]), at most $limit" ($long -join ' / ') ''
+    }
+
     # Failures on a clean PC: an exit code, and nothing of ours left behind.
     Set-Answer '--install --unattended|1|the service did not answer'
     Expect 'a failed install: exit code' (Invoke-Silent $setup) 7
@@ -144,6 +166,26 @@ try {
     Expect 'a silent downgrade: exit code' (Invoke-Silent $setup) 7
     Expect 'a silent downgrade: never forced' (Read-Calls) '--install --unattended'
     Expect 'a silent downgrade: an entry' (Test-Path -LiteralPath $entry) $false
+
+    # Every code of the exe has a sentence of the wizard's own; a value after the colon stands below it, a long one broken.
+    $failedUk = 'Встановлення не завершено.'
+    $path = 'C:\Users\Someone With A Long Name\AppData\Local\bluetti-watcher\bin\BluettiWatcher.exe'
+    foreach ($case in @(
+            , @('uk', '[busy] another install is at work', "$failedUk / Зараз триває інше встановлення, оновлення / або видалення $appName. / Зачекайте хвилину й спробуйте ще раз.")
+            , @('uk', '[port-taken] port 18940 is taken by: nginx.exe', "$failedUk / Порт, потрібний $appName, / зайняла інша програма. / Закрийте її та спробуйте ще раз: / nginx.exe")
+            , @('uk', '[disk-full] no space left', "$failedUk / На диску недостатньо вільного місця. / Звільніть місце й спробуйте ще раз.")
+            , @('uk', '[no-answer] the new version did not start', "$failedUk / Нова версія не запустилася. / Якщо була інша версія, її повернуто. / Перезавантажте комп'ютер / і спробуйте ще раз.")
+            , @('uk', "[file-held] a file is held: $path", "$failedUk / Файл $appName використовує / інша програма. Закрийте її або / перезавантажте комп'ютер / і спробуйте ще раз: / C:\Users\Someone With A Long Name\AppData\Local\ / bluetti-watcher\bin\BluettiWatcher.exe")
+            , @('uk', '[file-held] a file is held', "$failedUk / Файл $appName використовує / інша програма. Закрийте її або / перезавантажте комп'ютер / і спробуйте ще раз.")
+            , @('uk', '[task-refused] access denied', "$failedUk / Windows не дозволила заплановане завдання / $appName. Попросіть адміністратора / дозволити такі завдання для вашого / облікового запису й спробуйте ще раз.")
+            , @('uk', '[in-place] started from bin', "$failedUk / Програму встановлення запущено з теки, / у якій установлено $appName. / Скопіюйте її файл в іншу теку, наприклад / «Завантаження», і запустіть звідти.")
+            , @('uk', '[downgrade] newer', "$failedUk / Уже встановлено новішу версію / $appName. Нічого не змінено.")
+            , @('uk', '[new-code] the moon is full', "$failedUk / Завадила неочікувана помилка. / Перезавантажте комп'ютер / і спробуйте ще раз. / Подробиці: / [new-code] the moon is full")
+            , @('en', 'COULD NOT RUN: no code at all', 'The installation did not finish. / An unexpected error stopped it. / Restart the computer, then try again. / Details: / no code at all')
+            , @('en', '[port-taken] port 18940 is taken by: nginx.exe', "The installation did not finish. / Another program uses the port that $appName needs. / Close that program, then try again: / nginx.exe"))) {
+        Expect "the reason, $($case[0]), $($case[1])" (Read-Reason $case[0] $case[1]) $case[2]
+    }
+    $null = Read-Calls
     Set-Answer ''
 
     foreach ($case in 'clean', 'over itself') {
@@ -151,7 +193,7 @@ try {
         Expect "install, ${case}: no page is opened" (Read-Calls) '--install --unattended'
         $apps = Get-ItemProperty -LiteralPath $entry
         Expect "install, ${case}: the entry" "$($apps.DisplayName)|$($apps.DisplayVersion)|$($apps.Publisher)" "$appName|$version|Vitaliy Shatskiy"
-        Expect "install, ${case}: files of Setup" ((Get-ChildItem -LiteralPath $appDir -Name) -join ' ') 'unins000.dat unins000.exe'
+        Expect "install, ${case}: files of Setup" ((Get-ChildItem -LiteralPath $appDir -Name) -join ' ') 'app.ico unins000.dat unins000.exe'
     }
 
     Set-Answer '--uninstall|1|the service did not stop'

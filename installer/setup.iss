@@ -5,8 +5,10 @@
 ; Setup itself installs its uninstaller only.
 ;
 ; Required:  /DPkg=<release folder> /DVersion=X.Y.Z
-; For tests: /DAppGuid /DAppName /DDataDir /DTaskName give a build that cannot meet the real installation, and
-;            /DOpenWithExe makes the last page call the exe with --open <address> instead of opening a browser.
+; For tests: /DAppGuid /DAppFolder /DDataDir /DTaskName give a build that cannot meet the real installation,
+;            /DOpenWithExe makes the last page call the exe with --open <address> instead of opening a browser, and
+;            /DAppearance=light or dark shows one look whatever Windows is set to.
+; The images are drawn by docs/media/setup-images.mjs.
 
 #ifndef Pkg
   #error Pkg is not set: compile with tools/build-setup.ps1
@@ -19,6 +21,12 @@
 #endif
 #ifndef AppName
   #define AppName "Bluetti Watcher"
+#endif
+#ifndef AppFolder
+  #define AppFolder AppName
+#endif
+#ifndef Appearance
+  #define Appearance "dynamic"
 #endif
 #ifndef DataDir
   #define DataDir "{localappdata}\bluetti-watcher"
@@ -36,14 +44,16 @@ AppPublisher=Vitaliy Shatskiy
 AppPublisherURL=https://github.com/vitaliy-shatskiy/bluetti-watcher
 ; Without the version: an update by the page's button changes the version of the entry, not its name.
 UninstallDisplayName={#AppName}
+; Beside the uninstaller, which an install leaves alone; it replaces the exe in bin.
+UninstallDisplayIcon={app}\app.ico
 VersionInfoVersion={#Version}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-; Only the uninstaller (unins000.*) lives here. Not in the data folder: an install replaces its bin and
+; Only the uninstaller (unins000.*, app.ico) lives here. Not in the data folder: an install replaces its bin and
 ; --uninstall --delete-data deletes all of it, while the uninstaller is running.
-DefaultDirName={userpf}\{#AppName}
+DefaultDirName={userpf}\{#AppFolder}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 ; The welcome page carries the Install button; a ready page would only ask the same again.
@@ -55,7 +65,12 @@ RestartApplications=no
 ; The language of Windows, every time.
 ShowLanguageDialog=no
 UsePreviousLanguage=no
-WizardStyle=modern
+; Light or dark, as Windows is set.
+WizardStyle=modern {#Appearance}
+SetupIconFile=app.ico
+WizardImageFile=side-*.png
+WizardSmallImageFile=small-*.png
+WizardSmallImageBackColor=none
 Compression=lzma2/max
 SolidCompression=yes
 
@@ -63,73 +78,95 @@ SolidCompression=yes
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
+; A Ukrainian line ends where %n says, never by itself: with the UTF-8 system code page (65001) Windows wraps Cyrillic in
+; the middle of a word. tools/test-setup-script.ps1 holds the lengths.
 [Messages]
 en.WelcomeLabel1=Install [name]
-uk.WelcomeLabel1=Встановлення [name]
+uk.WelcomeLabel1=Встановлення%n[name]
 en.WelcomeLabel2=[name] shows the charge of your Bluetti station and lets this PC react when the mains power goes out.%n%nIt is installed for your account only and starts by itself when you sign in to Windows.
-uk.WelcomeLabel2=[name] показує заряд вашої станції Bluetti й допомагає комп'ютеру зреагувати, коли зникає світло.%n%nПрограма встановлюється лише для вашого облікового запису й запускається сама, коли ви входите у Windows.
+uk.WelcomeLabel2=[name] показує заряд вашої станції%nBluetti й допомагає комп'ютеру зреагувати,%nколи зникає світло.%n%nПрограма встановлюється лише для вашого%nоблікового запису й запускається сама,%nколи ви входите у Windows.
 en.FinishedHeadingLabel=[name] is installed
-uk.FinishedHeadingLabel=[name] встановлено
+uk.FinishedHeadingLabel=[name]%nвстановлено
 en.FinishedLabelNoIcons=[name] is running. Its page is where you choose your station and see its charge.
-uk.FinishedLabelNoIcons=[name] уже працює. На його сторінці ви вибираєте свою станцію й бачите її заряд.
+uk.FinishedLabelNoIcons=[name] уже працює.%nНа сторінці програми ви вибираєте%nсвою станцію й бачите її заряд.
 ; The buttons speak for themselves, and the first one is named Install, not Next.
 en.ClickNext=
 uk.ClickNext=
 en.ClickFinish=
 uk.ClickFinish=
+uk.ExitSetupMessage={#AppName} ще не встановлено.%n%nВийти з програми встановлення?
 ; Under the reason on the page of a failed install.
 en.CannotContinue=Click Back to try again, or Cancel to exit.
-uk.CannotContinue=Натисніть «Назад», щоб спробувати ще раз, або «Скасувати» для виходу.
+uk.CannotContinue=Натисніть «Назад», щоб спробувати ще раз,%nабо «Скасувати» для виходу.
 en.ConfirmUninstall=Remove %1 from this computer?
-uk.ConfirmUninstall=Видалити %1 з цього комп'ютера?
+uk.ConfirmUninstall=Видалити %1 з комп'ютера?
+uk.UninstallStatusLabel=Зачекайте, %1 видаляється.
+uk.UninstalledAll=%1 видалено з комп'ютера.
+uk.UninstalledMost=%1 видалено.%n%nДеякі файли залишилися:%nїх можна видалити вручну.
 
 [CustomMessages]
-en.OpenApp=Open %1
-uk.OpenApp=Відкрити %1
+en.OpenApp=Open {#AppName}
+uk.OpenApp=Відкрити {#AppName}
 en.Installing=Installing
 uk.Installing=Встановлення
 en.InstallingDetail=This usually takes less than a minute.
 uk.InstallingDetail=Зазвичай це триває менше хвилини.
-en.InstallingNow=Installing %1 and starting it...
-uk.InstallingNow=Встановлюємо й запускаємо %1...
+en.InstallingNow=Installing {#AppName} and starting it...
+uk.InstallingNow=Встановлюємо й запускаємо {#AppName}...
 en.Stopped=Installation stopped
 uk.Stopped=Встановлення зупинено
-en.InstallFailed=The installation did not finish.%n%nReason: %1
-uk.InstallFailed=Встановлення не завершено.%n%nПричина (повідомлення програми, англійською): %1
-en.ExitCode=exit code %1
-uk.ExitCode=код завершення %1
-en.NewerInstalled=A newer version of %1 is already installed
-uk.NewerInstalled=Уже встановлено новішу версію %1
-en.NewerQuestion=Replace it with version %1?
-uk.NewerQuestion=Замінити її на версію %1?
+en.InstallFailed=The installation did not finish.
+uk.InstallFailed=Встановлення не завершено.
+en.UninstallFailed={#AppName} was not removed completely.
+uk.UninstallFailed={#AppName} видалено не повністю.
+en.NewerInstalled=A newer version of {#AppName} is already installed
+uk.NewerInstalled=Уже встановлено новішу%nверсію {#AppName}
+en.NewerQuestion=Replace it with version {#Version}?
+uk.NewerQuestion=Замінити її на версію {#Version}?
 en.NewerNo=No, keep the newer version
 uk.NewerNo=Ні, залишити новішу версію
-en.NewerYes=Yes, install version %1
-uk.NewerYes=Так, встановити версію %1
-en.NewerKept=A newer version of %1 is already installed. Nothing was changed.
-uk.NewerKept=Уже встановлено новішу версію %1. Нічого не змінено.
+en.NewerYes=Yes, install version {#Version}
+uk.NewerYes=Так, встановити версію {#Version}
 en.DeleteData=Also delete the settings and the history?
-uk.DeleteData=Видалити також налаштування та історію?
-en.DeleteDataDetail=If you keep them, %1 finds them again after a new installation.
-uk.DeleteDataDetail=Якщо їх залишити, %1 знайде їх після нового встановлення.
+uk.DeleteData=Видалити також%nналаштування та історію?
+en.DeleteDataDetail=If you keep them, {#AppName} finds them again after a new installation.
+uk.DeleteDataDetail=Якщо їх залишити, {#AppName}%nзнайде їх після нового встановлення.
 en.DeleteDataNo=No, keep them
 uk.DeleteDataNo=Ні, залишити
 en.DeleteDataYes=Yes, delete them
 uk.DeleteDataYes=Так, видалити
-en.UninstallFailed=%1 was not removed completely. You can try again from Settings > Apps.%n%nReason: %2
-uk.UninstallFailed=%1 видалено не повністю. Спробуйте ще раз у меню «Параметри» > «Програми».%n%nПричина (повідомлення програми, англійською): %2
-en.CopyFailed=Windows did not allow copying %1
-uk.CopyFailed=Windows не дала скопіювати %1
+; One per code the exe puts before its last error line, "-" written as "_". What follows a colon there is shown below.
+en.Reason_busy=Another installation, update or removal of {#AppName} is still running.%nWait a minute, then try again.
+uk.Reason_busy=Зараз триває інше встановлення, оновлення%nабо видалення {#AppName}.%nЗачекайте хвилину й спробуйте ще раз.
+en.Reason_port_taken=Another program uses the port that {#AppName} needs.%nClose that program, then try again:
+uk.Reason_port_taken=Порт, потрібний {#AppName},%nзайняла інша програма.%nЗакрийте її та спробуйте ще раз:
+en.Reason_disk_full=There is not enough free space on the disk.%nFree some space, then try again.
+uk.Reason_disk_full=На диску недостатньо вільного місця.%nЗвільніть місце й спробуйте ще раз.
+en.Reason_no_answer=The new version did not start. If another version was installed, it is back.%nRestart the computer, then try again.
+uk.Reason_no_answer=Нова версія не запустилася.%nЯкщо була інша версія, її повернуто.%nПерезавантажте комп'ютер%nі спробуйте ще раз.
+en.Reason_file_held=Another program is using a file of {#AppName}.%nClose that program or restart the computer, then try again:
+uk.Reason_file_held=Файл {#AppName} використовує%nінша програма. Закрийте її або%nперезавантажте комп'ютер%nі спробуйте ще раз:
+en.Reason_task_refused=Windows did not allow the scheduled task of {#AppName}.%nAsk the administrator of this computer to allow scheduled tasks for your account, then try again.
+uk.Reason_task_refused=Windows не дозволила заплановане завдання%n{#AppName}. Попросіть адміністратора%nдозволити такі завдання для вашого%nоблікового запису й спробуйте ще раз.
+en.Reason_in_place=Setup was started from the folder {#AppName} is installed in.%nCopy the setup file to another folder, such as Downloads, and start it there.
+uk.Reason_in_place=Програму встановлення запущено з теки,%nу якій установлено {#AppName}.%nСкопіюйте її файл в іншу теку, наприклад%n«Завантаження», і запустіть звідти.
+en.Reason_downgrade=A newer version of {#AppName} is already installed. Nothing was changed.
+uk.Reason_downgrade=Уже встановлено новішу версію%n{#AppName}. Нічого не змінено.
+en.Reason_unknown=An unexpected error stopped it.%nRestart the computer, then try again.%n%nDetails:
+uk.Reason_unknown=Завадила неочікувана помилка.%nПерезавантажте комп'ютер%nі спробуйте ще раз.%n%nПодробиці:
+en.ExitCode=exit code %1
+uk.ExitCode=код завершення %1
 
 [Files]
 ; Unpacked by [Code] to the temp folder only.
 Source: "{#Pkg}\*"; DestDir: "{tmp}"; Flags: dontcopy recursesubdirs
+Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 #ifdef OpenWithExe
-Filename: "{tmp}\bin\{#ExeName}"; Parameters: "--open {code:PageAddress}"; Description: "{cm:OpenApp,{#AppName}}"; Flags: postinstall nowait skipifsilent runhidden
+Filename: "{tmp}\bin\{#ExeName}"; Parameters: "--open {code:PageAddress}"; Description: "{cm:OpenApp}"; Flags: postinstall nowait skipifsilent runhidden
 #else
-Filename: "{code:PageAddress}"; Description: "{cm:OpenApp,{#AppName}}"; Flags: postinstall shellexec nowait skipifsilent
+Filename: "{code:PageAddress}"; Description: "{cm:OpenApp}"; Flags: postinstall shellexec nowait skipifsilent
 #endif
 
 [Code]
@@ -138,6 +175,9 @@ const
   ExitDowngradeRefused = 5;
   DefaultPort = '18940';
   PageStart = 'http://127.0.0.1:';
+  { The codes with a Reason_ text. }
+  Reasons = '|busy|port-taken|disk-full|no-answer|file-held|task-refused|in-place|downgrade|';
+  NewLine = #13#10;
 
 var
   { The port the exe named in its output; '' when it named none. }
@@ -167,7 +207,15 @@ begin
     Result := DigitsAt(S, At + Length(Mark));
 end;
 
-{ The last line of Lines that says something, without the prefix the exe writes before its errors. }
+{ S without Prefix at its start. }
+function WithoutPrefix(const Prefix, S: String): String;
+begin
+  Result := S;
+  if Pos(Prefix, S) = 1 then
+    Delete(Result, 1, Length(Prefix));
+end;
+
+{ The last line of Lines that says something, without what the exe writes before its errors. }
 function LastLine(const Lines: TArrayOfString): String;
 var
   I: Integer;
@@ -175,14 +223,56 @@ begin
   Result := '';
   for I := GetArrayLength(Lines) - 1 downto 0 do
     if Trim(Lines[I]) <> '' then begin
-      Result := Trim(Lines[I]);
-      StringChangeEx(Result, 'Bluetti Watcher: ', '', True);
-      StringChangeEx(Result, 'COULD NOT RUN: ', '', True);
+      Result := WithoutPrefix('COULD NOT RUN: ', WithoutPrefix('Bluetti Watcher: ', Trim(Lines[I])));
       Exit;
     end;
 end;
 
-{ Runs the exe without a window and waits. 0 when it did its work; otherwise Reason says in one line why not. }
+{ A text of unknown length on lines of its own, broken after a space or a backslash: Windows cuts off a long path. }
+function Wrapped(const Text: String): String;
+var
+  Rest: String;
+  I, At: Integer;
+begin
+  Result := '';
+  Rest := Text;
+  while Length(Rest) > 50 do begin
+    At := 50;
+    for I := 1 to 50 do
+      if (Rest[I] = ' ') or (Rest[I] = '\') then
+        At := I;
+    Result := Result + Copy(Rest, 1, At) + NewLine;
+    Delete(Rest, 1, At);
+  end;
+  Result := Result + Rest;
+end;
+
+{ What to tell the user for the exe's last error line, "[code] English sentence: value". The sentence is ours, in the
+  user's language, with the value below it; a line with no code we know is itself the detail of a general sentence. }
+function ReasonText(const Line: String): String;
+var
+  Code, Value: String;
+  At: Integer;
+begin
+  At := Pos(']', Line);
+  if (Copy(Line, 1, 1) = '[') and (At > 2) then
+    Code := Copy(Line, 2, At - 2);
+  if (Code = '') or (Pos('|' + Code + '|', Reasons) = 0) then begin
+    Result := CustomMessage('Reason_unknown') + NewLine + Wrapped(Line);
+    Exit;
+  end;
+  StringChangeEx(Code, '-', '_', True);
+  Result := CustomMessage('Reason_' + Code);
+  Value := Line;
+  while Pos(': ', Value) > 0 do
+    Delete(Value, 1, Pos(': ', Value) + 1);
+  if Value <> Line then
+    Result := Result + NewLine + NewLine + Wrapped(Value)
+  else if Result[Length(Result)] = ':' then
+    Result[Length(Result)] := '.';
+end;
+
+{ Runs the exe without a window and waits. 0 when it did its work; otherwise Reason tells the user why not. }
 function RunExe(const Exe, Params: String; var Reason: String): Integer;
 var
   Output: TExecOutput;
@@ -208,12 +298,15 @@ begin
   for I := 0 to GetArrayLength(Output.StdErr) - 1 do
     Log('  ' + Output.StdErr[I]);
   Log('Exit code ' + IntToStr(Result));
-  if (Result <> 0) and (Reason = '') then
+  if Result = 0 then
+    Exit;
+  if Reason = '' then
     Reason := LastLine(Output.StdErr);
-  if (Result <> 0) and (Reason = '') then
+  if Reason = '' then
     Reason := LastLine(Output.StdOut);
-  if (Result <> 0) and (Reason = '') then
+  if Reason = '' then
     Reason := FmtMessage(CustomMessage('ExitCode'), [IntToStr(Result)]);
+  Reason := ReasonText(Reason);
 end;
 
 { A question whose default is No: a task dialog's default is its first button, so No comes first and has the code of Yes. }
@@ -275,16 +368,15 @@ begin
   ExtractTemporaryFiles('*');
   Code := RunExe(Exe, Params, Reason);
   if Code = ExitDowngradeRefused then begin
-    if WizardSilent or not AskDefaultNo(FmtMessage(CustomMessage('NewerInstalled'), ['{#AppName}']),
-        FmtMessage(CustomMessage('NewerQuestion'), ['{#Version}']), CustomMessage('NewerNo'),
-        FmtMessage(CustomMessage('NewerYes'), ['{#Version}'])) then begin
-      Result := FmtMessage(CustomMessage('NewerKept'), ['{#AppName}']);
+    if WizardSilent or not AskDefaultNo(CustomMessage('NewerInstalled'), CustomMessage('NewerQuestion'),
+        CustomMessage('NewerNo'), CustomMessage('NewerYes')) then begin
+      Result := CustomMessage('Reason_downgrade');
       Exit;
     end;
     Code := RunExe(Exe, Params + ' --allow-downgrade', Reason);
   end;
   if Code <> 0 then
-    Result := FmtMessage(CustomMessage('InstallFailed'), [Reason]);
+    Result := CustomMessage('InstallFailed') + NewLine + NewLine + Reason;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -292,7 +384,7 @@ var
   Page: TOutputMarqueeProgressWizardPage;
 begin
   Page := CreateOutputMarqueeProgressPage(CustomMessage('Installing'), CustomMessage('InstallingDetail'));
-  Page.SetText(FmtMessage(CustomMessage('InstallingNow'), ['{#AppName}']), '');
+  Page.SetText(CustomMessage('InstallingNow'), '');
   Page.Show;
   try
     Page.Animate;
@@ -335,19 +427,25 @@ begin
     if RunExe(Exe, Params, Reason) = 0 then
       Exit;
   end else
-    Reason := FmtMessage(CustomMessage('CopyFailed'), [InstalledExe]);
+    Reason := ReasonText(InstalledExe);
   Log('Uninstall failed: ' + Reason);
   if not UninstallSilent then
-    MsgBox(FmtMessage(CustomMessage('UninstallFailed'), ['{#AppName}', Reason]), mbError, MB_OK);
+    MsgBox(CustomMessage('UninstallFailed') + NewLine + NewLine + Reason, mbError, MB_OK);
   { Before anything of ours is removed: the entry stays for another try, and the exit code is not 0. }
   Abort;
+end;
+
+procedure InitializeUninstallProgressForm;
+begin
+  { Our icon in the corner, as in Setup, in place of the red arrow of Inno Setup. }
+  InitializeBitmapImageFromIcon(UninstallProgressForm.WizardSmallBitmapImage, ExpandConstant('{app}\app.ico'), clNone, [32, 48, 64]);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   { After "are you sure", before the progress window. }
   if (CurUninstallStep = usAppMutexCheck) and not UninstallSilent and FileExists(InstalledExe) then
-    DeleteData := AskDefaultNo(CustomMessage('DeleteData'), FmtMessage(CustomMessage('DeleteDataDetail'), ['{#AppName}']),
+    DeleteData := AskDefaultNo(CustomMessage('DeleteData'), CustomMessage('DeleteDataDetail'),
       CustomMessage('DeleteDataNo'), CustomMessage('DeleteDataYes'));
   if CurUninstallStep = usUninstall then
     Uninstall;
