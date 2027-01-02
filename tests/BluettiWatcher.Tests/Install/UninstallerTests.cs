@@ -17,7 +17,7 @@ public sealed class UninstallerTests : IDisposable
     private string Data(string name) => Path.Combine(_w.Paths.Data, name);
 
     [Fact]
-    public async Task Everything_goes_in_order_and_the_service_is_asked_on_the_port_of_its_task()
+    public async Task Uninstall_WholeInstallation_GoesInOrder()
     {
         _w.Installed();
         _w.Tasks.Put(UpdateTaskName, TaskOf(@"C:\Windows\System32\conhost.exe", $"--headless pwsh -File \"{_w.Paths.Data}\\update\\2.3.0\\pkg\\tools\\update-run.ps1\""));
@@ -34,7 +34,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_second_run_changes_nothing_and_exits_0()
+    public async Task Uninstall_SecondRun_ChangesNothing()
     {
         await _w.Installed().RunAsync();
         var tree = _w.Tree();
@@ -50,7 +50,7 @@ public sealed class UninstallerTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task With_no_installation_nothing_is_made_and_it_exits_0(bool deleteData)
+    public async Task Uninstall_NothingInstalled_MakesNothing(bool deleteData)
     {
         var tree = _w.Tree();
         Assert.Equal(0, await _w.RunAsync(deleteData));
@@ -58,7 +58,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task The_files_of_the_user_stay_byte_for_byte_with_the_mode_he_had_chosen()
+    public async Task Uninstall_FilesOfTheUser_StayByteForByte()
     {
         _w.Installed();
         string[] names = ["config.json", "modes.json", "station.db", "cloud-token.json", "service.log"];
@@ -72,7 +72,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task With_delete_data_the_data_and_the_flag_folder_go_and_nothing_else()
+    public async Task Uninstall_DeleteData_DataAndFlagFolderGoAndNothingElse()
     {
         _w.Installed();
         string other = Path.Combine(_w.Root, "home", "other.txt");
@@ -85,7 +85,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_service_that_does_not_switch_is_replaced_by_the_command_before_and_after_it_stops()
+    public async Task Uninstall_ServiceDoesNotSwitch_CommandBeforeAndAfterItStops()
     {
         _w.Installed().Service = () => "it did not answer";
         Assert.Equal(0, await _w.RunAsync());
@@ -94,7 +94,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_mode_that_is_not_put_back_is_said_and_the_rest_goes()
+    public async Task Uninstall_ModeNotPutBack_SaidAndTheRestGoes()
     {
         _w.Installed().Service = () => throw new InvalidOperationException("broken");
         _w.Off = "the lock is held";
@@ -105,7 +105,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task Changes_the_journal_still_holds_are_named_once()
+    public async Task Uninstall_JournalStillHoldsChanges_NamedOnce()
     {
         _w.Installed();
         Put(Data("modes-journal.jsonl"), """{"seq":1,"kind":"applied","modeId":"eco","typeId":"display.brightness","key":"display:1"}""" + "\n");
@@ -115,7 +115,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task While_an_install_is_at_work_it_exits_2_and_changes_nothing()
+    public async Task Uninstall_InstallAtWork_BusyAndNothingChanged()
     {
         _w.Installed();
         var tree = _w.Tree();
@@ -129,7 +129,7 @@ public sealed class UninstallerTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]   // it may not even be read
-    public async Task A_logon_task_registered_elevated(bool unreadable)
+    public async Task Uninstall_TaskRegisteredElevated_NothingChangedAdministratorAsked(bool unreadable)
     {
         _w.Installed();
         _w.Tasks.Put(LogonTaskName, _w.Tasks.Read(LogonTaskName)! with { Sddl = InstallWorld.ElevatedList });   // put by Installed
@@ -144,7 +144,7 @@ public sealed class UninstallerTests : IDisposable
     [Theory]
     [InlineData("S-1-5-21-1-2-3-1002", 2)]
     [InlineData(null, 0)]   // nobody is signed in: a service, a CI runner
-    public async Task Another_account_than_the_signed_in_one(string? signedIn, int exit)
+    public async Task Uninstall_AnotherAccountThanTheSignedInOne_NothingChanged(string? signedIn, int exit)
     {
         _w.Installed();
         _w.World = _w.World with { SessionUser = () => signedIn };
@@ -159,7 +159,7 @@ public sealed class UninstallerTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]   // its exe was still about to register the task
-    public async Task An_update_handed_over_while_the_service_ends(bool registered)
+    public async Task Uninstall_UpdateHandedOverWhileTheServiceEnds_RemovedToo(bool registered)
     {
         _w.Installed();
         string exe = Path.Combine(_w.Paths.Data, "update", "2.4.0", "pkg", "bin", InstallPaths.ExeName);
@@ -175,7 +175,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task The_exe_beside_the_uninstaller_may_do_it()
+    public async Task Uninstall_ByTheExeBesideTheUninstaller_NotRefused()
     {
         _w.Installed();
         _w.World = _w.World with { Process = Path.Combine(_w.Root, "home", "Programs", "Bluetti Watcher", InstallPaths.ExeName) };
@@ -185,7 +185,7 @@ public sealed class UninstallerTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_held_file_is_named_and_the_rest_goes(bool deleteData)
+    public async Task Uninstall_HeldFile_NamedAndTheRestGoes(bool deleteData)
     {
         _w.Installed();
         string held = Path.Combine(_w.Paths.Bin, "held.dll");
@@ -203,7 +203,7 @@ public sealed class UninstallerTests : IDisposable
     [Theory]
     [InlineData(3, 0)]
     [InlineData(int.MaxValue, 1)]
-    public async Task The_data_folder_that_is_held_is_tried_again(int freeAfter, int exit)
+    public async Task Uninstall_DataFolderHeld_TriedAgain(int freeAfter, int exit)
     {
         _w.Installed();
         int waits = 0;
@@ -218,7 +218,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_process_that_cannot_be_ended_is_named()
+    public async Task Uninstall_ProcessCannotBeEnded_Named()
     {
         _w.Installed().Processes.Immortal.Add(7);
         Assert.Equal(1, await _w.RunAsync());
@@ -226,7 +226,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task Tasks_of_the_same_names_that_are_not_ours_stay()
+    public async Task Uninstall_ForeignTasksOfTheSameNames_Stay()
     {
         _w.Installed();
         foreach (string name in new[] { LogonTaskName, UpdateTaskName, EndTask }) _w.Tasks.Put(name, TaskOf(@"C:\Tools\backup.exe", "--port 5"));
@@ -239,7 +239,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_logon_task_windows_does_not_let_go_is_named_and_the_rest_goes()
+    public async Task Uninstall_LogonTaskRefused_NamedAndTheRestGoes()
     {
         _w.Installed().Tasks.Before = call => { if (call.EndsWith(LogonTaskName, StringComparison.Ordinal)) throw new Win32Exception(5, $"could not {call}"); };
         Assert.Equal(1, await _w.RunAsync());
@@ -249,7 +249,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_wake_task_and_a_shortcut_of_ours_that_stay_are_failures()
+    public async Task Uninstall_WakeTaskOrShortcutStays_Failure()
     {
         const string link = @"C:\Desktop\Bluetti Watcher.lnk";
         _w.Installed().Shortcuts = [(link, "access denied")];
@@ -267,7 +267,7 @@ public sealed class UninstallerTests : IDisposable
     [Theory]
     [InlineData(null, 0, "")]
     [InlineData("it is not ours", 1, "[failed] it is not ours")]
-    public async Task With_wake_only_the_wake_task_goes_and_nothing_else(string? refused, int exit, string error)
+    public async Task Uninstall_WakeOnly_OnlyTheWakeTaskGoes(string? refused, int exit, string error)
     {
         _w.Installed().Wake = refused;
         _w.World = _w.World with { Process = _w.Paths.Exe };   // the installed exe may do it: no file goes
@@ -279,7 +279,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task What_only_an_administrator_can_remove_stays_and_is_named_with_its_command()
+    public async Task Uninstall_BrokerThere_StaysAndItsCommandIsNamed()
     {
         _w.Installed().Tasks.Put(BrokerTask, TaskOf(@"C:\Program Files\BluettiWatcher\broker\bin\BluettiWatcher.exe", "--broker"));
         Assert.Equal(0, await _w.RunAsync());
@@ -288,7 +288,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task Folders_config_json_names_outside_the_programs_own_are_never_deleted()
+    public async Task Uninstall_ConfigNamesOtherFolders_NeverDeleted()
     {
         string data = Path.Combine(_w.Root, "documents"), token = Path.Combine(_w.Root, "secrets", "token.json");
         Put(Path.Combine(data, "letter.txt"), "x");
@@ -306,7 +306,7 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_config_that_does_not_parse_keeps_nothing_from_going()
+    public async Task Uninstall_ConfigDoesNotParse_EverythingGoes()
     {
         _w.Installed("{ not json");
         Assert.Equal(0, await _w.RunAsync(deleteData: true));
@@ -327,7 +327,7 @@ public sealed class UninstallerTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Foreign))]
-    public async Task A_folder_that_is_not_the_programs_own_and_a_run_from_inside_it_are_refused(string data, string flagFolder, string exe)
+    public async Task Uninstall_ForeignFolderOrRunFromInside_Refused(string data, string flagFolder, string exe)
     {
         _w.Installed();
         Put(Path.Combine(_w.Root, "elsewhere", "bluetti-watcher", "x.txt"), "x");

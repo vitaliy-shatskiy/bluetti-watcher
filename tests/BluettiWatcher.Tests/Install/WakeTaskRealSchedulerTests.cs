@@ -25,7 +25,7 @@ public sealed class WakeTaskRealSchedulerTests
     private static ScheduledWakeTask Wake(TestTask test) => new(new StationConfig { WakeTaskName = test.Name }, test.Tasks, _ => { });
 
     [Fact]
-    public async Task The_wake_task_is_registered_armed_read_back_disarmed_and_removed()
+    public async Task WakeTask_RealScheduler_RegisteredArmedDisarmedAndRemoved()
     {
         using var test = new TestTask();
         Assert.Null(WakeTask.Register(test.Tasks, test.Name, UserSid));
@@ -42,7 +42,7 @@ public sealed class WakeTaskRealSchedulerTests
 
     // an update, then an uninstall, in the middle of a cut: what the scheduler writes back after an arm is still ours
     [Fact]
-    public async Task An_armed_wake_task_is_replaced_by_an_install_and_removed_by_an_uninstall()
+    public async Task WakeTask_Armed_ReplacedByAnInstallAndRemovedByAnUninstall()
     {
         using var test = new TestTask();
         Assert.Null(WakeTask.Register(test.Tasks, test.Name, UserSid));
@@ -56,7 +56,7 @@ public sealed class WakeTaskRealSchedulerTests
     }
 
     [Fact]
-    public async Task A_task_the_user_may_not_change_is_named_with_what_to_do()
+    public async Task Register_TaskTheUserMayNotChange_NamedWithWhatToDo()
     {
         using var me = WindowsIdentity.GetCurrent();
         Assert.SkipWhen(new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator), "an administrator may change every task");

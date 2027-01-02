@@ -6,7 +6,7 @@ namespace BluettiWatcher.Tests.Install;
 public sealed class SetupCommandLineTests
 {
     [Fact]
-    public void Install_takes_its_options()
+    public void Parse_Install_TakesItsOptions()
     {
         Assert.Equal(new InstallOptions(InstallMode.Attended, Port: null, DryRun: false, AllowDowngrade: false), Install());
         Assert.Equal(new InstallOptions(InstallMode.Unattended, 18941), Install("--unattended", "--port", "18941"));
@@ -22,7 +22,7 @@ public sealed class SetupCommandLineTests
     }
 
     [Fact]
-    public void Uninstall_deletes_the_data_only_when_asked()
+    public void Parse_Uninstall_DeletesTheDataOnlyWhenAsked()
     {
         Assert.Equal(new CliRequest(CliAction.Uninstall, Uninstall: new UninstallOptions(DeleteData: false)), Cli.Parse(["--uninstall"]));
         Assert.Equal(new CliRequest(CliAction.Uninstall, Uninstall: new UninstallOptions(DeleteData: true)), Cli.Parse(["--uninstall", "--delete-data"]));
@@ -45,11 +45,11 @@ public sealed class SetupCommandLineTests
     // not the first word: a line of the service never installs
     [InlineData("unknown flag '--install'", "--dry-run", "--install")]
     [InlineData("unknown flag '--uninstall'", "--port", "18941", "--uninstall")]
-    public void A_wrong_setup_line_is_refused(string message, params string[] args) =>
+    public void Parse_WrongSetupLine_Refused(string message, params string[] args) =>
         Assert.Equal(new CliRequest(CliAction.Error, message), Cli.Parse(args));
 
     [Fact]
-    public void Help_wins_over_a_setup_command() =>
+    public void Parse_HelpOnASetupLine_Help() =>
         Assert.Equal(CliAction.Help, Cli.Parse(["--install", "--help"]).Action);
 
     [Theory]
@@ -57,7 +57,7 @@ public sealed class SetupCommandLineTests
     [InlineData("--uninstall", 1)]
     [InlineData("--update-register", 3)]
     [InlineData("--update-run", 4)]
-    public async Task Each_command_runs_its_own_body_and_gives_its_exit_code(string command, int exit)
+    public async Task Execute_SetupCommand_RunsItsOwnBodyAndGivesItsExitCode(string command, int exit)
     {
         var setup = new SetupCommands((_, _, _) => Task.FromResult(5), (_, _, _) => Task.FromResult(1), (_, _) => Task.FromResult(3), (_, _) => Task.FromResult(4));
         var outcome = await Cli.ExecuteAsync([command], TextWriter.Null, TextWriter.Null, setup, _ => throw new InvalidOperationException("no login"));
@@ -65,7 +65,7 @@ public sealed class SetupCommandLineTests
     }
 
     [Fact]
-    public void Help_names_the_two_commands_of_a_user_with_their_options_and_not_those_of_an_update()
+    public void Usage_SetupCommands_ThoseOfAUserNamedNotThoseOfAnUpdate()
     {
         foreach (string word in new[] { "--install", "--uninstall", "--dry-run", "--port", "--allow-downgrade", "--unattended", "--repair", "--delete-data", "--wake-only" })
             Assert.Contains(word, Cli.Usage, StringComparison.Ordinal);
@@ -74,7 +74,7 @@ public sealed class SetupCommandLineTests
 
     /// <summary>The wizard shows its own sentence for each code; one it does not know becomes "an unexpected error".</summary>
     [Fact]
-    public void Each_code_of_a_failure_has_its_sentence_in_both_languages_of_the_wizard()
+    public void Codes_OfAFailure_HaveASentenceInBothLanguagesOfTheWizard()
     {
         string script = File.ReadAllText(Path.Combine(HookPowerModeTests.FindRepo(), "installer", "setup.iss"));
         string known = Assert.Single(script.Split('\n'), l => l.Contains("Reasons = '", StringComparison.Ordinal)).Split('\'')[1];

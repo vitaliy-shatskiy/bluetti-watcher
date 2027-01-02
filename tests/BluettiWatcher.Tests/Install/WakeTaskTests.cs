@@ -37,12 +37,12 @@ public sealed class WakeTaskTests
     private readonly FakeScheduledTasks _tasks = new();
 
     [Fact]
-    public void The_task_is_disabled_wakes_the_PC_and_does_nothing_as_the_user_without_elevation() =>
+    public void Xml_WakeTask_DisabledWakesThePcAndDoesNothing() =>
         Assert.Equal(ExpectedTask.Replace("{SID}", Sid, StringComparison.Ordinal).Replace("{SYS}", Environment.GetFolderPath(Environment.SpecialFolder.System), StringComparison.Ordinal),
             Ours, ignoreLineEndingDifferences: true);
 
     [Fact]
-    public void What_the_scheduler_writes_in_other_words_is_still_ours()
+    public void Problem_TheSchedulersOwnWords_StillOurs()
     {
         Assert.Null(WakeTask.Problem(Ours, Sid));
         Assert.Null(WakeTask.Problem(Ours.Replace(Sid, $"{Environment.UserDomainName}\\{Environment.UserName}", StringComparison.Ordinal)
@@ -65,7 +65,7 @@ public sealed class WakeTaskTests
     [InlineData("conhost.exe", "other.exe", "another command")]
     [InlineData("/d /c exit 0", "/d /c del x", "other arguments")]
     [InlineData("<?xml", "xml", "not the XML of a task")]
-    public void A_task_that_differs_is_not_ours(string from, string to, string why)
+    public void Problem_TaskThatDiffers_NotOurs(string from, string to, string why)
     {
         Assert.Contains(from, Ours, StringComparison.Ordinal);
         Assert.Equal(why, WakeTask.Problem(Ours.Replace(from, to, StringComparison.Ordinal), Sid));
@@ -95,7 +95,7 @@ public sealed class WakeTaskTests
 
     [Theory]
     [MemberData(nameof(Names))]
-    public void A_name_from_the_config_is_plain_and_never_the_services_own(string name, string? why)
+    public void NameProblem_NameFromTheConfig_PlainAndNotTheServicesOwn(string name, string? why)
     {
         string? problem = WakeTask.NameProblem(name);
         if (why is null) Assert.Null(problem);
@@ -105,7 +105,7 @@ public sealed class WakeTaskTests
     [Theory]
     [InlineData("BluettiWatcher", "service's own task")]
     [InlineData("bad*name", "refused")]
-    public void A_refused_name_reaches_no_task(string name, string why)
+    public void RegisterAndRemove_RefusedName_ReachesNoTask(string name, string why)
     {
         _tasks.Put(name, new ScheduledTaskInfo(Ours, TaskAccess.FullControl(Sid), ScheduledTaskState.Disabled, Enabled: false));
         Assert.Contains(why, WakeTask.Register(_tasks, name, Sid), StringComparison.Ordinal);
@@ -116,7 +116,7 @@ public sealed class WakeTaskTests
     private void Put(string xml) => _tasks.Put(Name, new ScheduledTaskInfo(xml, "D:", ScheduledTaskState.Disabled, Enabled: false));
 
     [Fact]
-    public void Register_writes_the_task_and_replaces_only_its_own()
+    public void Register_OwnTaskThere_Replaced()
     {
         Assert.Null(WakeTask.Register(_tasks, Name, Sid));
         Assert.Equal(["register MyWake"], _tasks.Calls);
@@ -126,7 +126,7 @@ public sealed class WakeTaskTests
     }
 
     [Fact]
-    public void An_armed_task_is_still_ours_to_replace_and_to_remove()
+    public void RegisterAndRemove_ArmedTask_StillOurs()
     {
         string armed = Ours.Replace("<Enabled>false</Enabled>", "<Enabled>true</Enabled>", StringComparison.Ordinal).Replace("2026-01-01T00:00:00", "2026-10-08T01:30:00+03:00", StringComparison.Ordinal);
         Put(armed);
@@ -141,7 +141,7 @@ public sealed class WakeTaskTests
 
     [Theory]
     [MemberData(nameof(ForeignTasks))]
-    public void A_foreign_task_of_the_name_is_neither_replaced_nor_deleted(string xml)
+    public void RegisterAndRemove_ForeignTask_Untouched(string xml)
     {
         Put(xml);
         foreach (string? line in new[] { WakeTask.Register(_tasks, Name, Sid), WakeTask.Remove(_tasks, Name, Sid) })
@@ -157,7 +157,7 @@ public sealed class WakeTaskTests
     [InlineData("<WakeToRun>false</WakeToRun>", null, "WakeToRun is not true")]
     [InlineData(null, "D:P(A;;FA;;;WD)", "WD may FA")]
     [InlineData(null, "", "not an access list")]
-    public void A_task_that_reads_back_wrong_is_deleted_again(string? wake, string? sddl, string why)
+    public void Register_ReadsBackWrong_DeletedAgain(string? wake, string? sddl, string why)
     {
         var tasks = new KeepsOtherwise(_tasks, t => t with
         {
@@ -172,7 +172,7 @@ public sealed class WakeTaskTests
     }
 
     [Fact]
-    public void A_task_that_cannot_be_read_back_is_deleted_again()
+    public void Register_CannotBeReadBack_DeletedAgain()
     {
         var tasks = new KeepsOtherwise(_tasks, _ => throw new Win32Exception(1722, "no answer"));   // the name is free, so the first read is the one back
         Assert.Equal("MyWake was not registered as written (read back: no answer); removed", WakeTask.Register(tasks, Name, Sid));
@@ -180,7 +180,7 @@ public sealed class WakeTaskTests
     }
 
     [Fact]
-    public void Remove_deletes_ours_and_takes_a_missing_one_as_gone()
+    public void Remove_OursOrNone_Gone()
     {
         Assert.Null(WakeTask.Remove(_tasks, Name, Sid));
         Assert.Empty(_tasks.Calls);
@@ -190,7 +190,7 @@ public sealed class WakeTaskTests
     }
 
     [Fact]
-    public void A_task_the_user_may_not_change_is_named_with_what_to_do()
+    public void Register_TaskTheUserMayNotChange_NamedWithWhatToDo()
     {
         Put(Ours);
         _tasks.Before = _ => throw new Win32Exception(5, "denied");

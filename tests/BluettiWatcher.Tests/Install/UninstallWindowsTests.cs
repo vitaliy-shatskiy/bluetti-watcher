@@ -16,7 +16,7 @@ public sealed class UninstallWindowsTests : IDisposable
     public void Dispose() => _w.Dispose();
 
     [Fact]
-    public async Task A_real_logon_task_that_runs_is_ended_and_removed_with_its_files()
+    public async Task Uninstall_RealLogonTaskRuns_EndedAndRemovedWithItsFiles()
     {
         using var me = Process.GetCurrentProcess();
         Assert.SkipWhen(me.SessionId == 0, "an interactive task starts only in a signed-in user's session");
@@ -76,7 +76,7 @@ public sealed class UninstallWindowsTests : IDisposable
     }
 
     [Fact]
-    public async Task Junctions_inside_the_data_folder_are_unlinked_and_their_targets_stay()
+    public async Task Uninstall_JunctionsInsideTheData_UnlinkedAndTheirTargetsStay()
     {
         _w.Installed();
         string target = Path.Combine(_w.Root, "mine");
@@ -91,7 +91,7 @@ public sealed class UninstallWindowsTests : IDisposable
     }
 
     [Fact]
-    public async Task A_data_folder_that_is_a_junction_is_unlinked_and_its_target_stays_whole()
+    public async Task Uninstall_DataFolderIsAJunction_UnlinkedAndItsTargetStaysWhole()
     {
         _w.Installed();
         string target = Path.Combine(_w.Root, "moved");
@@ -109,7 +109,7 @@ public sealed class UninstallWindowsTests : IDisposable
 
     // the service was started by hand: only the list of processes shows it, and Windows names it by the folder behind the link
     [Fact]
-    public async Task A_service_without_its_task_behind_a_junction()
+    public async Task Uninstall_ServiceWithoutItsTaskBehindAJunction_Ended()
     {
         _w.Installed();
         string target = Path.Combine(_w.Root, "moved");
