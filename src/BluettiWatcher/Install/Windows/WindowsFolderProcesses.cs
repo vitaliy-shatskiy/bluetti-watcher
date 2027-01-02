@@ -28,6 +28,8 @@ internal sealed partial class WindowsFolderProcesses : IFolderProcesses
         return found;
     }
 
+    public void Kill(string folder) => throw new NotSupportedException();
+
     /// <summary>Whether <paramref name="path"/> lies below the folder itself, not below one whose name only begins the same.</summary>
     internal static bool IsUnder(string path, string folder) =>
         path.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);

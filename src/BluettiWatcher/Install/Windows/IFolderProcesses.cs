@@ -1,6 +1,6 @@
 namespace BluettiWatcher.Install.Windows;
 
-/// <summary>The processes that run from a folder.</summary>
+/// <summary>The processes that run from a folder: listed and ended.</summary>
 internal interface IFolderProcesses
 {
     /// <summary>
@@ -9,4 +9,10 @@ internal interface IFolderProcesses
     /// <see cref="System.ComponentModel.Win32Exception"/> when the processes cannot be listed.
     /// </summary>
     IReadOnlyList<FolderProcess> List(string folder);
+
+    /// <summary>
+    /// Ends every process <see cref="List"/> names. One that is gone by then, or that cannot be ended, is no error: the
+    /// caller lists again and names what is left.
+    /// </summary>
+    void Kill(string folder);
 }
