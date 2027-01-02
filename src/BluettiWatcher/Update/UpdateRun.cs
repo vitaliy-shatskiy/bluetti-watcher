@@ -1,7 +1,4 @@
-using System.Security.Principal;
 using BluettiWatcher.Install;
-using BluettiWatcher.Install.Windows;
-using BluettiWatcher.Io;
 
 namespace BluettiWatcher.Update;
 
@@ -12,8 +9,6 @@ namespace BluettiWatcher.Update;
 /// </summary>
 internal static class UpdateRun
 {
-    private static readonly TimeSpan InstallLimit = TimeSpan.FromMinutes(4);
-
     public static async Task<int> RegisterAsync(TextWriter output, TextWriter error) =>
         await FindAsync(error) is { } paths ? Supervisor(paths, output).Register() : UpdateSupervisor.CouldNotRun;
 
@@ -28,12 +23,5 @@ internal static class UpdateRun
         return paths;
     }
 
-    private static UpdateSupervisor Supervisor(UpdateRunPaths paths, TextWriter output)
-    {
-        using var me = WindowsIdentity.GetCurrent();
-        string user = me.User!.Value;   // a process token always names its user
-        return new UpdateSupervisor(paths, new UpdateRunPorts(new WindowsScheduledTasks(),
-            (arguments, say) => InstallerProcess.RunAsync(paths.Exe, arguments, paths.Install.Data, say, InstallLimit),
-            BootClock.SinceBoot, TimeProvider.System, user, () => TaskAccess.FullControl(user)), output);
-    }
+    private static UpdateSupervisor Supervisor(UpdateRunPaths paths, TextWriter output) => new(paths, UpdateRunPorts.OfUser(paths), output);
 }

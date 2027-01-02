@@ -26,6 +26,7 @@ public sealed class SetupCommandLineTests
     {
         Assert.Equal(new CliRequest(CliAction.Uninstall, Uninstall: new UninstallOptions(DeleteData: false)), Cli.Parse(["--uninstall"]));
         Assert.Equal(new CliRequest(CliAction.Uninstall, Uninstall: new UninstallOptions(DeleteData: true)), Cli.Parse(["--uninstall", "--delete-data"]));
+        Assert.Equal(new CliRequest(CliAction.Uninstall, Uninstall: new UninstallOptions(WakeOnly: true)), Cli.Parse(["--uninstall", "--wake-only"]));
     }
 
     [Theory]
@@ -36,6 +37,7 @@ public sealed class SetupCommandLineTests
     [InlineData("--port needs a value", "--install", "--port")]
     [InlineData("unknown flag '--delete-data'", "--install", "--delete-data")]
     [InlineData("unknown flag '--data-dir'", "--install", "--data-dir", "x")]
+    [InlineData("--delete-data and --wake-only exclude each other", "--uninstall", "--wake-only", "--delete-data")]
     [InlineData("unknown flag '--dry-run'", "--uninstall", "--dry-run")]
     [InlineData("unknown argument 'all'", "--uninstall", "all")]
     [InlineData("unknown flag '--update-register'", "--update-register", "--port", "18941")]
@@ -63,10 +65,26 @@ public sealed class SetupCommandLineTests
     }
 
     [Fact]
-    public async Task A_command_without_a_body_says_so_and_exits_2()
+    public void Help_names_the_two_commands_of_a_user_with_their_options_and_not_those_of_an_update()
     {
-        using var error = new StringWriter();
-        Assert.Equal(2, await SetupCommands.NotImplementedAsync("--install", error));
-        Assert.Equal("Bluetti Watcher: COULD NOT RUN: --install is not implemented" + Environment.NewLine, error.ToString());
+        foreach (string word in new[] { "--install", "--uninstall", "--dry-run", "--port", "--allow-downgrade", "--unattended", "--repair", "--delete-data", "--wake-only" })
+            Assert.Contains(word, Cli.Usage, StringComparison.Ordinal);
+        Assert.DoesNotContain("--update-", Cli.Usage, StringComparison.Ordinal);
+    }
+
+    /// <summary>The wizard shows its own sentence for each code; one it does not know becomes "an unexpected error".</summary>
+    [Fact]
+    public void Each_code_of_a_failure_has_its_sentence_in_both_languages_of_the_wizard()
+    {
+        string script = File.ReadAllText(Path.Combine(HookPowerModeTests.FindRepo(), "installer", "setup.iss"));
+        string known = Assert.Single(script.Split('\n'), l => l.Contains("Reasons = '", StringComparison.Ordinal)).Split('\'')[1];
+        string[] codes = [.. typeof(InstallProblem).GetFields().Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!)];   // string constants
+        Assert.Contains(InstallProblem.BusyCode, codes);
+        Assert.Equal(codes.Where(c => c != InstallProblem.FailedCode).Order(StringComparer.Ordinal), known.Trim('|').Split('|').Order(StringComparer.Ordinal));
+        foreach (string code in known.Trim('|').Split('|').Append("unknown"))
+        {
+            foreach (string language in new[] { "en", "uk" })
+                Assert.Contains($"\n{language}.Reason_{code.Replace('-', '_')}=", script, StringComparison.Ordinal);
+        }
     }
 }

@@ -33,7 +33,7 @@ public sealed class InstallerTests
         world.PutRelease(2);
         Assert.Equal(InstallExit.Done, await world.RunAsync());
         Assert.Equal(("v2", ScheduledTaskState.Running), (Version(world), world.TaskState));
-        Assert.Empty(InstallConfig.Read(world.Paths, InstallWorld.Task).Problems);
+        Assert.Empty(InstallConfig.Read(world.Paths).Problems);
         Assert.Null(StationConfig.Load(["--data-dir", world.Paths.Data]).Mac);
     }
 

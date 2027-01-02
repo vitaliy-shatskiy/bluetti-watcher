@@ -11,11 +11,4 @@ internal sealed record SetupCommands(
     Func<TextWriter, TextWriter, Task<int>> UpdateRun)
 {
     public static SetupCommands Real { get; } = new(InstallRun.RunAsync, UninstallRun.RunAsync, Update.UpdateRun.RegisterAsync, Update.UpdateRun.RunAsync);
-
-    /// <summary>The answer of a command that has no body yet: exit 2, it did not run.</summary>
-    public static async Task<int> NotImplementedAsync(string command, TextWriter error)
-    {
-        await error.WriteLineAsync($"{Cli.ErrorPrefix}COULD NOT RUN: {command} is not implemented");
-        return InstallExit.CouldNotRun;
-    }
 }

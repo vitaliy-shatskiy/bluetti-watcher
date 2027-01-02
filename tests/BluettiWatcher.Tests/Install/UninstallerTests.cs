@@ -20,14 +20,14 @@ public sealed class UninstallerTests : IDisposable
     public async Task Everything_goes_in_order_and_the_service_is_asked_on_the_port_of_its_task()
     {
         _w.Installed();
-        _w.Tasks.Put(UpdateTask, TaskOf(@"C:\Windows\System32\conhost.exe", $"--headless pwsh -File \"{_w.Paths.Data}\\update\\2.3.0\\pkg\\tools\\update-run.ps1\""));
+        _w.Tasks.Put(UpdateTaskName, TaskOf(@"C:\Windows\System32\conhost.exe", $"--headless pwsh -File \"{_w.Paths.Data}\\update\\2.3.0\\pkg\\tools\\update-run.ps1\""));
         _w.Tasks.Put(EndTask, TaskOf(_w.Paths.ServiceExe, "power-mode end"));
         _w.Processes.Running.Add(new FolderProcess(8, Path.Combine(_w.Paths.Data, "update", "2.3.0", "pkg", "bin", "BluettiWatcher.exe")));
 
         Assert.Equal(0, await _w.RunAsync());
 
-        Assert.Equal([$"stop {UpdateTask}", $"delete {UpdateTask}", "end update", "normal on 18999", $"disable {LogonTask}", $"stop {LogonTask}", "end bin", "power-mode off",
-            $"delete {LogonTask}", $"delete {EndTask}", $"wake {WakeTaskName}", $"delete {WakeTaskName}", "shortcuts, bin there"], _w.Calls);
+        Assert.Equal([$"stop {UpdateTaskName}", $"delete {UpdateTaskName}", "end update", "normal on 18999", $"disable {LogonTaskName}", $"stop {LogonTaskName}", "end bin", "power-mode off",
+            $"delete {LogonTaskName}", $"delete {EndTask}", $"wake {WakeTaskName}", $"delete {WakeTaskName}", "shortcuts, bin there"], _w.Calls);
         Assert.Equal(["cloud-token.json", "config.json", "modes.json", "service.log", "station.db"],
             Directory.EnumerateFileSystemEntries(_w.Paths.Data).Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.Equal("", _w.Error.ToString());
@@ -89,7 +89,7 @@ public sealed class UninstallerTests : IDisposable
     {
         _w.Installed().Service = () => "it did not answer";
         Assert.Equal(0, await _w.RunAsync());
-        Assert.Equal(["normal on 18999", "power-mode off", $"disable {LogonTask}", $"stop {LogonTask}", "end bin", "power-mode off"], _w.Calls.Take(6));
+        Assert.Equal(["normal on 18999", "power-mode off", $"disable {LogonTaskName}", $"stop {LogonTaskName}", "end bin", "power-mode off"], _w.Calls.Take(6));
         Assert.Contains("The service did not switch to the mode Normal (it did not answer)", _w.Output.ToString(), StringComparison.Ordinal);
     }
 
@@ -101,7 +101,7 @@ public sealed class UninstallerTests : IDisposable
         Assert.Equal(1, await _w.RunAsync());
         Assert.Equal("[failed] What the power mode changed was not put back: the lock is held", LastError);
         Assert.False(Directory.Exists(_w.Paths.Bin));
-        Assert.Null(_w.Tasks.Read(LogonTask));
+        Assert.Null(_w.Tasks.Read(LogonTaskName));
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class UninstallerTests : IDisposable
             Assert.Equal(2, await _w.RunAsync(deleteData: true));
         Assert.Equal(tree, _w.Tree());
         Assert.Empty(_w.Calls);
-        Assert.Equal("[busy] An install or an update is at work. Try again in a few minutes.", LastError);
+        Assert.Equal("[busy] Another installation, update or removal of Bluetti Watcher is running", LastError);
     }
 
     [Theory]
@@ -136,7 +136,7 @@ public sealed class UninstallerTests : IDisposable
         Put(held, "x");
         using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
             Assert.Equal(1, await _w.RunAsync(deleteData));
-        Assert.Equal($"[file-held] A file could not be deleted, another program may be using it: {held}", LastError);
+        Assert.Equal($"[file-held] A file of Bluetti Watcher is in use: {held}", LastError);
         Assert.Equal([held], Directory.EnumerateFileSystemEntries(_w.Paths.Bin));
         Assert.Equal(!deleteData, File.Exists(Data("station.db")));
         Assert.Equal(0, await _w.RunAsync(deleteData));
@@ -148,41 +148,59 @@ public sealed class UninstallerTests : IDisposable
     {
         _w.Installed().Processes.Immortal.Add(7);
         Assert.Equal(1, await _w.RunAsync());
-        Assert.Equal($"[file-held] A program could not be ended: {_w.Paths.ServiceExe} (pid 7)", LastError);
+        Assert.Equal($"[file-held] A file of Bluetti Watcher is in use: {_w.Paths.ServiceExe} (pid 7)", LastError);
     }
 
     [Fact]
     public async Task Tasks_of_the_same_names_that_are_not_ours_stay()
     {
         _w.Installed();
-        foreach (string name in new[] { LogonTask, UpdateTask, EndTask, WakeTaskName }) _w.Tasks.Put(name, TaskOf(@"C:\Tools\backup.exe", "--port 5"));
+        foreach (string name in new[] { LogonTaskName, UpdateTaskName, EndTask }) _w.Tasks.Put(name, TaskOf(@"C:\Tools\backup.exe", "--port 5"));
+        _w.Tasks.Put(WakeTaskName, ForeignWake);
         _w.Processes.Running.Clear();
         Assert.Equal(0, await _w.RunAsync());
         Assert.Equal(["power-mode off", "shortcuts, bin there"], _w.Calls);
-        foreach (string name in new[] { LogonTask, UpdateTask, EndTask, WakeTaskName })
+        foreach (string name in new[] { LogonTaskName, UpdateTaskName, EndTask, WakeTaskName })
             Assert.Contains($"The task '{name}' is not one of Bluetti Watcher; it was left as it is.", _w.Output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task A_logon_task_windows_does_not_let_go_is_named_and_the_rest_goes()
     {
-        _w.Installed().Tasks.Before = call => { if (call.EndsWith(LogonTask, StringComparison.Ordinal)) throw new Win32Exception(5, $"could not {call}"); };
+        _w.Installed().Tasks.Before = call => { if (call.EndsWith(LogonTaskName, StringComparison.Ordinal)) throw new Win32Exception(5, $"could not {call}"); };
         Assert.Equal(1, await _w.RunAsync());
-        Assert.Equal($"[task-refused] could not delete {LogonTask}", LastError);
+        Assert.Equal("[task-refused] Windows refused the scheduled task of Bluetti Watcher", LastError);
+        Assert.Contains($"could not delete {LogonTaskName}", _w.Output.ToString(), StringComparison.Ordinal);
         Assert.False(Directory.Exists(_w.Paths.Bin));
     }
 
     [Fact]
-    public async Task A_wake_task_of_ours_that_stays_is_a_failure_and_a_shortcut_that_stays_is_only_said()
+    public async Task A_wake_task_and_a_shortcut_of_ours_that_stay_are_failures()
     {
-        _w.Installed().Shortcuts = ["a shortcut stays"];
-        Assert.Equal(0, await _w.RunAsync());
-        Assert.Contains("a shortcut stays", _w.Output.ToString(), StringComparison.Ordinal);
-        Assert.Equal("", _w.Error.ToString());
-
-        _w.Installed().Wake = "the wake task stays";
+        const string link = @"C:\Desktop\Bluetti Watcher.lnk";
+        _w.Installed().Shortcuts = [(link, "access denied")];
         Assert.Equal(1, await _w.RunAsync());
-        Assert.Equal("[task-refused] the wake task stays", LastError);
+        Assert.Equal($"[file-held] A file of Bluetti Watcher is in use: {link}", LastError);
+        Assert.Contains($"{link} could not be deleted (access denied)", _w.Output.ToString(), StringComparison.Ordinal);
+
+        _w.Installed().Shortcuts = [];
+        _w.Wake = "the wake task stays";
+        Assert.Equal(1, await _w.RunAsync());
+        Assert.Equal("[task-refused] Windows refused the scheduled task of Bluetti Watcher", LastError);
+        Assert.Contains("the wake task stays", _w.Output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, 0, "")]
+    [InlineData("it is not ours", 1, "[failed] it is not ours")]
+    public async Task With_wake_only_the_wake_task_goes_and_nothing_else(string? refused, int exit, string error)
+    {
+        _w.Installed().Wake = refused;
+        var tree = _w.Tree();
+        Assert.Equal(exit, await _w.RunAsync(new UninstallOptions(WakeOnly: true)));
+        Assert.Equal(refused is null ? [$"wake {WakeTaskName}", $"delete {WakeTaskName}"] : [$"wake {WakeTaskName}"], _w.Calls);
+        Assert.Equal(tree, _w.Tree());
+        Assert.Equal(error, LastError);
     }
 
     [Fact]

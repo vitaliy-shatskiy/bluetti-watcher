@@ -32,7 +32,7 @@ internal static class UninstallFiles
             else File.Delete(path);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }   // gone already
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add((path, e.Message)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add((path, FailureText.Of(e))); }
     }
 
     /// <summary>Whether the folder is there and is a junction or a symbolic link.</summary>

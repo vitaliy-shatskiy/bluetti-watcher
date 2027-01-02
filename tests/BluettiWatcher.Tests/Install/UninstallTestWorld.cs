@@ -8,11 +8,12 @@ namespace BluettiWatcher.Tests.Install;
 /// <summary>An installation in a temp folder; the tasks, the processes, the service and the power-mode command are fakes that say what was asked, in order.</summary>
 internal sealed class UninstallTestWorld : IDisposable
 {
-    public const string LogonTask = "BluettiWatcherTest-logon";
-    public const string UpdateTask = "BluettiWatcherTest-update";
+    public const string LogonTaskName = "BluettiWatcherTest-logon";
+    public const string UpdateTaskName = "BluettiWatcherTest-update";
     public const string BrokerTask = "BluettiWatcherTest-broker";
     public const string EndTask = "BluettiWatcherTestEnd";
     public const string WakeTaskName = "BluettiWatcherTestWake";
+    private const string Sid = "S-1-5-21-1-2-3-1001";
 
     public string Root { get; } = Directory.CreateTempSubdirectory("bluetti-uninstall-test-").FullName;
     public InstallPaths Paths { get; }
@@ -30,8 +31,8 @@ internal sealed class UninstallTestWorld : IDisposable
 
     /// <summary>What the removal of the wake task answers; null = removed.</summary>
     public string? Wake { get; set; }
-    /// <summary>A line for each shortcut that stays.</summary>
-    public IReadOnlyList<string> Shortcuts { get; set; } = [];
+    /// <summary>Each shortcut that stays, with the reason.</summary>
+    public IReadOnlyList<(string Path, string Why)> Shortcuts { get; set; } = [];
 
     public string FlagFolder => Path.Combine(Root, "shared", "BluettiWatcher");
 
@@ -47,14 +48,15 @@ internal sealed class UninstallTestWorld : IDisposable
             Home = home,
             FlagFolder = FlagFolder,
             Process = Path.Combine(Root, "temp", InstallPaths.ExeName),
-            LogonTask = LogonTask,
-            UpdateTask = UpdateTask,
+            LogonTask = LogonTaskName,
+            UpdateTask = UpdateTaskName,
             BrokerTask = BrokerTask,
             BrokerFolder = Path.Combine(Root, "broker"),
             Tasks = Tasks,
             Processes = new SaidProcesses(Processes, Calls),
             ServiceToNormal = (port, _) => Say($"normal on {port.ToString(CultureInfo.InvariantCulture)}", Service()),
             PowerModeOff = (_, _) => Say("power-mode off", Off),
+            IsWakeTask = xml => WakeTask.ForeignProblem(xml, Sid) is null,
             RemoveWake = name => { Calls.Add($"wake {name}"); if (Wake is null) Tasks.Delete(name); return Wake; },
             RemoveShortcuts = () => { Calls.Add($"shortcuts, bin {(Directory.Exists(Paths.Bin) ? "there" : "gone")}"); return Shortcuts; },
             Delay = (_, _) => Task.CompletedTask,
@@ -75,12 +77,16 @@ internal sealed class UninstallTestWorld : IDisposable
         foreach (string name in new[] { "modes.json", "station.db", "cloud-token.json", "service.log" }) Put(Path.Combine(Paths.Data, name), $"the user's {name}");
         Put(Paths.Config, config);
         Put(Path.Combine(FlagFolder, "power-mode.json"), "{}");
-        Tasks.Put(LogonTask, TaskOf(Paths.ServiceExe, "--port 18999", ScheduledTaskState.Running));
-        string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        Tasks.Put(WakeTaskName, TaskOf($@"{system}\conhost.exe", $@"--headless ""{system}\cmd.exe"" /d /c exit 0", ScheduledTaskState.Disabled));
+        Tasks.Put(LogonTaskName, TaskOf(Paths.ServiceExe, "--port 18999", ScheduledTaskState.Running));
+        Tasks.Put(WakeTaskName, WakeOf(WakeTask.Xml(Sid)));
         Processes.Running.Add(new FolderProcess(7, Paths.ServiceExe));
         return this;
     }
+
+    public static ScheduledTaskInfo WakeOf(string xml) => new(xml, "D:", ScheduledTaskState.Disabled, Enabled: false);
+
+    /// <summary>The wake task with administrator rights, as the installer never registers it.</summary>
+    public static ScheduledTaskInfo ForeignWake { get; } = WakeOf(WakeTask.Xml(Sid).Replace("LeastPrivilege", "HighestAvailable", StringComparison.Ordinal));
 
     /// <summary>A registered task that runs the program.</summary>
     public static ScheduledTaskInfo TaskOf(string command, string arguments, ScheduledTaskState state = ScheduledTaskState.Ready) =>
@@ -95,8 +101,9 @@ internal sealed class UninstallTestWorld : IDisposable
         File.WriteAllText(file, text);
     }
 
-    public Task<int> RunAsync(bool deleteData = false) =>
-        new Uninstaller(World, Output, Error).RunAsync(new UninstallOptions(deleteData), TestContext.Current.CancellationToken);
+    public Task<int> RunAsync(bool deleteData = false) => RunAsync(new UninstallOptions(deleteData));
+
+    public Task<int> RunAsync(UninstallOptions options) => new Uninstaller(World, Output, Error).RunAsync(options, TestContext.Current.CancellationToken);
 
     /// <summary>Every file and folder below the root, a file with its bytes.</summary>
     public IReadOnlyList<string> Tree() =>

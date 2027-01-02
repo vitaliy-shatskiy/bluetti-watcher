@@ -1,4 +1,5 @@
 using BluettiWatcher.Install.Windows;
+using BluettiWatcher.Io;
 
 namespace BluettiWatcher.Install;
 
@@ -27,4 +28,25 @@ internal sealed record InstallSeams(
     Func<int, bool, IReadOnlyList<string>> WriteShortcuts,
     Func<int, Task<bool>> Answers,
     Func<string, Version?> VersionOf,
-    Func<Version, string?> SetAppsVersion);
+    Func<Version, string?> SetAppsVersion)
+{
+    /// <summary>Windows itself, for the current user.</summary>
+    public static InstallSeams OfUser()
+    {
+        var tasks = new WindowsScheduledTasks();
+        var shortcuts = new WindowsShortcuts();
+        return new InstallSeams(
+            tasks,
+            new WindowsFolderProcesses(),
+            new WindowsPortOwner(),
+            new InstallFiles(),
+            TimeProvider.System,
+            TaskAccess.FullControl,
+            (task, userSid) => TaskAccess.Grant(tasks, task, userSid),
+            (task, userSid) => WakeTask.Register(tasks, task, userSid),
+            (port, onlyExisting) => AppShortcuts.Write(shortcuts, port, onlyExisting),
+            HealthProbe.AnswersAsync,
+            ExeVersion.Of,
+            version => AppsEntry.SetVersion(AppsEntry.KeyPath, version));
+    }
+}

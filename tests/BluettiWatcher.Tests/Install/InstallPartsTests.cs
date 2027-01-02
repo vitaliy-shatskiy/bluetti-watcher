@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Xml.Linq;
 using BluettiWatcher.Install;
+using BluettiWatcher.Io;
 using Microsoft.Win32;
 
 namespace BluettiWatcher.Tests.Install;
@@ -194,7 +195,7 @@ public sealed class InstallPartsTests : IDisposable
     {
         var paths = new InstallPaths(_dir);
         File.WriteAllText(paths.Config, json);
-        var config = InstallConfig.Read(paths, "BluettiWatcher");
+        var config = InstallConfig.Read(paths);
         if (problem is null) Assert.Empty(config.Problems);
         else Assert.Contains(problem, Assert.Single(config.Problems), StringComparison.Ordinal);
         if (wakeTask is not null) Assert.Equal(wakeTask, config.WakeTask);
@@ -221,14 +222,14 @@ public sealed class InstallPartsTests : IDisposable
     }
 
     [Fact]
-    public void VersionOf_ExeWithAndWithoutAVersion()
+    public void ExeVersion_ExeWithAndWithoutAVersion()
     {
-        string own = typeof(InstallRun).Assembly.Location;
-        var version = typeof(InstallRun).Assembly.GetName().Version!;   // the build gives one
-        Assert.Equal(new Version(version.Major, version.Minor, version.Build), InstallRun.VersionOf(own));
+        string own = typeof(ExeVersion).Assembly.Location;
+        var version = typeof(ExeVersion).Assembly.GetName().Version!;   // the build gives one
+        Assert.Equal(new Version(version.Major, version.Minor, version.Build), ExeVersion.Of(own));
         File.WriteAllText(In("x.exe"), "x");
-        Assert.Null(InstallRun.VersionOf(In("x.exe")));
-        Assert.Null(InstallRun.VersionOf(In("none.exe")));
+        Assert.Null(ExeVersion.Of(In("x.exe")));
+        Assert.Null(ExeVersion.Of(In("none.exe")));
     }
 
     // ---- the health question

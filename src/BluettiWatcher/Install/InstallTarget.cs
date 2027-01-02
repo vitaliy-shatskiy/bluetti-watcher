@@ -1,3 +1,6 @@
+using BluettiWatcher.Install.Windows;
+using BluettiWatcher.Update;
+
 namespace BluettiWatcher.Install;
 
 /// <summary>
@@ -8,4 +11,8 @@ internal sealed record InstallTarget(InstallPaths Paths, string ExePath, string 
 {
     public string ReleaseBin => Path.GetDirectoryName(ExePath) ?? ExePath;
     public string ReleasePowerMode => Path.Combine(Path.GetDirectoryName(ReleaseBin) ?? ReleaseBin, "power-mode");
+
+    /// <summary>The installation of the current user, from the release the running exe lies in.</summary>
+    public static InstallTarget OfUser() =>
+        new(InstallPaths.OfUser(), Environment.ProcessPath ?? throw new InvalidOperationException("the path of this program is not known"), UpdateInstaller.MainTask, CurrentUser.Sid());
 }

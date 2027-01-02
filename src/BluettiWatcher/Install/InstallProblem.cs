@@ -52,5 +52,5 @@ internal sealed record InstallProblem(string Code, string Sentence)
     };
 
     /// <summary>The last error line.</summary>
-    public override string ToString() => $"[{Code}] {Sentence}";
+    public override string ToString() => $"[{Code}] {Sentence.ReplaceLineEndings(" ")}";
 }

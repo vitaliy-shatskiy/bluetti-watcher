@@ -1,4 +1,3 @@
-using System.Security.Principal;
 using BluettiWatcher.Install.Windows;
 using BluettiWatcher.Io;
 using BluettiWatcher.Modes.Broker;
@@ -30,10 +29,12 @@ internal sealed record UninstallWorld
     public required Func<int, CancellationToken, Task<string?>> ServiceToNormal { get; init; }
     /// <summary>The <c>power-mode off</c> command; null = done, or nothing to do, else why not.</summary>
     public required Func<StationConfig, CancellationToken, Task<string?>> PowerModeOff { get; init; }
+    /// <summary>Whether the XML of a registered task is that of our wake task.</summary>
+    public required Func<string, bool> IsWakeTask { get; init; }
     /// <summary>Removes the wake task of that name; null = gone, else why not.</summary>
     public required Func<string, string?> RemoveWake { get; init; }
-    /// <summary>Removes the shortcuts; a line for each that stays, ours or not.</summary>
-    public required Func<IReadOnlyList<string>> RemoveShortcuts { get; init; }
+    /// <summary>Removes our shortcuts; returns each that could not be deleted, with the reason.</summary>
+    public required Func<IReadOnlyList<(string Path, string Why)>> RemoveShortcuts { get; init; }
     public required Func<TimeSpan, CancellationToken, Task> Delay { get; init; }
 
     /// <summary>The installation of the current user.</summary>
@@ -41,8 +42,7 @@ internal sealed record UninstallWorld
     {
         var tasks = new WindowsScheduledTasks();
         var modes = new UninstallModes(Ask, new InProcessPowerMode(), Task.Delay);
-        using var me = WindowsIdentity.GetCurrent();
-        string sid = me.User!.Value;   // a process token always names its user
+        string sid = CurrentUser.Sid();
         return new UninstallWorld
         {
             Paths = InstallPaths.OfUser(),
@@ -57,6 +57,7 @@ internal sealed record UninstallWorld
             Processes = new WindowsFolderProcesses(),
             ServiceToNormal = modes.ServiceToNormalAsync,
             PowerModeOff = modes.OffAsync,
+            IsWakeTask = xml => WakeTask.ForeignProblem(xml, sid) is null,
             RemoveWake = name => WakeTask.Remove(tasks, name, sid),
             RemoveShortcuts = () => AppShortcuts.Remove(new WindowsShortcuts()),
             Delay = Task.Delay,

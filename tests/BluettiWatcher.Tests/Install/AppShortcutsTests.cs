@@ -16,7 +16,7 @@ public sealed class AppShortcutsTests
 
     private IReadOnlyList<string> Write(bool onlyExisting = false, AppShortcutPlaces? places = null) => AppShortcuts.Write(_shortcuts, 18941, onlyExisting, places ?? Places);
 
-    private IReadOnlyList<string> Remove(AppShortcutPlaces? places = null) => AppShortcuts.Remove(_shortcuts, places ?? Places, path => _shortcuts.Files.Remove(path));
+    private IReadOnlyList<(string Path, string Why)> Remove(AppShortcutPlaces? places = null) => AppShortcuts.Remove(_shortcuts, places ?? Places, path => _shortcuts.Files.Remove(path));
 
     [Fact]
     public void Both_open_the_page_in_an_app_window_and_the_start_menu_one_carries_the_app_id()
@@ -83,7 +83,7 @@ public sealed class AppShortcutsTests
     public void One_that_cannot_be_deleted_is_named()
     {
         Write();
-        Assert.Equal([$"the shortcut {DesktopLink} was not removed (held)", $"the shortcut {MenuLink} was not removed (held)"],
+        Assert.Equal([(DesktopLink, "held"), (MenuLink, "held")],
             AppShortcuts.Remove(_shortcuts, Places, _ => throw new IOException("held")));
     }
 

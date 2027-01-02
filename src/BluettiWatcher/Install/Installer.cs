@@ -129,7 +129,7 @@ internal sealed class Installer(InstallTarget target, InstallSeams seams, Instal
             { State: ScheduledTaskState.Running } => "running",
             _ => "ready",
         };
-        return (InstallConfig.Read(_paths, target.Task), $"the task '{target.Task}' is {state}");
+        return (InstallConfig.Read(_paths), $"the task '{target.Task}' is {state}");
     }
 
     /// <summary>A folder that cannot be worked on, or an exe the swap would have to move or end: this very process.</summary>

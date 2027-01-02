@@ -1,4 +1,5 @@
 using BluettiWatcher.Install.Windows;
+using BluettiWatcher.Io;
 
 namespace BluettiWatcher.Update;
 
@@ -11,8 +12,20 @@ namespace BluettiWatcher.Update;
 /// <param name="Access">The access list of the temporary task.</param>
 internal sealed record UpdateRunPorts(IScheduledTasks Tasks, Func<IReadOnlyList<string>, Action<string>, Task<int?>> Install, Func<TimeSpan> Uptime, TimeProvider Time, string UserSid, Func<string> Access)
 {
+    private static readonly TimeSpan InstallLimit = TimeSpan.FromMinutes(4);
+
     public string TemporaryTask { get; init; } = UpdateInstaller.TemporaryTask;
 
     /// <summary>Told before each change of a file, so that a test can end the process there.</summary>
     public Action<string>? BeforeStep { get; init; }
+
+    /// <summary>Windows itself, for the current user; the installer is the exe of the unpacked release.</summary>
+    public static UpdateRunPorts OfUser(UpdateRunPaths paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        string user = CurrentUser.Sid();
+        return new UpdateRunPorts(new WindowsScheduledTasks(),
+            (arguments, say) => InstallerProcess.RunAsync(paths.Exe, arguments, paths.Install.Data, say, InstallLimit),
+            BootClock.SinceBoot, TimeProvider.System, user, () => TaskAccess.FullControl(user));
+    }
 }

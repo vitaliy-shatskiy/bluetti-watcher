@@ -6,7 +6,6 @@ namespace BluettiWatcher.Install;
 /// <summary>What the installation needs from config.json: the wake task's name, and whether the service can read the file at all.</summary>
 internal sealed record InstallConfig(string WakeTask, IReadOnlyList<string> Problems)
 {
-    private const int MaxTaskName = 100;
     private static readonly JsonDocumentOptions WithComments = new() { CommentHandling = JsonCommentHandling.Skip };
 
     /// <summary>The file of a new installation: every key keeps its default, the page finds the station.</summary>
@@ -20,7 +19,7 @@ internal sealed record InstallConfig(string WakeTask, IReadOnlyList<string> Prob
         """u8;
 
     /// <summary>The file as the service reads it; no file is no problem.</summary>
-    public static InstallConfig Read(InstallPaths paths, string serviceTask)
+    public static InstallConfig Read(InstallPaths paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
         string wake = new StationConfig().WakeTaskName;
@@ -38,7 +37,7 @@ internal sealed record InstallConfig(string WakeTask, IReadOnlyList<string> Prob
         }
         catch (JsonException e) { problems.Add($"{paths.Config} cannot be read as JSON (line {(e.LineNumber ?? 0) + 1})"); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { problems.Add($"{paths.Config} cannot be used: {FailureText.Of(e)}"); }
-        if (NameProblem(wake, serviceTask) is { } refused) problems.Add($"wakeTaskName in {paths.Config}: {refused}");
+        if (Windows.WakeTask.NameProblem(wake) is { } refused) problems.Add($"wakeTaskName in {paths.Config}: {refused}");
         return new(wake, problems);
     }
 
@@ -47,13 +46,4 @@ internal sealed record InstallConfig(string WakeTask, IReadOnlyList<string> Prob
 
     private static string? WrongCase(string[] keys, string right) =>
         keys.Contains(right, StringComparer.Ordinal) ? null : keys.FirstOrDefault(k => string.Equals(k, right, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>A plain task name, and never the service's own: the wake task would replace the service with a task that does nothing.</summary>
-    private static string? NameProblem(string name, string serviceTask)
-    {
-        if (name.Length > MaxTaskName || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or '_' or '-'))
-            return $"'{name}' is not 1 to {MaxTaskName} characters of letters, digits, space, '.', '_' and '-'";
-        if (name.Trim(' ', '.').Length != name.Length) return $"'{name}' starts or ends with a space or a dot";
-        return string.Equals(name, serviceTask, StringComparison.OrdinalIgnoreCase) ? $"'{name}' is the service's own task" : null;
-    }
 }
