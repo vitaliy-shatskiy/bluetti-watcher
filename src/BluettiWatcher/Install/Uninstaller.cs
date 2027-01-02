@@ -47,7 +47,7 @@ internal sealed class Uninstaller(UninstallWorld world, TextWriter output, TextW
         }
         if (options.DeleteData)
         {
-            if (linkGoes) await output.WriteLineAsync($"{_paths.Data} was a link; only the link was removed, its files stay in {new DirectoryInfo(_paths.Data).LinkTarget}.");
+            if (linkGoes) await output.WriteLineAsync($"{_paths.Data} was a link; only the link was removed, its files stay in {new DirectoryInfo(_paths.Data).LinkTarget}.".AsMemory(), ct);
             await DeleteAsync(() => DeleteDataFolder(linkGoes), ct);
         }
         NameElevated(config);
