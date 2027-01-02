@@ -17,7 +17,7 @@ const LOGO = `<rect x="1" y="1" width="32" height="32" rx="9" fill="${TILE}"/>` 
   `<rect x="24.5" y="14.5" width="2.5" height="5" rx="1" fill="${OK}"/>` +
   `<path d="M17 13.5l-3.5 4.5h3l-1 3.5 3.5-4.5h-3z" fill="${OK}"/>`;
 const svg = (w, h, box, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${box}">${body}</svg>`;
-const logo = (size) => svg(size, size, '1 1 32 32', LOGO);
+const logo = (size, margin = 0) => svg(size, size, `${1 - margin} ${1 - margin} ${32 + 2 * margin} ${32 + 2 * margin}`, LOGO);
 
 // Up to 24 px the header's lines are thinner than a pixel: the same picture on whole pixels, its battery larger.
 function smallIcon(size) {
@@ -87,7 +87,8 @@ try {
   };
   for (const old of readdirSync(OUT)) if (/^(side|small)-\d+\.png$/.test(old)) rmSync(join(OUT, old));
   for (const [w, h] of SIDE) writeFileSync(join(OUT, `side-${w}.png`), (await draw(side(w, h), w, h)).png);
-  for (const s of SMALL) writeFileSync(join(OUT, `small-${s}.png`), (await draw(logo(s), s, s)).png);
+  // Setup puts it into the very corner of the window: the margin is part of the picture.
+  for (const s of SMALL) writeFileSync(join(OUT, `small-${s}.png`), (await draw(logo(s, 8), s, s)).png);
   const icons = [];
   for (const s of [16, 20, 24, 32, 40, 48, 64, 256]) icons.push(await draw(s <= 24 ? smallIcon(s) : logo(s), s, s));
   writeFileSync(join(OUT, 'app.ico'), ico(icons));
