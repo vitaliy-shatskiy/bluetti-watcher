@@ -6,6 +6,8 @@ The release notes on GitHub are this file's section for the tag.
 
 ## [Unreleased]
 
+## [2.2.0] - 2027-01-02
+
 ### Added
 
 - The outage card says when the distributor has announced emergency outages and its schedules are not in force

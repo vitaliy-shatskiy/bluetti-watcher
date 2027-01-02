@@ -42,8 +42,8 @@ try {
   await hold(800);
   // Each step: the simulated clock moves, the page polls as it does every minute. Slow around the cut, fast on battery.
   while (minute < END) {
-    // 30-minute steps on battery: every step repaints most of the page, so fewer steps keep the animation within budget
-    minute += minute < CUT_AT - 2 ? 2 : minute < CUT_AT + 6 ? 1 : 30;
+    // 102-minute steps on battery: every step repaints most of the page, so fewer steps keep the animation within budget
+    minute += minute < CUT_AT - 2 ? 2 : minute < CUT_AT + 6 ? 1 : 102;
     await page.clock.setFixedTime(START + minute * 60000);
     await page.evaluate(() => Promise.all([load(true), mpRefresh()]));   // the page's own poll: the reading and the modes view
     await hold(minute >= CUT_AT && minute <= CUT_AT + 6 ? 900 : 700);

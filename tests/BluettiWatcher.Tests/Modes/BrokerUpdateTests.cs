@@ -265,7 +265,7 @@ public sealed class BrokerUpdateTests : IDisposable
     [InlineData(@"C:\Program Files\BluettiWatcher\broker\bin\BluettiWatcher.exe", true)]
     [InlineData(@"c:\program files\bluettiwatcher\broker\bin\bluettiwatcher.exe", true)]
     [InlineData(@"C:\Program Files\BluettiWatcher\broker\bin\BluettiWatcher.exe.old", false)]
-    [InlineData(@"C:\Users\u\AppData\Local\bluetti-watcher\bin\BluettiWatcher.exe", false)]
+    [InlineData(@"C:\Data\bluetti-watcher\bin\BluettiWatcher.exe", false)]
     [InlineData(null, false)]
     public void OwnPaths_OnlyTheBrokersOwnExe(string? exe, bool own) =>
         Assert.Equal(own ? @"C:\Program Files\BluettiWatcher\broker" : null, BrokerCommands.OwnPaths(exe, @"C:\Program Files")?.Root);

@@ -53,10 +53,11 @@ export function now(minute) {
 const QUEUE = 'GPV1.1';
 const at = (min) => iso(new Date(START + min * 60000));
 const PLANNED = [{ from: CUT_AT, to: CUT_AT + 420 }, { from: 21 * 60, to: 25 * 60 }].map((p) => ({ ...p, start: at(p.from), end: at(p.to), queues: [QUEUE] }));
+const NEXT_DAY = '00:00-01:30, 15:00-19:00';
 const interval = ({ start, end, queues }) => ({ start, end, queues });
 function outages(minute, soc, rate) {
   const next = PLANNED.find((p) => p.to > minute) || PLANNED.at(-1);
-  const cut = minute >= CUT_AT;
+  const cut = minute >= CUT_AT, late = minute >= 6 * 60;   // past midnight the schedule's today is the next date
   const hoursToReturn = (next.to - minute) / 60, hibernateAt = 5;
   const lasts = cut ? (soc - hibernateAt) / rate >= hoursToReturn : null;
   return {
@@ -69,8 +70,8 @@ function outages(minute, soc, rate) {
     socAtReturn: cut ? (lasts ? Math.max(1, Math.round(soc - rate * hoursToReturn)) : 0) : null,
     planned: PLANNED.map(interval), overdue: false, overdueMin: null, plannedReturn: cut ? next.end : null,
     batteryUntil: cut ? at(minute + ((soc - hibernateAt) / rate) * 60) : null, planChanges: 0, lateBackMin: null, lateCuts: 0,
-    today: '20.10.2026', tomorrow: '21.10.2026',
-    windows: [{ queue: QUEUE, today: '18:30-24:00', tomorrow: '00:00-01:30, 15:00-19:00', intervals: PLANNED.map(interval) }],
+    today: late ? '21.10.2026' : '20.10.2026', tomorrow: late ? '22.10.2026' : '21.10.2026',
+    windows: [{ queue: QUEUE, today: late ? NEXT_DAY : '18:30-24:00', tomorrow: late ? '' : NEXT_DAY, intervals: PLANNED.map(interval) }],
   };
 }
 
@@ -124,6 +125,7 @@ const CATALOGUE = { modules: [
   { descriptor: { typeId: 'gpu.powerLimit', title: 'GPU power limit', settingsSchema: { type: 'object', required: ['gpu'], properties: { gpu: { type: 'string' }, watts: { type: 'number' }, limit: { type: 'string', enum: ['min'] } } }, uiHints: {} },
     available: true, unavailableReason: null, discovery: { gpus: [{ id: '0', label: 'Demo GPU', numbers: { min: 150, max: 400, default: 340 } }] } },
 ] };
+const UPDATE = { current: '2.2.0', latest: null, state: 'current', auto: false, checkedAt: null, notesUrl: null, canInstall: false, problem: null, broker: { state: 'none', version: null, problem: null } };
 const NOTIFICATIONS = { enabled: true, mains: true, modeChanges: true, lowBattery: true, failures: true, faults: true, overTemperature: true };
 
 // Answers every request of a Playwright context: the shipped page, and the demo API at the current minute.
@@ -137,6 +139,7 @@ export async function serve(ctx, getMinute, { setup = false } = {}) {
     if (u.includes('/api/settings/outage-schedule')) return json(route, OUTAGE_SOURCE);
     if (u.includes('/api/setup/scan')) return json(route, SCAN);
     if (u.includes('/api/setup/cloud-devices')) return json(route, { models: ['AC180', 'EP500'], state: 'ok' });
+    if (u.includes('/api/update')) return json(route, UPDATE);
     if (u.includes('/api/now')) return json(route, now(getMinute()));
     if (u.includes('/api/history')) return json(route, history(u, getMinute()));
     if (u.includes('/api/modes/catalogue')) return json(route, CATALOGUE);
